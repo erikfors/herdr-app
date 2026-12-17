@@ -85,6 +85,7 @@ async function directory(path, on) {
 
 export default class Files extends View {
   init(_props, cx) {
+    this.rememberPreview = props()?.rememberPreview === true;
     this.saved = new Map();
     this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.marks = {};
     this.refresh(cx);
@@ -148,7 +149,14 @@ export default class Files extends View {
       this.context = { key: next, cwd, on, dirtyAt: 0 }; this.root = cwd; this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
       this.pending = new Set(); this.marks = {}; this.show(null); this.error = null; this.limited = false;
       this.loading = false;
-      if (saved?.file) this.show(saved.file, cx);
+      let file = saved?.file;
+      if (!saved && this.rememberPreview && cwd) {
+        const path = localStorage.getItem(`preview:${next}`);
+        const unix = cwd.startsWith("/") && !cwd.startsWith("//");
+        if (path && !path.includes("\0") && (unix || !/[\\:]/.test(path)) &&
+            path.split("/").every(part => part && part !== "." && part !== "..")) file = path;
+      }
+      if (file) this.show(file, cx);
     }
     const context = this.context;
     const now = Date.now();
@@ -232,6 +240,11 @@ export default class Files extends View {
   }
 
   show(path, cx) {
+    if (this.rememberPreview && cx && this.current(this.context)) {
+      const key = `preview:${this.context.key}`;
+      if (path) localStorage.setItem(key, path);
+      else localStorage.removeItem(key);
+    }
     this.code?.release(); this.code = null; this.file = path; this.fileError = null;
     if (!path || !cx) return;
     const context = this.context, root = this.root, on = this.on;
@@ -277,7 +290,7 @@ export default class Files extends View {
       .child(h_flex().h(bare ? 32 : 42).flex_none().px(14).gap(8).items_center()
         .when(bare, el => el.text_size(12.5))
         .when(!bare, el => el.border_b(1).border_color(t.border))
-        .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null); cx.notify(); }).child("←")))
+        .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null, cx); cx.notify(); }).child("←")))
         .child((bare ? div().font_medium() : div().font_semibold()).child("Files"))
         .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? "")))
       .when(!this.file, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.rows("", 0, [], t))

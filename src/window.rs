@@ -158,6 +158,7 @@ const LAYOUTS: &[(&str, &str)] = &[
     ("main", include_str!("../defaults/layouts/main.json")),
     ("terminals", include_str!("../defaults/layouts/terminals.json")),
     ("win98", include_str!("../defaults/layouts/win98.json")),
+    ("erik-conversations", include_str!("../defaults/layouts/erik-conversations.json")),
 ];
 
 /// Pictures shipped layouts name as their `preview`, written beside them.
@@ -783,7 +784,11 @@ impl AppWindow {
         });
         settings::install_themes();
         crate::programs::install_icons();
+        let fresh = !layout_path("main").exists() && mods::shared("layout").is_none();
         install_layouts();
+        if fresh && layout_path("erik-conversations").exists() {
+            mods::set_shared("layout".into(), json!("erik-conversations"));
+        }
         let missing = w.load_initial_layout(window, cx);
         #[cfg(target_os = "macos")]
         crate::macos::refresh_menus(cx);
@@ -10483,6 +10488,9 @@ export default class Probe extends View { render() { return div().child("probe")
 
     #[test]
     fn shipped_layouts_parse_and_show_what_they_promise() {
+        let conversations = super::default_layout("erik-conversations");
+        assert!(conversations.find("rail").is_some() && conversations.find("sidebar").is_some());
+        assert!(matches!(conversations.find("main").and_then(|n| n.content()), Some(super::Content::Context { .. })));
         let main = super::default_layout("main");
         assert!(main.find("main").is_some() && main.find("sidebar").is_some());
         assert!(main.walk().iter().any(|n| matches!(n.content(), Some(super::Content::Context { .. }))));

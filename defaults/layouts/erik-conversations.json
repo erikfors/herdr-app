@@ -1,0 +1,33 @@
+{
+  "id": "root", "type": "column", "title": "Conversations",
+  "preview": "mods/erik-conversations/preview.svg",
+  "theme": "graphite",
+  "colors": {
+    "background": "#10111e", "chrome": "#18192a", "surface": "#18192a",
+    "border": "#33334b", "selected": "#232942", "hover": "#292d48",
+    "foreground": "#eff1fa", "muted": "#a8aec4", "accent": "#9dbaff",
+    "working": "#59e39c", "blocked": "#ffdc5a", "done": "#80bdff", "ansi1": "#ff818a"
+  },
+  "background": "chrome", "resizable": false, "terminal_padding": [8, 12],
+  "children": [
+    { "id": "bar", "type": "block", "size": { "px": 36 },
+      "content": { "mod": "erik-conversations", "props": { "part": "bar" } } },
+    { "id": "body", "type": "row",
+      "divider": { "width": 1, "color": "border", "hover": "accent" },
+      "children": [
+        { "id": "rail", "type": "block", "size": { "px": 220 }, "min": 190, "max": 340,
+          "content": { "mod": "erik-conversations", "props": { "part": "rail" } } },
+        { "id": "sidebar", "type": "block", "size": { "px": 345 }, "min": 280, "max": 480,
+          "content": { "mod": "erik-conversations" } },
+        { "id": "main", "type": "block", "min": 240, "background": "background",
+          "content": { "tab": "active", "pane": {
+            "lone": true, "gap": 2, "focus": { "width": 1, "color": "accent" },
+            "header": { "content": { "mod": "pane" }, "height": 30, "position": "bottom" }
+          } } },
+        { "id": "documents", "type": "block", "hidden": true,
+          "size": { "px": 360 }, "min": 240, "max": 900, "background": "background",
+          "content": { "mod": "files", "props": { "bare": true, "rememberPreview": true } } }
+      ]
+    }
+  ]
+}

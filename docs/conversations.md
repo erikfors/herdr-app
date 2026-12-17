@@ -1,0 +1,104 @@
+# Conversations on Windows
+
+Fork baseline: `11ca88ff7f968cf7bb6503b9707893ebb7b53bef`, Ghostty
+`291fd050b9e9c293c8adb6a140742649b7e42d3a`. The UI uses the locked
+mod API. The Rust change registers the layout and selects it on first use.
+
+Build the fork with `just build` (Rust 1.95.0 MSVC, Zig 0.16.0 and
+the locked Ghostty submodule). Use a new PowerShell window, a compatible
+`hc` on PATH and **new** directories for a muted trial:
+
+```powershell
+$trial = Join-Path $env:TEMP ("conversations-" + [guid]::NewGuid().ToString("N"))
+$env:HERDR_APP_HOME = Join-Path $trial "app"
+$env:XDG_STATE_HOME = Join-Path $trial "state"
+$env:XDG_CONFIG_HOME = Join-Path $trial "config"
+$env:HC_SESSION = "cv" + [guid]::NewGuid().ToString("N").Substring(0,10)
+"HC_SOCKET","HC_TERMINAL_ID","HC_TERMINAL_SOCKET","HC_SCOPE" | ForEach-Object {
+    Remove-Item "Env:$_" -ErrorAction SilentlyContinue
+}
+$env:HERDR_APP_NO_SOUND = "1"
+$env:HERDR_APP_NO_UPDATE = "1"
+$env:HERDR_TELEMETRY = "0"
+$app = (Resolve-Path .\target\debug\herdr-app.exe).Path
+Start-Process $app
+```
+
+Keep this shell for commands. Fresh homes start in Conversations. For an
+existing home, select Conversations in Settings or use
+`& $app do layout.switch --name erik-conversations`. Switch back with
+`& $app do layout.switch --name main`. Neither command closes terminals.
+Isolation separates Herdr state, not agent accounts or permissions.
+
+### Try the UI without compiling Rust
+
+With a compatible Windows app and `hc` already available, use the trial
+environment above, replacing the `$app` assignment with the full path of
+the existing executable. Start it once, finish welcome and keep that
+isolated window open. From the fork root in the same PowerShell, use
+these **fresh trial only** steps. They create personal copies, not edits
+to installed defaults:
+
+```powershell
+$mod = Join-Path $env:HERDR_APP_HOME "mods\erik-conversations"
+$layout = Join-Path $env:HERDR_APP_HOME "layouts\erik-conversations.json"
+if ((Test-Path $mod) -or (Test-Path $layout)) { throw "Use a fresh trial home" }
+Copy-Item .\defaults\mods\erik-conversations $mod -Recurse
+Copy-Item .\defaults\layouts\erik-conversations.json $layout
+& $app check $mod
+& $app do layout.switch --name erik-conversations
+```
+
+This uses the installed version of Files: on stock 0.1.21 it remembers
+the preview while open, not across restarts. The fork build includes the
+opt-in restore behavior and automatic fresh-home selection.
+
+### Controls
+
+Use **+ Create workspace** to open a local project. **+ New chat** offers Bob,
+Clanker or a terminal. Right-click a chat with a child count to expand or
+collapse it. Select an indented subagent to peek at its terminal
+or focus its pane. Only live children reported by core appear here, not
+private tasks internal to a CLI. New tabs follow the focused folder
+using Herdr's usual shell rules. **+ Tab** creates a colored group by name.
+**Edit chat** (or Shift-click a chat) renames or moves it, including back to
+Standalone. Right-click a workspace to rename it. Native space and tab order determine row order
+within each section. Use **Menu** for native commands; Ctrl+Shift+B
+toggles Chats. Drag the divider after opening **Documents**.
+
+The bottom strip belongs to the native terminal. The CLI positions its
+own prompt. Green grid = working, yellow pulse = blocked, blue = unseen
+completion and red = error. Counts summarize chats, not processes. Idle
+is unmarked; unknown or disconnected sessions are not assumed idle.
+
+**Agents** opens a direct conversation in the current workspace. The
+shortcut selects the same native tab by ID even after a rename, rather than
+restarting its program. Direct chats stay in their own agent Tab.
+**Saved chat** means Herdr cannot confirm the matching program in a live
+terminal. Selecting it shows the existing tab, even if only a shell remains.
+If a launch is pending after a reload, Herdr waits for the original tab.
+If the tab is missing or the launch remains unresolved, check Chats first.
+**Start fresh** asks before starting a separate session. It does not resume
+the previous conversation or close its terminal.
+**Add agent shortcut** pins another installed preset, not a profile or permission.
+
+## Updating the fork
+
+`origin` is the personal fork; `upstream` is herdrdev. On a clean sync
+branch from the fork, fetch upstream, merge `upstream/master`, update
+submodules to the recorded commits and inspect the layout registration
+and fresh-home choice in `src/window.rs`, the namespaced layout/mod,
+and Files' opt-in preview persistence. Keep the API locks and upstream
+notices intact. Never update by editing installed copies. Stock binaries
+can remove layouts no longer shipped; use separate homes. No release,
+branding or update-channel change is part of this workflow.
+
+Run `just check` with Bun installed and `& $app check` on each changed
+mod folder. In the same trial home before and after rebuilding, compare
+`& $app ls` and `& $app status`. Use two spaces and several tabs, rename
+and fold a group, move a chat, and check a waiting report on an inactive
+space. Toggle and resize Documents, select a text file and switch spaces.
+Reopen against the same trial core: check order, selection, folds, preview
+and terminal addresses. Test a missing file and stock fallback. A restored
+tab or reused address is not proof of a resumed agent: verify live process
+continuity separately. Core loss can restore a shell instead.
