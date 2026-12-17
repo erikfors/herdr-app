@@ -191,8 +191,8 @@ use + Tab for a named group and Edit chat or Shift-click to rename or move a cha
 store tab IDs, names and folds on this screen; they never merge histories.
 Use + New chat for Bob, Clanker or a terminal. Bob and Clanker open the space machine's installed Copilot and Hermes
 presets in new tabs, with normal shell permissions. Names do not imply session recovery.
-Agents selects the workspace's named direct tab (e.g. `Bob / Direct`) or
-launches it if absent. Add agent shortcut pins an installed preset, not a new profile.
+Agents selects the workspace's direct tab by ID or launches it if absent.
+Direct chats stay in their agent Tab. Add agent shortcut pins an installed preset, not a new profile.
 Right-click a chat with a child count to expand or fold its live children.
 Select an indented child terminal beneath a chat to peek at it
 or focus its existing pane. Only core-reported parent links are shown.

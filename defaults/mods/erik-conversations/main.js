@@ -137,14 +137,21 @@ function newSpace(_event, cx) {
 }
 
 const groupKey = space => `erik-conversations.v1.${space.id}`;
-/** @type {Array<[`#${string}`, `#${string}`]>} */
-const palette = [
-  ["#bc9afa", "#352e4c"], ["#f894b6", "#412c3e"], ["#84c9ff", "#293952"],
-  ["#59d8b9", "#203b3e"], ["#f5b579", "#40332f"], ["#b1cf80", "#323941"],
-];
+/** @type {Array<`#${string}`>} */
+const palette = ["#bc9afa", "#f894b6", "#84c9ff", "#59d8b9", "#f5b579", "#b1cf80"];
+
+/** @returns {`#${string}`} */
+function mix(base, ink, weight) {
+  if (!base || !ink) return base;
+  const rgb = [1, 3, 5].map(i => {
+    const a = parseInt(base.slice(i, i + 2), 16), b = parseInt(ink.slice(i, i + 2), 16);
+    return Math.round(a + (b - a) * weight).toString(16).padStart(2, "0");
+  });
+  return `#${rgb.join("")}`;
+}
 const presets = new Map([["copilot", { role: "Bob", name: "Copilot", tint: 2 }], ["hermes", { role: "Clanker", name: "Hermes", tint: 0 }]]);
 const shortcutKey = space => `erik-conversations.shortcuts.${space.id}`;
-const directName = preset => `${preset.role} / Direct`;
+const directKey = (space, key) => `erik-conversations.direct.${JSON.stringify([space.id, key])}`;
 
 function shortcuts(space) {
   const choices = new Map(presets);
@@ -156,15 +163,38 @@ function shortcuts(space) {
   return choices;
 }
 
-function directTab(space, preset) {
-  return space.tabs.find(tab => tab.named && tab.name === directName(preset));
+function directTab(space, key) {
+  const id = shared(directKey(space, key));
+  return space.tabs.find(tab => tab.id === id);
+}
+
+// tab.new returns no ID. Correlate only this launch, then use the native ID even after renames.
+function startDirect(space, key, argv, cx) {
+  const binding = directKey(space, key);
+  const pending = shared(binding);
+  if (pending?.until > Date.now()) return;
+  const name = `Direct ${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  setShared(binding, { name, until: Date.now() + 10000 });
+  run("tab.new", { space: space.id, argv, name });
+  function bind(cx) {
+    const request = shared(binding);
+    if (request?.name !== name) return;
+    const current = spaces().find(s => s.id === space.id);
+    const matches = current?.tabs.filter(tab => tab.named && tab.name === name) ?? [];
+    if (matches.length === 1) {
+      setShared(binding, matches[0].id);
+      run("tab.rename", { id: matches[0].id, name: "Direct" });
+    } else if (Date.now() < request.until) cx.timer.after(200, bind);
+    else notify({ title: "Could not link the direct chat. Check Chats before retrying.", level: "warning" });
+  }
+  cx.timer.after(50, bind);
 }
 
 function launch(space, key, cx, direct = false) {
   const choice = shortcuts(space).get(key);
-  const existing = direct && directTab(space, choice);
+  const existing = direct && directTab(space, key);
   if (existing) return run("tab.select", { id: existing.id });
-  return cx.spawn(async () => {
+  return cx.spawn(async cx => {
     const machine = space.machine ?? "this computer";
     try {
       const available = await knownAgents({ on: space.machine });
@@ -175,9 +205,10 @@ function launch(space, key, cx, direct = false) {
       }
       const current = spaces().find(s => s.id === space.id && s.machine === space.machine && s.active);
       if (current) {
-        const target = direct && directTab(current, choice);
+        const target = direct && directTab(current, key);
         if (target) return run("tab.select", { id: target.id });
-        run("tab.new", { space: space.id, argv: preset.run, ...(direct ? { name: directName(choice) } : {}) });
+        if (direct) return startDirect(current, key, preset.run, cx);
+        run("tab.new", { space: space.id, argv: preset.run });
       }
     } catch { notify({ title: `Cannot check agents on ${machine}`, level: "error" }); }
   });
@@ -203,11 +234,12 @@ function dialog(space, options) {
     props: { space: space.id, ...options } });
 }
 
-function chat(space, tab, report, connection, expanded, direct = false) {
+function chat(space, tab, report, connection, expanded) {
   const t = colors(), helpers = report.helpers.get(tab.id) ?? [];
-  const title = direct ? "Direct" : tab.named ? tab.name : tab.panes > 1 ? `${tab.index}  ${tab.panes} panes` : `Chat ${tab.index}`;
+  const title = tab.named ? tab.name : tab.panes > 1 ? `${tab.index}  ${tab.panes} panes` : `Chat ${tab.index}`;
   const state = displayState(report.state(tab), connection);
-  const wash = { blocked: "#735310", done: "#184992", error: "#622433" }[state] ?? "#23243b";
+  const tone = { blocked: t.blocked, done: t.done, error: t.ansi1 }[state];
+  const wash = tone ? mix(t.background, tone, 0.4) : t.selected;
   const edit = () => dialog(space, { tab: tab.id });
   const row = h_flex().id(`chat-${tab.id}`).items_center().flex_none().min_w(0).h(64).gap(10).px(12)
     .rounded(9).bg(wash).border_1().border_color(tab.active ? t.foreground : t.border)
@@ -270,8 +302,8 @@ export default class Conversations extends View {
     if (!space) return column;
     const agents = section("agents", "AGENTS").border_t(1).border_color(t.border).pt(12);
     for (const [key, preset] of shortcuts(space)) {
-      const target = directTab(space, preset);
-      agents.child(tile(`agent-${key}`, preset.role, div().text_size(12).text_color(palette[preset.tint][0])
+      const target = directTab(space, key);
+      agents.child(tile(`agent-${key}`, preset.role, div().text_size(12).text_color(mix(t.foreground, palette[preset.tint], 0.65))
         .child(presets.has(key) ? preset.name : key), target?.active, (_, cx) => launch(space, key, cx, true))
         .tooltip(target ? "Show direct chat" : `Start ${preset.name}`));
     }
@@ -323,13 +355,18 @@ export default class Conversations extends View {
     if (p?.space) {
       const form = v_flex().size_full().p(14).gap(8).text_size(13).text_color(t.foreground);
       if (!space) return form.child("Workspace unavailable");
-      if (p.tab) return form.id("targets").overflow_y_scrollbar()
+      if (p.tab) {
+        const direct = Array.from(shortcuts(space).keys()).some(key => directTab(space, key)?.id === p.tab);
+        form.id("targets").overflow_y_scrollbar()
         .child(button("rename-chat", "Rename chat", () => {
           closeOverlay(p.overlay);
           run("tab.rename", { id: p.tab });
-        })).child("Move chat to")
+        }));
+        if (direct) return form;
+        return form.child("Move chat to")
         .child(button("standalone", "Standalone", () => this.save()))
         .children(groupsFor(space).map(g => button(`target-${g.id}`, g.name, () => this.save(g.id))));
+      }
       return form.child(p.group == null ? "New Tab" : "Rename Tab")
         .child(Input.new(this.input).h(34).px(8).rounded(6).bg(t.background))
         .child(h_flex().justify_end().child(button("cancel", "Cancel", () => closeOverlay(p.overlay)))
@@ -376,7 +413,7 @@ export default class Conversations extends View {
     /** @type {Array<{id: string | number, name: string, members: string[], tint: number, folded: boolean, foldKey?: string}>} */
     const wrappers = [...groups];
     for (const [key, preset] of shortcuts(space)) {
-      const tab = directTab(space, preset);
+      const tab = directTab(space, key);
       if (!tab || grouped.has(tab.id)) continue;
       grouped.add(tab.id);
       const foldKey = `erik-conversations.fold.${space.id}.${key}`;
@@ -385,24 +422,24 @@ export default class Conversations extends View {
     }
     for (const g of wrappers) {
       const tabs = space.tabs.filter(tab => g.members.includes(tab.id));
-      const [edge, tint] = palette[g.tint];
+      const edge = palette[g.tint], tint = mix(t.background, edge, 0.21);
       const wrapper = v_flex().flex_none().border_l(4).border_b(3).rounded_l(10).border_color(edge);
       wrapper.child(h_flex().flex_none().items_center().rounded_t(7).bg(tint).h(42).px(4)
         .child(button(`fold-${g.id}`, g.folded ? ">" : "v", () => {
           g.folded = !g.folded;
           if (g.foldKey) setShared(g.foldKey, g.folded);
           else setShared(groupKey(space), groups);
-        }).flex_1().min_w(0).text_color(edge).child(div().flex_1().truncate().font_semibold().child(g.name))
+        }).flex_1().min_w(0).text_color(mix(t.foreground, edge, 0.54)).child(div().flex_1().truncate().font_semibold().child(g.name))
           .when(tabs.length > 0, el => el.child(String(tabs.length))))
         .when(!g.foldKey, el => el.child(button(`rename-${g.id}`, "Edit", () => dialog(space, { group: g.id, name: g.name })))));
       const items = v_flex().flex_none().gap(7).p(8);
       if (tabs.length) {
         const focus = tabs.find(tab => tab.active) ?? tabs[0];
         if (g.folded) items.child(div().truncate().text_size(12).text_color(t.muted)
-          .child(g.foldKey ? "Direct" : focus.named ? focus.name : `Chat ${focus.index}`));
+          .child(focus.named ? focus.name : `Chat ${focus.index}`));
         items.child(attention(tabs, connection, report));
       }
-      if (!g.folded) items.children(tabs.map(tab => chat(space, tab, report, connection, this.expanded, !!g.foldKey)));
+      if (!g.folded) items.children(tabs.map(row));
       wrapper.child(items);
       list.child(wrapper);
       if (g.folded) list.child(div().mx(9).h(3).flex_none().rounded(2).bg(edge).opacity(0.5));

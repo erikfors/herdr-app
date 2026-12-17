@@ -71,13 +71,23 @@ test("agent shortcuts select their direct session without taking over ordinary c
   };
   const rail = () => mount({ part: "rail" }, [space], calls, store, host);
   assert.ok(!mount(null, [space], calls, store, host).text.includes("Bob"));
+  space.tabs.push({ id: "unrelated", named: true, name: "Bob / Direct" });
+  const launcher = rail();
+  await launcher.click("agent-copilot");
+  assert.equal(calls[0][0], "tab.new");
+  const { name, argv } = calls[0][1];
+  assert.deepEqual(argv, ["my-copilot"]);
+  space.tabs.push({ id: "direct", named: true, name });
+  await launcher.settle();
+  space.tabs[2].name = "My assistant";
+  calls.length = 0;
   await rail().click("agent-copilot");
-  assert.deepEqual(calls, [["tab.new", { space: "s", name: "Bob / Direct", argv: ["my-copilot"] }]]);
-  space.tabs.push({ id: "direct", named: true, name: "Bob / Direct" });
-  await rail().click("agent-copilot");
-  assert.deepEqual(calls[1], ["tab.select", { id: "direct" }]);
+  assert.deepEqual(calls, [["tab.select", { id: "direct" }]]);
   const sidebar = mount(null, [space], calls, store, host);
-  assert.ok(sidebar.text.includes("Bob") && sidebar.text.includes("Direct"));
+  assert.ok(sidebar.text.includes("Bob") && sidebar.text.includes("My assistant"));
+  sidebar.right("chat-direct");
+  const edit = mount(calls.pop().props, [space], calls, store, host);
+  assert.ok(!edit.has("standalone"));
 });
 
 test("folded Tabs and inactive spaces count each non-idle report, unless offline", () => {
@@ -217,8 +227,8 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   const src = read(`mods/${mod}/main.js`).replace(/^import .*;$/gm, "").replace("export default class", "return class");
   const Mod = new Function(...Object.keys(host), src)(...Object.values(host));
   const view = new Mod();
-  const tasks = [];
-  const cx = { notify() {}, timer: { every() {} }, spawn(fn) {
+  const tasks = [], timers = [];
+  const cx = { notify() {}, timer: { every() {}, after(ms, fn) { timers.push(fn); } }, spawn(fn) {
     const task = fn(cx);
     tasks.push(task);
     return task;
@@ -228,6 +238,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   return { text, tips, has: id => events.has(id), async settle() {
     tips.length = 0;
     await Promise.all(tasks.splice(0));
+    for (const fn of timers.splice(0)) fn(cx);
     text.length = 0;
     events.clear();
     view.render(cx);

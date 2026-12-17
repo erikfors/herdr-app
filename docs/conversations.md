@@ -72,8 +72,8 @@ completion and red = error. Counts summarize chats, not processes. Idle
 is unmarked; unknown or disconnected sessions are not assumed idle.
 
 **Agents** opens a direct conversation in the current workspace. The
-shortcut selects the named tab (e.g. `Bob / Direct`) rather than restarting
-its program. Renaming it frees that shortcut for another direct conversation.
+shortcut selects the same native tab by ID even after a rename, rather than
+restarting its program. Direct chats stay in their own agent Tab.
 **Add agent shortcut** pins another installed preset, not a profile or permission.
 
 ## Updating the fork
