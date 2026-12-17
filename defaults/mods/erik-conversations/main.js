@@ -12,7 +12,7 @@ function reports() {
   function add(tab, address) {
     const terminal = live.get(address);
     if (!statuses.has(tab)) statuses.set(tab, new Set());
-    if (terminal?.state === "running") statuses.get(tab).add(terminal.status);
+    if (terminal?.state === "live" || terminal?.state === "running") statuses.get(tab).add(terminal.status);
   }
   for (const { tab, address } of agents()) add(tab, address);
   const byTab = new Map();

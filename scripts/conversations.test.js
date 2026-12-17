@@ -85,7 +85,7 @@ test("split tabs distinguish errors from input and do not attribute them to the 
   const ui = mount(null, [space], [], new Map(), {
     panes: () => [{ tab: "t", terminal: "one", program: { key: "copilot" } },
       { tab: "t", terminal: "two", program: { key: "hermes" } }],
-    terminals: () => [{ address: "one", status: "error", state: "running" }, { address: "two", status: "working", state: "running" }],
+    terminals: () => [{ address: "one", status: "error", state: "live" }, { address: "two", status: "working", state: "live" }],
   });
   assert.ok(ui.text.includes("Error") && !ui.text.includes("! Input"));
   assert.ok(ui.text.includes("1  2 panes"));
