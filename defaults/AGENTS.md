@@ -186,7 +186,10 @@ through them, `layout.switch {name}` picks one; `shared("layout")` is the
 shown one's name. Fresh homes in this fork start on `erik-conversations`
 ("Conversations"). Pick a folder with +, select spaces on the rail and
 tabs in Chats. Right-click a space or chat to rename it. Switch to `main`
-("Herdr") for the upstream layout and reset fallback. Its active tab joins
+("Herdr") for the upstream layout and reset fallback. In Conversations,
+use + Group, Edit, and the chat's ... menu to organize tabs. Groups only
+store tab IDs, names and folds on this screen; they never merge histories.
+In `main`, the active tab joins
 the terminal surface, with Files and Changes beside the panes when open.
 `sheet-side` groups spaces by machine and shows agents and their helpers.
 `sheet-tabs` shows tabs, opens the new-tab menu and remembers the Files or

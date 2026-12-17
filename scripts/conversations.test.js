@@ -21,6 +21,29 @@ test("workspace and chat selection target existing identities, not new terminals
   assert.deepEqual(calls, [["space.select", { id: "a" }], ["tab.select", { id: "t" }]]);
 });
 
+test("a renamed, collapsed group survives reload without changing terminal identities", () => {
+  const calls = [], store = new Map();
+  const space = { id: "a", active: true, tabs: [{ id: "x", named: true, name: "Alpha" }, { id: "y", named: true, name: "Beta" }] };
+  const open = props => mount(props, [space], calls, store);
+  open().click("new-group");
+  open(calls.pop().props).submit("Work");
+  open().click("move-x");
+  open(calls.pop().props).click("target-0");
+  open().click("rename-0");
+  open(calls.pop().props).submit("Build");
+  open().click("fold-0");
+  space.tabs[0].name = "New title";
+  const restored = open();
+  assert.ok(restored.text.includes("Build") && restored.text.includes("Beta"));
+  assert.ok(!restored.text.includes("New title"));
+  restored.click("fold-0");
+  open().click("move-x");
+  open(calls.pop().props).click("standalone");
+  open().click("fold-0");
+  assert.ok(open().text.includes("New title"));
+  assert.deepEqual(calls, []);
+});
+
 function mount(props, spaces, calls, store = new Map()) {
   const events = new Map();
   const text = [];
@@ -35,7 +58,12 @@ function mount(props, spaces, calls, store = new Map()) {
     } });
     return el;
   }
+  let submit, value;
   const host = {
+    openOverlay: options => calls.push(options), closeOverlay() {},
+    Input: { new: element }, InputState: { new: () => ({
+      focus() {}, value: () => value, on(key, fn) { if (key === "submit") submit = fn; },
+    }) },
     View: class {}, div: element, v_flex: element, h_flex: element,
     props: () => props, spaces: () => spaces, panes: () => [],
     machines: () => [{ name: null, layout: "ready" }], theme: () => ({}),
@@ -48,7 +76,7 @@ function mount(props, spaces, calls, store = new Map()) {
   const cx = { notify() {}, spawn: fn => fn(cx) };
   view.init?.(props, cx);
   view.render(cx);
-  return { text, click: id => {
+  return { text, submit(name) { value = name; submit(); }, click: id => {
     assert.ok(events.has(id), `missing ${id}`);
     return events.get(id)({}, cx);
   } };
