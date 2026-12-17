@@ -196,6 +196,8 @@ Direct chats stay in their agent Tab. Add agent shortcut pins an installed prese
 Right-click a chat with a child count to expand or fold its live children.
 Select an indented child terminal beneath a chat to peek at it
 or focus its existing pane. Only core-reported parent links are shown.
+Hidden children use `herdr.seen` when available, otherwise the last turn
+opened here, falling back to the reported state before the first peek.
 Workspace and group totals count chats by their most urgent report:
 yellow pulse (blocked), red (error), blue (unseen completion, not necessarily
 success), green grid (working). Idle has no marker. Unknown means no report.

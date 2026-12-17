@@ -152,6 +152,30 @@ test("live descendants start folded and right-click toggles them without launchi
   assert.ok(mount({ part: "rail" }, [space], calls, new Map(), host).tips.includes("Awaiting input: 1"));
 });
 
+test("hidden subagents count only unseen turns, including when their parent has no report", async () => {
+  const child = { address: "child", parent: "root", state: "live", status: "done", turn: 7, labels: { "herdr.seen": "7" } };
+  const space = { id: "s", machine: null, active: true, tabs: [{ id: "t", status: "idle" }] };
+  const host = {
+    panes: () => [{ tab: "t", terminal: "root" }],
+    terminals: () => [{ address: "root", state: "live" }, child],
+  };
+  const store = new Map();
+  const rail = () => mount({ part: "rail" }, [space], [], store, host);
+  assert.ok(!rail().tips.includes("Done: 1"));
+  child.status = "idle";
+  child.turn++;
+  assert.ok(rail().tips.includes("Done: 1"));
+  child.labels = {};
+  child.status = "done";
+  const ui = mount(null, [space], [], store, host);
+  ui.right("chat-t");
+  await ui.settle();
+  ui.click("helper-child");
+  assert.ok(!rail().tips.includes("Done: 1"));
+  child.turn++;
+  assert.ok(rail().tips.includes("Done: 1"));
+});
+
 test("Documents toggles a hidden Files panel without touching the selected tab", () => {
   const layout = JSON.parse(read("layouts/erik-conversations.json"));
   const calls = [];

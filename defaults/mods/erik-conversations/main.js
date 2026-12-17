@@ -4,6 +4,17 @@ import { props, spaces, panes, machines, agents, terminals, theme, run, pickFold
 
 const colors = () => /** @type {Record<string, `#${string}`>} */ (theme());
 const priority = states => ["blocked", "error", "done", "working", "idle"].find(s => states.includes(s));
+const seenKey = (tab, child) => `erik-conversations.seen.${JSON.stringify([tab, child.address])}`;
+
+function childStatus(tab, child, reported) {
+  if (child.status === "error") return "error";
+  if (reported != null) return reported;
+  if (!["done", "idle"].includes(child.status) || !Number.isSafeInteger(child.turn)) return child.status;
+  const label = child.labels?.["herdr.seen"];
+  const seen = /^\d+$/.test(label) ? Number(label) : shared(seenKey(tab, child));
+  if (typeof seen !== "number" || !Number.isSafeInteger(seen)) return child.status;
+  return child.turn > seen ? "done" : "idle";
+}
 
 // TabInfo folds errors into blocked. Resolve the raw reports by address,
 // retaining the app's seen/unseen semantics for completed turns.
@@ -34,7 +45,7 @@ function reports() {
       if (seen.has(child.address)) continue;
       seen.add(child.address);
       const hasPane = listed.has(child.address);
-      const status = child.status === "error" ? "error" : reported.get(child.address) ?? child.status;
+      const status = childStatus(tab, child, reported.get(child.address));
       if (!helpers.has(tab)) helpers.set(tab, []);
       helpers.get(tab).push({ child, depth, status, hasPane });
       if (!hasPane) {
@@ -269,7 +280,11 @@ function chat(space, tab, report, connection, expanded) {
     .children(helpers.map(({ child, depth, status, hasPane }) => {
       const name = child.name || child.template || child.program?.name || child.address;
       return button(`helper-${child.address}`, div().flex_1().min_w(0).truncate().child(name),
-        () => run(hasPane ? "pane.focus" : "terminal.peek", { terminal: child.address }))
+        () => {
+          run(hasPane ? "pane.focus" : "terminal.peek", { terminal: child.address });
+          if (!hasPane && Number.isSafeInteger(child.turn) && !/^\d+$/.test(child.labels?.["herdr.seen"]))
+            setShared(seenKey(tab.id, child), child.turn);
+        })
         .ml(12 * Math.min(depth, 5)).mr(6).h(36).border_l(2).border_color(colors().input)
         .tooltip(`Subagent: ${name} (${child.address})`).child(signal(displayState(status, connection)));
     }));
