@@ -64,21 +64,52 @@ function reports() {
   };
 }
 
-function attention(tabs, connection, report) {
-  return badge(tabs.map(report.state), connection);
+const labels = { blocked: "Awaiting input", error: "Error", working: "Working", done: "Done",
+  unknown: "Unknown", offline: "Offline", loading: "Connecting" };
+
+function displayState(state, connection) {
+  if (connection !== "ready") return connection === "loading" ? "loading" : "offline";
+  return state ?? "unknown";
 }
 
-function badge(states, connection) {
+function signal(state, count = null) {
   const t = colors();
-  const state = connection === "ready"
-    ? priority(states) ?? "unknown"
-    : connection === "loading" ? "loading" : "offline";
-  const [label, color] = {
-    blocked: ["! Input", t.blocked], error: ["Error", t.ansi1], done: ["Done", t.done], working: ["Working", t.working],
-    idle: ["Idle", t.ansi2], unknown: ["Unknown", t.dim], offline: ["Offline", t.dim], loading: ["Connecting", t.dim],
-  }[state];
-  return h_flex().flex_none().items_center().gap(6).text_size(12).text_color(t.muted)
-    .child(div().size(9).rounded_full().bg(color)).child(label);
+  const color = { blocked: t.blocked, error: t.ansi1, working: t.working, done: t.done }[state] ?? t.muted;
+  const item = h_flex().flex_none().items_center().gap(4).text_size(12).text_color(color);
+  if (state === "idle") return item;
+  const label = labels[state] ?? "Unknown";
+  item.tooltip(count ? `${label}: ${count}` : label);
+  if (state === "working") {
+    const grid = v_flex().gap(1);
+    for (let i = 0; i < 3; i++) {
+      const row = h_flex().gap(1);
+      for (let j = 0; j < 3; j++) {
+        row.child(div().size(count ? 3 : 5).rounded(1).bg(color)
+          .loop("opacity", { from: 0.16, to: 1, period: 650 + ((i * 3 + j) * 7 % 9) * 125 }));
+      }
+      grid.child(row);
+    }
+    item.child(grid);
+  } else if (state === "blocked") {
+    item.child(div().size(count ? 13 : 17).rounded_full().border_1().border_color(color)
+      .flex().items_center().justify_center().child(div().size(count ? 6 : 8).rounded_full().bg(color))
+      .loop("opacity", { from: 0.45, to: 1, period: 1800 }));
+  } else if (state === "done" || state === "error") {
+    item.child(state === "done" ? "\u2713" : "\u00d7");
+  } else return item.child(label);
+  return count ? item.child(String(count)) : item;
+}
+
+function attention(tabs, connection, report) {
+  if (connection !== "ready") return signal(displayState(null, connection));
+  const states = tabs.map(report.state);
+  const row = h_flex().items_center().gap(9);
+  for (const state of ["blocked", "error", "working", "done"]) {
+    const count = states.filter(s => s === state).length;
+    if (count) row.child(signal(state, count));
+  }
+  if (states.some(s => s == null)) row.child(signal("unknown"));
+  return row;
 }
 
 function tile(id, title, status, active, action) {
@@ -150,7 +181,7 @@ function chat(space, tab, report, connection) {
   const program = presets.get(pane?.program?.key)?.role ?? pane?.program?.name ?? pane?.mod ?? "Terminal";
   const title = tab.named ? tab.name : `${tab.index}  ${tab.panes > 1 ? `${tab.panes} panes` : program}`;
   const row = h_flex().items_center().flex_none()
-    .child(tile(`chat-${tab.id}`, title, attention([tab], connection, report), tab.active,
+    .child(tile(`chat-${tab.id}`, title, signal(displayState(report.state(tab), connection)), tab.active,
       () => run("tab.select", { id: tab.id })).flex_1()
       .on_mouse_down("right", () => run("tab.rename", { id: tab.id })))
     .child(button(`move-${tab.id}`, "...", () => dialog(space, { tab: tab.id })).tooltip("Move to group"));
@@ -162,7 +193,7 @@ function chat(space, tab, report, connection) {
       return button(`helper-${child.address}`, div().flex_1().min_w(0).truncate().child(name),
         () => run(hasPane ? "pane.focus" : "terminal.peek", { terminal: child.address }))
         .ml(12 * Math.min(depth, 5)).mr(6).h(36).border_l(2).border_color(colors().input)
-        .tooltip(`Subagent: ${name} (${child.address})`).child(badge([status], connection));
+        .tooltip(`Subagent: ${name} (${child.address})`).child(signal(displayState(status, connection)));
     }));
 }
 

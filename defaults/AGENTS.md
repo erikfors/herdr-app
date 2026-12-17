@@ -194,8 +194,10 @@ presets in new tabs, with normal shell permissions. Labels follow the
 current program, not a saved agent or a promise of session recovery.
 Select an indented live child terminal beneath a chat to peek at it
 or focus its existing pane. Only core-reported parent links are shown.
-Color dots and labels prioritize ! Input (blocked), Error, Done (unseen,
-not necessarily successful), Working, then Idle. Unknown means no report.
+Workspace and group totals count chats by their most urgent report:
+yellow pulse (blocked), red (error), blue (unseen completion, not necessarily
+success), green grid (working). Idle has no marker. Unknown means no report.
+The session strip sits below the native terminal; the CLI owns its prompt.
 Offline and Connecting override last reports, which are not heartbeats.
 Documents toggles a resizable, read-only Files panel beside the active tab.
 Files with `rememberPreview: true` remembers only the relative filename

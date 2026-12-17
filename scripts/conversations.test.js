@@ -62,10 +62,10 @@ test("Bob uses the workspace machine's configured preset and unavailable Clanker
   assert.deepEqual(calls, [["tab.new", { space: space.id, argv: ["my-copilot"] }], "Hermes not found on remote"]);
 });
 
-test("blocked wins on folded groups and inactive spaces, unavailable overrides cached reports", () => {
+test("folded Tabs and inactive spaces count each non-idle report, unless offline", () => {
   const store = new Map(), calls = [];
   const space = { id: "a", machine: null, active: true,
-    tabs: ["working", "done", "blocked", null].map((status, i) => ({ id: String(i), status })) };
+    tabs: ["working", "done", "blocked", null, "working", "idle"].map((status, i) => ({ id: String(i), status })) };
   const open = () => mount(null, [space], calls, store);
   open().click("new-group");
   mount(calls.pop().props, [space], calls, store).submit("Work");
@@ -74,15 +74,17 @@ test("blocked wins on folded groups and inactive spaces, unavailable overrides c
     mount(calls.pop().props, [space], calls, store).click("target-0");
   }
   open().click("fold-0");
-  assert.ok(open().text.includes("! Input"));
+  assert.ok(open().tips.includes("Awaiting input: 1"));
   assert.ok(open().text.includes("Unknown"));
   space.active = false;
   space.name = "Work";
   const rail = mount({ part: "rail" }, [space], calls, store);
-  assert.ok(rail.text.includes("Work") && rail.text.includes("! Input"));
+  assert.ok(rail.text.includes("Work") && rail.tips.includes("Awaiting input: 1"));
+  assert.ok(rail.tips.includes("Working: 2") && rail.tips.includes("Done: 1"));
+  assert.ok(!rail.text.includes("Idle") && !rail.text.includes("0"));
   space.active = true;
   const offline = mount(null, [space], calls, store, { machines: () => [{ name: null, layout: "unavailable" }] });
-  assert.ok(offline.text.includes("Offline") && !offline.text.includes("! Input"));
+  assert.ok(offline.text.includes("Offline") && !offline.tips.includes("Awaiting input: 1"));
 });
 
 test("split tabs distinguish errors from input and do not attribute them to the last pane", () => {
@@ -92,7 +94,7 @@ test("split tabs distinguish errors from input and do not attribute them to the 
       { tab: "t", terminal: "two", program: { key: "hermes" } }],
     terminals: () => [{ address: "one", status: "error", state: "live" }, { address: "two", status: "working", state: "live" }],
   });
-  assert.ok(ui.text.includes("Error") && !ui.text.includes("! Input"));
+  assert.ok(ui.tips.includes("Error") && !ui.tips.includes("Awaiting input"));
   assert.ok(ui.text.includes("1  2 panes"));
 });
 
@@ -113,7 +115,7 @@ test("live descendants appear under their chat and open without launching anothe
   assert.ok(!ui.text.includes("Finished") && !ui.text.includes("Elsewhere"));
   ui.click("helper-child");
   assert.deepEqual(calls, [["terminal.peek", { terminal: "child" }]]);
-  assert.ok(mount({ part: "rail" }, [space], calls, new Map(), host).text.includes("! Input"));
+  assert.ok(mount({ part: "rail" }, [space], calls, new Map(), host).tips.includes("Awaiting input: 1"));
 });
 
 test("Documents toggles a hidden Files panel without touching the selected tab", () => {
@@ -160,12 +162,13 @@ test("Files reopens the chosen document only in the original workspace and folde
 
 function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "erik-conversations") {
   const events = new Map();
-  const text = [];
+  const text = [], tips = [];
   function element() {
     let id;
     const el = new Proxy({}, { get: (_, key) => (...args) => {
       if (key === "id") id = args[0];
       if (key === "on_click") events.set(id, args[0]);
+      if (key === "tooltip") tips.push(args[0]);
       if (key === "child" && typeof args[0] === "string") text.push(args[0]);
       if (key === "when" && args[0]) args[1](el);
       return el;
@@ -197,7 +200,8 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   } };
   view.init?.(props, cx);
   view.render(cx);
-  return { text, async settle() {
+  return { text, tips, async settle() {
+    tips.length = 0;
     await Promise.all(tasks.splice(0));
     text.length = 0;
     events.clear();
