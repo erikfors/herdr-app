@@ -90,6 +90,21 @@ test("agent shortcuts select their direct session without taking over ordinary c
   assert.ok(!edit.has("standalone"));
 });
 
+test("a late direct tab binds after reload without a second launch", async () => {
+  const calls = [], store = new Map();
+  const space = { id: "s", active: true, machine: null, tabs: [] };
+  const host = { knownAgents: async () => [{ key: "hermes", installed: true, run: ["hermes"] }] };
+  const rail = () => mount({ part: "rail" }, [space], calls, store, host);
+  await rail().click("agent-hermes");
+  const { name } = calls[0][1];
+  const restored = rail();
+  space.tabs.push({ id: "late", named: true, name });
+  await restored.settle();
+  await restored.click("agent-hermes");
+  assert.equal(calls.filter(([cmd]) => cmd === "tab.new").length, 1);
+  assert.deepEqual(calls.at(-1), ["tab.select", { id: "late" }]);
+});
+
 test("folded Tabs and inactive spaces count each non-idle report, unless offline", () => {
   const store = new Map(), calls = [];
   const space = { id: "a", machine: null, active: true,

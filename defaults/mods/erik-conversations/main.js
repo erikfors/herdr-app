@@ -174,46 +174,51 @@ function shortcuts(space) {
   return choices;
 }
 
-function directTab(space, key) {
-  const id = shared(directKey(space, key));
-  return space.tabs.find(tab => tab.id === id);
-}
-
-function pendingLaunch(binding) {
-  const value = shared(binding);
+function directState(space, key) {
+  const record = shared(directKey(space, key));
+  // Older homes stored a bare tab ID or an untagged pending launch.
+  const value = typeof record === "string" ? { id: record } : record;
+  if (value && typeof value === "object" && "id" in value && typeof value.id === "string") {
+    const tab = space.tabs.find(tab => tab.id === value.id);
+    return { kind: tab ? "bound" : "missing", tab };
+  }
   if (value && typeof value === "object" && "name" in value && "until" in value &&
-      typeof value.name === "string" && typeof value.until === "number") {
-    return { name: value.name, until: value.until };
+      typeof value.name === "string" && value.name.startsWith("Direct ") && typeof value.until === "number") {
+    const matches = space.tabs.filter(tab => tab.named && tab.name === value.name);
+    return { kind: "pending", tab: matches.length === 1 ? matches[0] : null, until: value.until };
   }
-  return null;
+  return { kind: "empty", tab: null };
 }
 
-// tab.new returns no ID. Correlate only this launch, then use the native ID even after renames.
-function startDirect(space, key, argv, cx) {
-  const binding = directKey(space, key);
-  const pending = pendingLaunch(binding);
-  if (pending?.until > Date.now()) return;
-  const name = `Direct ${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-  setShared(binding, { name, until: Date.now() + 10000 });
-  run("tab.new", { space: space.id, argv, name });
-  function bind(cx) {
-    const request = pendingLaunch(binding);
-    if (request?.name !== name) return;
-    const current = spaces().find(s => s.id === space.id);
-    const matches = current?.tabs.filter(tab => tab.named && tab.name === name) ?? [];
-    if (matches.length === 1) {
-      setShared(binding, matches[0].id);
-      run("tab.rename", { id: matches[0].id, name: "Direct" });
-    } else if (Date.now() < request.until) cx.timer.after(200, bind);
-    else notify({ title: "Could not link the direct chat. Check Chats before retrying.", level: "warning" });
+const directTab = (space, key) => directState(space, key).tab;
+
+// tab.new returns no ID. Resolve its unique temporary name on the next space update.
+function reconcile(space, key) {
+  const state = directState(space, key);
+  if (state.kind === "pending" && state.tab) {
+    setShared(directKey(space, key), { kind: "bound", id: state.tab.id });
+    run("tab.rename", { id: state.tab.id, name: "Direct" });
   }
-  cx.timer.after(50, bind);
+  return state;
+}
+
+function startDirect(space, key, argv) {
+  const binding = directKey(space, key);
+  const name = `Direct ${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  setShared(binding, { kind: "pending", name, until: Date.now() + 10000 });
+  run("tab.new", { space: space.id, argv, name });
 }
 
 function launch(space, key, cx, direct = false) {
   const choice = shortcuts(space).get(key);
-  const existing = direct && directTab(space, key);
-  if (existing) return run("tab.select", { id: existing.id });
+  if (direct) {
+    const state = reconcile(space, key);
+    if (state.tab) return run("tab.select", { id: state.tab.id });
+    if (state.kind !== "empty") {
+      notify({ title: state.until > Date.now() ? "Waiting for the direct chat" : "Direct chat unavailable. Check Chats before starting another.", level: "warning" });
+      return;
+    }
+  }
   return cx.spawn(async cx => {
     const machine = space.machine ?? "this computer";
     try {
@@ -225,9 +230,12 @@ function launch(space, key, cx, direct = false) {
       }
       const current = spaces().find(s => s.id === space.id && s.machine === space.machine && s.active);
       if (current) {
-        const target = direct && directTab(current, key);
-        if (target) return run("tab.select", { id: target.id });
-        if (direct) return startDirect(current, key, preset.run, cx);
+        if (direct) {
+          const state = reconcile(current, key);
+          if (state.tab) return run("tab.select", { id: state.tab.id });
+          if (state.kind === "empty") startDirect(current, key, preset.run);
+          return;
+        }
         run("tab.new", { space: space.id, argv: preset.run });
       }
     } catch { notify({ title: `Cannot check agents on ${machine}`, level: "error" }); }
@@ -314,6 +322,10 @@ export default class Conversations extends View {
 
   rail(column, all, space, connections, report) {
     const t = colors();
+    for (const s of all) {
+      if (connections.get(s.machine) !== "ready") continue;
+      for (const key of shortcuts(s).keys()) reconcile(s, key);
+    }
     const section = (id, title) => v_flex().id(id).flex_1().min_h(0).gap(8).overflow_y_scrollbar()
       .child(div().text_size(12).font_semibold().text_color(t.muted).child(title));
     const work = section("workspaces", "WORKSPACES")
