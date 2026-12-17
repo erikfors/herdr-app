@@ -168,16 +168,25 @@ function directTab(space, key) {
   return space.tabs.find(tab => tab.id === id);
 }
 
+function pendingLaunch(binding) {
+  const value = shared(binding);
+  if (value && typeof value === "object" && "name" in value && "until" in value &&
+      typeof value.name === "string" && typeof value.until === "number") {
+    return { name: value.name, until: value.until };
+  }
+  return null;
+}
+
 // tab.new returns no ID. Correlate only this launch, then use the native ID even after renames.
 function startDirect(space, key, argv, cx) {
   const binding = directKey(space, key);
-  const pending = shared(binding);
+  const pending = pendingLaunch(binding);
   if (pending?.until > Date.now()) return;
   const name = `Direct ${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   setShared(binding, { name, until: Date.now() + 10000 });
   run("tab.new", { space: space.id, argv, name });
   function bind(cx) {
-    const request = shared(binding);
+    const request = pendingLaunch(binding);
     if (request?.name !== name) return;
     const current = spaces().find(s => s.id === space.id);
     const matches = current?.tabs.filter(tab => tab.named && tab.name === name) ?? [];
