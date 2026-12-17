@@ -192,6 +192,9 @@ store tab IDs, names and folds on this screen; they never merge histories.
 Bob and Clanker open the space machine's installed Copilot and Hermes
 presets in new tabs, with normal shell permissions. Labels follow the
 current program, not a saved agent or a promise of session recovery.
+The rail and groups prioritize ! Input (blocked or error), D Done (unseen,
+not necessarily successful), * Working, then - Idle. ? means no report,
+x offline, ... connecting. These are last reports, not heartbeats.
 In `main`, the active tab joins
 the terminal surface, with Files and Changes beside the panes when open.
 `sheet-side` groups spaces by machine and shows agents and their helpers.

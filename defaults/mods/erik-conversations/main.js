@@ -1,9 +1,24 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
-import { props, spaces, panes, theme, run, pickFolder, notify, shared, setShared, openOverlay, closeOverlay, knownAgents } from "herdr";
+import { props, spaces, panes, machines, theme, run, pickFolder, notify, shared, setShared, openOverlay, closeOverlay, knownAgents } from "herdr";
+
+const colors = () => /** @type {Record<string, `#${string}`>} */ (theme());
+
+function attention(tabs, connection, compact = false) {
+  const t = colors();
+  const state = connection === "ready"
+    ? ["blocked", "done", "working", "idle"].find(s => tabs.some(tab => tab.status === s)) ?? "unknown"
+    : connection === "loading" ? "loading" : "offline";
+  const [label, mark] = {
+    blocked: ["! Input", "!"], done: ["Done", "D"], working: ["Working", "*"],
+    idle: ["Idle", "-"], unknown: ["Unknown", "?"], offline: ["Offline", "x"], loading: ["Connecting", "..."],
+  }[state];
+  return div().flex_none().text_size(11).text_color(t[state] ?? t.dim)
+    .when(state === "blocked", el => el.font_semibold()).child(compact ? mark : label);
+}
 
 function button(id, label, action, active = false) {
-  const t = theme();
+  const t = colors();
   return h_flex().id(id).h(28).flex_none().px(7).gap(5).items_center().rounded(6)
     .text_color(active ? t.foreground : t.muted).cursor_pointer()
     .when(active, el => el.bg(t.selected).font_semibold())
@@ -58,12 +73,13 @@ function dialog(space, options) {
     props: { space: space.id, ...options } });
 }
 
-function chat(space, tab, pane) {
+function chat(space, tab, pane, connection) {
   const program = agents.get(pane?.program?.key) ?? pane?.program?.name ?? pane?.mod ?? "Terminal";
   const title = tab.named ? tab.name : `${tab.index}  ${program}`;
   return h_flex().items_center().flex_none()
     .child(button(`chat-${tab.id}`, div().flex_1().min_w(0).truncate().child(title),
       () => run("tab.select", { id: tab.id }), tab.active).flex_1().min_w(0)
+      .child(attention([tab], connection))
       .tooltip(title).on_mouse_down("right", () => run("tab.rename", { id: tab.id })))
     .child(button(`move-${tab.id}`, "...", () => dialog(space, { tab: tab.id })).tooltip("Move to group"));
 }
@@ -104,7 +120,7 @@ export default class Conversations extends View {
   }
 
   render() {
-    const t = theme(), all = spaces(), p = props();
+    const t = colors(), all = spaces(), p = props();
     const space = all.find(s => p?.space ? s.id === p.space : s.active);
     if (p?.space) {
       const form = v_flex().size_full().p(14).gap(8).text_size(13).text_color(t.foreground);
@@ -125,11 +141,13 @@ export default class Conversations extends View {
         .child(button("settings", "Settings", () => run("app.settings")));
     }
     const column = v_flex().size_full().min_h(0).p(7).gap(5).text_size(13).text_color(t.foreground);
-    if (props()?.part === "rail") {
+    const connections = new Map(machines().map(m => [m.name, m.layout]));
+    if (p?.part === "rail") {
       return column.id("workspaces").overflow_y_scrollbar().bg(t.surface)
         .child(button("add-space", "+", newSpace).justify_center().tooltip("Open local folder"))
-        .children(all.map(s => button(`space-${s.id}`, Array.from(s.name).slice(0, 2).join(""),
+        .children(all.map(s => button(`space-${s.id}`, Array.from(s.name)[0] ?? "-",
           () => run("space.select", { id: s.id }), s.active).h(38).justify_center()
+          .child(attention(s.tabs, connections.get(s.machine), true))
           .tooltip(`${s.name}  ${s.machine ?? "Local"}  ${s.folder}`)
           .on_mouse_down("right", () => run("space.rename", { id: s.id }))));
     }
@@ -137,7 +155,8 @@ export default class Conversations extends View {
     const byTab = new Map(panes().map(p => [p.tab, p]));
     const groups = groupsFor(space);
     const grouped = new Set(groups.flatMap(g => g.members));
-    const row = tab => chat(space, tab, byTab.get(tab.id));
+    const connection = connections.get(space.machine);
+    const row = tab => chat(space, tab, byTab.get(tab.id), connection);
     const list = column.id(`chats-${space.id}`).overflow_y_scrollbar()
       .child(div().px(7).py(6).font_semibold().truncate().child(space.name))
       .child(h_flex().flex_none().gap(3)
@@ -151,7 +170,8 @@ export default class Conversations extends View {
         .child(button(`fold-${g.id}`, g.folded ? ">" : "v", () => {
           g.folded = !g.folded;
           setShared(groupKey(space), groups);
-        }).flex_1().min_w(0).child(div().flex_1().truncate().font_semibold().child(g.name)).child(String(tabs.length)))
+        }).flex_1().min_w(0).child(div().flex_1().truncate().font_semibold().child(g.name)).child(String(tabs.length))
+          .when(tabs.length > 0, el => el.child(attention(tabs, connection))))
         .child(button(`rename-${g.id}`, "Edit", () => dialog(space, { group: g.id, name: g.name }))));
       if (!g.folded) list.children(tabs.map(row));
     }

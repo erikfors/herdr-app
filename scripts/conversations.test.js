@@ -58,6 +58,28 @@ test("Bob uses the workspace machine's configured preset and unavailable Clanker
   assert.deepEqual(calls, [["tab.new", { space: space.id, argv: ["my-copilot"] }], "Hermes not found on remote"]);
 });
 
+test("blocked wins on folded groups and inactive spaces, unavailable overrides cached reports", () => {
+  const store = new Map(), calls = [];
+  const space = { id: "a", machine: null, active: true,
+    tabs: ["working", "done", "blocked", null].map((status, i) => ({ id: String(i), status })) };
+  const open = () => mount(null, [space], calls, store);
+  open().click("new-group");
+  mount(calls.pop().props, [space], calls, store).submit("Work");
+  for (const id of ["0", "1", "2"]) {
+    open().click(`move-${id}`);
+    mount(calls.pop().props, [space], calls, store).click("target-0");
+  }
+  open().click("fold-0");
+  assert.ok(open().text.includes("! Input"));
+  assert.ok(open().text.includes("Unknown"));
+  space.active = false;
+  space.name = "Work";
+  assert.ok(mount({ part: "rail" }, [space], calls, store).text.includes("!"));
+  space.active = true;
+  const offline = mount(null, [space], calls, store, { machines: () => [{ name: null, layout: "unavailable" }] });
+  assert.ok(offline.text.includes("Offline") && !offline.text.includes("! Input"));
+});
+
 function mount(props, spaces, calls, store = new Map(), overrides = {}) {
   const events = new Map();
   const text = [];
