@@ -3,48 +3,90 @@ import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { props, spaces, panes, machines, agents, terminals, theme, run, pickFolder, notify, shared, setShared, openOverlay, closeOverlay, knownAgents } from "herdr";
 
 const colors = () => /** @type {Record<string, `#${string}`>} */ (theme());
+const priority = states => ["blocked", "error", "done", "working", "idle"].find(s => states.includes(s));
 
 // TabInfo folds errors into blocked. Resolve the raw reports by address,
 // retaining the app's seen/unseen semantics for completed turns.
 function reports() {
-  const live = new Map(terminals().map(t => [t.address, t]));
+  const live = new Map(terminals().filter(t => t.state === "live" || t.state === "running").map(t => [t.address, t]));
+  const children = new Map(), helpers = new Map();
+  for (const terminal of live.values()) {
+    if (!terminal.parent) continue;
+    if (!children.has(terminal.parent)) children.set(terminal.parent, []);
+    children.get(terminal.parent).push(terminal);
+  }
   const statuses = new Map();
   function add(tab, address) {
     const terminal = live.get(address);
     if (!statuses.has(tab)) statuses.set(tab, new Set());
-    if (terminal?.state === "live" || terminal?.state === "running") statuses.get(tab).add(terminal.status);
+    if (terminal) statuses.get(tab).add(terminal.status);
   }
-  for (const { tab, address } of agents()) add(tab, address);
-  const byTab = new Map();
-  for (const pane of panes()) {
+  const reported = new Map();
+  for (const { tab, address, status } of agents()) {
+    add(tab, address);
+    reported.set(address, status);
+  }
+  const all = panes(), byTab = new Map();
+  const listed = new Set(all.map(p => p.terminal));
+  const seen = new Set();
+  function descend(tab, parent, depth) {
+    for (const child of children.get(parent) ?? []) {
+      if (seen.has(child.address)) continue;
+      seen.add(child.address);
+      const hasPane = listed.has(child.address);
+      const status = child.status === "error" ? "error" : reported.get(child.address) ?? child.status;
+      if (!helpers.has(tab)) helpers.set(tab, []);
+      helpers.get(tab).push({ child, depth, status, hasPane });
+      if (!hasPane) {
+        add(tab, child.address);
+        descend(tab, child.address, depth + 1);
+      }
+    }
+  }
+  for (const pane of all) {
     byTab.set(pane.tab, pane);
-    if (pane.terminal) add(pane.tab, pane.terminal);
+    if (pane.terminal) {
+      add(pane.tab, pane.terminal);
+      descend(pane.tab, pane.terminal, 1);
+    }
   }
   return {
-    byTab,
+    byTab, helpers,
     state(tab) {
       const words = statuses.get(tab.id);
       if (!words) return tab.status;
       if (words.has("blocked")) return "blocked";
       if (words.has("error")) return "error";
       if (tab.status === "blocked" || !["working", "idle", "done"].some(word => words.has(word))) return null;
-      return tab.status;
+      const nested = (helpers.get(tab.id) ?? []).filter(h => !h.hasPane).map(h => h.status);
+      return priority([tab.status, ...nested]);
     },
   };
 }
 
-function attention(tabs, connection, report, compact = false) {
+function attention(tabs, connection, report) {
+  return badge(tabs.map(report.state), connection);
+}
+
+function badge(states, connection) {
   const t = colors();
-  const states = new Set(tabs.map(report.state));
   const state = connection === "ready"
-    ? ["blocked", "error", "done", "working", "idle"].find(s => states.has(s)) ?? "unknown"
+    ? priority(states) ?? "unknown"
     : connection === "loading" ? "loading" : "offline";
-  const [label, mark] = {
-    blocked: ["! Input", "!"], error: ["Error", "E"], done: ["Done", "D"], working: ["Working", "*"],
-    idle: ["Idle", "-"], unknown: ["Unknown", "?"], offline: ["Offline", "x"], loading: ["Connecting", "..."],
+  const [label, color] = {
+    blocked: ["! Input", t.blocked], error: ["Error", t.ansi1], done: ["Done", t.done], working: ["Working", t.working],
+    idle: ["Idle", t.ansi2], unknown: ["Unknown", t.dim], offline: ["Offline", t.dim], loading: ["Connecting", t.dim],
   }[state];
-  return div().flex_none().text_size(11).text_color(state === "error" ? t.ansi1 : t[state] ?? t.dim)
-    .when(state === "blocked", el => el.font_semibold()).child(compact ? mark : label);
+  return h_flex().flex_none().items_center().gap(6).text_size(12).text_color(t.muted)
+    .child(div().size(9).rounded_full().bg(color)).child(label);
+}
+
+function tile(id, title, status, active, action) {
+  const t = colors();
+  return v_flex().id(id).h(62).flex_none().min_w(0).px(12).gap(5).justify_center().rounded(9)
+    .border_1().border_color(active ? t.accent : t.border).bg(active ? t.selected : t.background)
+    .cursor_pointer().hover(s => s.bg(t.hover)).tooltip(title).on_click(action)
+    .child(div().text_size(14).font_semibold().truncate().child(title)).child(status);
 }
 
 function button(id, label, action, active = false) {
@@ -107,12 +149,21 @@ function chat(space, tab, report, connection) {
   const pane = report.byTab.get(tab.id);
   const program = presets.get(pane?.program?.key)?.role ?? pane?.program?.name ?? pane?.mod ?? "Terminal";
   const title = tab.named ? tab.name : `${tab.index}  ${tab.panes > 1 ? `${tab.panes} panes` : program}`;
-  return h_flex().items_center().flex_none()
-    .child(button(`chat-${tab.id}`, div().flex_1().min_w(0).truncate().child(title),
-      () => run("tab.select", { id: tab.id }), tab.active).flex_1().min_w(0)
-      .child(attention([tab], connection, report))
-      .tooltip(title).on_mouse_down("right", () => run("tab.rename", { id: tab.id })))
+  const row = h_flex().items_center().flex_none()
+    .child(tile(`chat-${tab.id}`, title, attention([tab], connection, report), tab.active,
+      () => run("tab.select", { id: tab.id })).flex_1()
+      .on_mouse_down("right", () => run("tab.rename", { id: tab.id })))
     .child(button(`move-${tab.id}`, "...", () => dialog(space, { tab: tab.id })).tooltip("Move to group"));
+  const helpers = report.helpers.get(tab.id);
+  if (!helpers?.length) return row;
+  return v_flex().flex_none().gap(3).child(row)
+    .children(helpers.map(({ child, depth, status, hasPane }) => {
+      const name = child.name || child.template || child.program?.name || child.address;
+      return button(`helper-${child.address}`, div().flex_1().min_w(0).truncate().child(name),
+        () => run(hasPane ? "pane.focus" : "terminal.peek", { terminal: child.address }))
+        .ml(12 * Math.min(depth, 5)).mr(6).h(36).border_l(2).border_color(colors().input)
+        .tooltip(`Subagent: ${name} (${child.address})`).child(badge([status], connection));
+    }));
 }
 
 export default class Conversations extends View {
@@ -177,10 +228,9 @@ export default class Conversations extends View {
     const report = reports();
     if (p?.part === "rail") {
       return column.id("workspaces").overflow_y_scrollbar().bg(t.surface)
-        .child(button("add-space", "+", newSpace).justify_center().tooltip("Open local folder"))
-        .children(all.map(s => button(`space-${s.id}`, Array.from(s.name)[0] ?? "-",
-          () => run("space.select", { id: s.id }), s.active).h(38).justify_center()
-          .child(attention(s.tabs, connections.get(s.machine), report, true))
+        .child(button("add-space", "+ Workspace", newSpace).h(38).tooltip("Open local folder"))
+        .children(all.map(s => tile(`space-${s.id}`, s.name, attention(s.tabs, connections.get(s.machine), report),
+          s.active, () => run("space.select", { id: s.id }))
           .tooltip(`${s.name}  ${s.machine ?? "Local"}  ${s.folder}`)
           .on_mouse_down("right", () => run("space.rename", { id: s.id }))));
     }
@@ -191,10 +241,23 @@ export default class Conversations extends View {
     const row = tab => chat(space, tab, report, connection);
     const list = column.id(`chats-${space.id}`).overflow_y_scrollbar()
       .child(div().px(7).py(6).font_semibold().truncate().child(space.name))
-      .child(h_flex().flex_none().gap(3).children(Array.from(presets, ([key, preset]) =>
-        button(key, `${preset.role} / ${preset.name}`, (_, cx) => launch(space, key, cx)))))
-      .child(h_flex().child(button("shell", "+ Terminal", () => run("tab.new", { space: space.id })))
-        .child(button("new-group", "+ Group", () => dialog(space, {}))))
+      .child(h_flex().flex_none().gap(6)
+        .child(button("new-chat", this.creating === space.id ? "Cancel" : "+ New chat", (_, cx) => {
+          this.creating = this.creating === space.id ? null : space.id;
+          cx.notify();
+        }).h(38).flex_1().justify_center().bg(t.solid).text_color(t.solid_foreground).font_semibold())
+        .child(button("new-group", "+ Group", () => dialog(space, {})).h(38)))
+      .when(this.creating === space.id, el => {
+        const choice = (key, label) => button(key, label, (_, cx) => {
+          this.creating = null;
+          cx.notify();
+          if (key === "shell") return run("tab.new", { space: space.id });
+          return launch(space, key, cx);
+        }).h(36);
+        return el.child(v_flex().flex_none().p(5).bg(t.background).rounded(8)
+          .children(Array.from(presets, ([key, preset]) => choice(key, `${preset.role} / ${preset.name}`)))
+          .child(choice("shell", "Terminal")));
+      })
       .child(div().px(7).py(4).text_size(11).text_color(t.dim).child("Last report, not a live check"));
     for (const g of groups) {
       const tabs = space.tabs.filter(tab => g.members.includes(tab.id));

@@ -53,7 +53,11 @@ test("Bob uses the workspace machine's configured preset and unavailable Clanker
     },
     notify: n => calls.push(n.title),
   });
+  ui.click("new-chat");
+  await ui.settle();
   await ui.click("copilot");
+  ui.click("new-chat");
+  await ui.settle();
   await ui.click("hermes");
   assert.deepEqual(calls, [["tab.new", { space: space.id, argv: ["my-copilot"] }], "Hermes not found on remote"]);
 });
@@ -74,7 +78,8 @@ test("blocked wins on folded groups and inactive spaces, unavailable overrides c
   assert.ok(open().text.includes("Unknown"));
   space.active = false;
   space.name = "Work";
-  assert.ok(mount({ part: "rail" }, [space], calls, store).text.includes("!"));
+  const rail = mount({ part: "rail" }, [space], calls, store);
+  assert.ok(rail.text.includes("Work") && rail.text.includes("! Input"));
   space.active = true;
   const offline = mount(null, [space], calls, store, { machines: () => [{ name: null, layout: "unavailable" }] });
   assert.ok(offline.text.includes("Offline") && !offline.text.includes("! Input"));
@@ -89,6 +94,26 @@ test("split tabs distinguish errors from input and do not attribute them to the 
   });
   assert.ok(ui.text.includes("Error") && !ui.text.includes("! Input"));
   assert.ok(ui.text.includes("1  2 panes"));
+});
+
+test("live descendants appear under their chat and open without launching another session", () => {
+  const calls = [], space = { id: "s", machine: null, active: true, tabs: [{ id: "chat", named: true, name: "Build" }] };
+  const host = {
+    panes: () => [{ tab: "chat", terminal: "root" }],
+    terminals: () => [
+      { address: "root", state: "live" },
+      { address: "helper", name: "Research", state: "live", parent: "root", status: "working" },
+      { address: "child", name: "Review", state: "live", parent: "helper", status: "blocked" },
+      { address: "gone", name: "Finished", state: "exited", parent: "root" },
+      { address: "other", name: "Elsewhere", state: "live", parent: "unrelated" },
+    ],
+  };
+  const ui = mount(null, [space], calls, new Map(), host);
+  assert.ok(ui.text.includes("Research") && ui.text.includes("Review"));
+  assert.ok(!ui.text.includes("Finished") && !ui.text.includes("Elsewhere"));
+  ui.click("helper-child");
+  assert.deepEqual(calls, [["terminal.peek", { terminal: "child" }]]);
+  assert.ok(mount({ part: "rail" }, [space], calls, new Map(), host).text.includes("! Input"));
 });
 
 test("Documents toggles a hidden Files panel without touching the selected tab", () => {

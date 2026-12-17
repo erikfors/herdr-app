@@ -8,9 +8,9 @@
     { "id": "body", "type": "row",
       "divider": { "width": 1, "color": "border", "hover": "accent" },
       "children": [
-        { "id": "rail", "type": "block", "size": { "px": 60 }, "min": 56, "max": 96,
+        { "id": "rail", "type": "block", "size": { "px": 184 }, "min": 150, "max": 340,
           "content": { "mod": "erik-conversations", "props": { "part": "rail" } } },
-        { "id": "sidebar", "type": "block", "size": { "px": 260 }, "min": 220, "max": 440,
+        { "id": "sidebar", "type": "block", "size": { "px": 288 }, "min": 250, "max": 480,
           "content": { "mod": "erik-conversations" } },
         { "id": "main", "type": "block", "min": 240, "background": "background",
           "content": { "tab": "active", "pane": {

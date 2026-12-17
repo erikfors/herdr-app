@@ -55,7 +55,10 @@ opt-in restore behavior and automatic fresh-home selection.
 
 ### Controls
 
-Use **+** to open a local project. New tabs follow the focused folder
+Use **+ Workspace** to open a local project. **+ New chat** offers Bob,
+Clanker or a terminal. Select an indented subagent to peek at its terminal
+or focus its pane. Only live children reported by core appear here, not
+private tasks internal to a CLI. New tabs follow the focused folder
 using Herdr's usual shell rules. **+ Group** creates an empty group;
 **...** moves a chat, including back to Standalone. Right-click to name
 a chat or workspace. Native space and tab order determine row order
