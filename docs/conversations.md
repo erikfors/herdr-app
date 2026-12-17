@@ -30,6 +30,31 @@ existing home, select Conversations in Settings or use
 `& $app do layout.switch --name main`. Neither command closes terminals.
 Isolation separates Herdr state, not agent accounts or permissions.
 
+### Try the UI without compiling Rust
+
+With a compatible Windows app and `hc` already available, use the trial
+environment above, replacing the `$app` assignment with the full path of
+the existing executable. Start it once, finish welcome and keep that
+isolated window open. From the fork root in the same PowerShell, use
+these **fresh trial only** steps. They create personal copies, not edits
+to installed defaults:
+
+```powershell
+$mod = Join-Path $env:HERDR_APP_HOME "mods\erik-conversations"
+$layout = Join-Path $env:HERDR_APP_HOME "layouts\erik-conversations.json"
+if ((Test-Path $mod) -or (Test-Path $layout)) { throw "Use a fresh trial home" }
+Copy-Item .\defaults\mods\erik-conversations $mod -Recurse
+Copy-Item .\defaults\layouts\erik-conversations.json $layout
+& $app check $mod
+& $app do layout.switch --name erik-conversations
+```
+
+This uses the installed version of Files: on stock 0.1.21 it remembers
+the preview while open, not across restarts. The fork build includes the
+opt-in restore behavior and automatic fresh-home selection.
+
+### Controls
+
 Use **+** to open a local project. New tabs follow the focused folder
 using Herdr's usual shell rules. **+ Group** creates an empty group;
 **...** moves a chat, including back to Standalone. Right-click to name
