@@ -55,14 +55,34 @@ opt-in restore behavior and automatic fresh-home selection.
 
 ### Controls
 
-Use **+ Create workspace** to open a local project. **+ New chat** offers Bob,
+Use **+ Create workspace** to enter a name and optional local folder. Leaving
+the folder blank creates an unassigned workspace; its shell starts at home.
+Right-click a workspace for a pointer-anchored menu without selecting it:
+Rename, Workspace path, Hide or Remove. Hide is desktop-only presentation state:
+running sessions and other clients are unchanged. **Hidden workspaces** shows
+the count and attention reports; open it to restore workspaces after a restart.
+Remove uses Herdr's confirmation dialog, stops that workspace's terminals and
+removes it across connected clients. It never deletes project files or saved
+agent history.
+
+**Workspace path** in the top bar, or **Workspace and chat paths** under
+**Edit chat**, edits the default for future launches. A chat's optional override
+applies to new chats launched from that chat; leaving it blank inherits the
+workspace default. The current live folder is displayed separately. Paths must
+be absolute directories accessible on the workspace's machine; remote paths
+are checked remotely, not with the local picker. Clearing a workspace root
+makes future launches start at that machine's home. These controls never send
+`cd`, restart a live agent or reload its instructions, model or MCP servers.
+Existing workspaces retain native folder-following behavior until a root is
+explicitly saved.
+
+**+ New chat** offers Bob,
 Clanker or a terminal. Right-click a chat with a child count to expand or
 collapse it. Select an indented subagent to peek at its terminal
 or focus its pane. Only live children reported by core appear here, not
-private tasks internal to a CLI. New tabs follow the focused folder
-using Herdr's usual shell rules. **+ Tab** creates a colored group by name.
+private tasks internal to a CLI. **+ Tab** creates a colored group by name.
 **Edit chat** (or Shift-click a chat) renames or moves it, including back to
-Standalone. Right-click a workspace to rename it. Native space and tab order determine row order
+Standalone. Native space and tab order determine row order
 within each section. Use **Menu** for native commands; Ctrl+Shift+B
 toggles Chats. Drag the divider after opening **Documents**.
 
@@ -102,3 +122,12 @@ Reopen against the same trial core: check order, selection, folds, preview
 and terminal addresses. Test a missing file and stock fallback. A restored
 tab or reused address is not proof of a resumed agent: verify live process
 continuity separately. Core loss can restore a shell instead.
+
+Workspace controls live in `workspace-actions.js`; `main.js` only mounts its
+panels, filters the rail and supplies launch folders. New launchers must spread
+`workspaceLaunchFolder(space, sourceTabId)` into `tab.new` (omitting the tab
+uses the active chat). New workspaces bind their root metadata by a unique
+initial-tab token when native IDs arrive; reloads reconcile without relaunching.
+Hide/root keys include machine and stable workspace ID. Chat overrides also
+include stable tab ID. Keep the `erik-conversations.*` storage namespace when
+cloning the mod so existing bindings and visibility choices survive.

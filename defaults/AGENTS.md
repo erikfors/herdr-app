@@ -189,6 +189,19 @@ tabs in Chats. Right-click a space to rename it. Switch to `main`
 ("Herdr") for the upstream layout and reset fallback. In Conversations,
 use + Tab for a named group and Edit chat or Shift-click to rename or move a chat. Groups only
 store tab IDs, names and folds on this screen; they never merge histories.
+Create workspace takes a name and optional local folder; blank creates an
+unassigned root with a home-directory shell. Right-click a workspace without
+selecting it to rename, edit its path, hide or remove it. Hide is desktop-only
+and keeps sessions running; Hidden workspaces restores them across restarts
+and retains attention hints. Remove confirms before stopping its terminals
+and removing it across connected clients; it never deletes project files.
+Workspace path (top bar) and Workspace and chat paths (Edit chat) validate
+absolute folders on the workspace's machine. The workspace default applies
+to future launches; a chat override applies to new chats opened from that chat.
+Blank overrides inherit; a blank workspace root uses that machine's home.
+The live folder is separate: saving never changes a running session's working
+directory, loaded instructions or tools. Existing spaces keep native folder
+following until a default is explicitly saved.
 Use + New chat for Bob, Clanker or a terminal. Bob and Clanker open the space machine's installed Copilot and Hermes
 presets in new tabs, with normal shell permissions. Names do not imply session recovery.
 Agents selects the workspace's direct tab by ID or launches it on first use.
