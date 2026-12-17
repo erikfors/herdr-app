@@ -191,9 +191,11 @@ use + Tab for a named group and Edit chat or Shift-click to rename or move a cha
 store tab IDs, names and folds on this screen; they never merge histories.
 Use + New chat for Bob, Clanker or a terminal. Bob and Clanker open the space machine's installed Copilot and Hermes
 presets in new tabs, with normal shell permissions. Names do not imply session recovery.
-Agents selects the workspace's direct tab by ID or launches it if absent.
+Agents selects the workspace's direct tab by ID or launches it on first use.
 Pending launches are matched on workspace updates, including after reload.
 An unresolved launch or missing saved tab never triggers an automatic retry.
+Saved chat means no matching live program is confirmed. Start fresh requires
+confirmation and opens a separate session without closing the old tab.
 Direct chats stay in their agent Tab. Add agent shortcut pins an installed preset, not a new profile.
 Right-click a chat with a child count to expand or fold its live children.
 Select an indented child terminal beneath a chat to peek at it

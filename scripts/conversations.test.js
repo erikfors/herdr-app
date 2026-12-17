@@ -67,7 +67,8 @@ test("agent shortcuts select their direct session without taking over ordinary c
   const space = { id: "s", active: true, machine: null, tabs: [{ id: "other", index: 1 }] };
   const host = {
     knownAgents: async () => [{ key: "copilot", installed: true, run: ["my-copilot"] }],
-    panes: () => [{ tab: "other", program: { key: "copilot" } }],
+    panes: () => space.tabs.map(tab => ({ tab: tab.id, terminal: tab.id, program: { key: "copilot" } })),
+    terminals: () => space.tabs.map(tab => ({ address: tab.id, state: "live" })),
   };
   const rail = () => mount({ part: "rail" }, [space], calls, store, host);
   assert.ok(!mount(null, [space], calls, store, host).text.includes("Bob"));
@@ -103,6 +104,31 @@ test("a late direct tab binds after reload without a second launch", async () =>
   await restored.click("agent-hermes");
   assert.equal(calls.filter(([cmd]) => cmd === "tab.new").length, 1);
   assert.deepEqual(calls.at(-1), ["tab.select", { id: "late" }]);
+});
+
+test("a restored shell is not a live agent and replacement requires confirmation", async () => {
+  const calls = [], store = new Map();
+  const space = { id: "s", active: true, machine: null, tabs: [] };
+  const host = {
+    knownAgents: async () => [{ key: "copilot", installed: true, run: ["copilot"] }],
+    panes: () => [{ tab: "saved", terminal: "old", program: { key: "shell" } }],
+    terminals: () => [{ address: "old", state: "live" }],
+  };
+  const rail = () => mount({ part: "rail" }, [space], calls, store, host);
+  await rail().click("agent-copilot");
+  space.tabs.push({ id: "saved", name: calls[0][1].name, named: true });
+  const restored = rail();
+  assert.ok(restored.text.includes("Saved chat"));
+  assert.ok(mount(null, [space], calls, store, host).text.includes("Bob (saved)"));
+  calls.length = 0;
+  restored.click("agent-copilot");
+  restored.click("recover-copilot");
+  await restored.settle();
+  assert.deepEqual(calls, [["tab.select", { id: "saved" }]]);
+  await restored.click("confirm-copilot");
+  assert.equal(calls[1][0], "tab.new");
+  assert.deepEqual(calls[1][1].argv, ["copilot"]);
+  assert.equal(space.tabs[0].id, "saved");
 });
 
 test("folded Tabs and inactive spaces count each non-idle report, unless offline", () => {

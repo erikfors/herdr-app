@@ -62,6 +62,9 @@ function reports() {
   }
   return {
     helpers,
+    running(tab, key) {
+      return all.some(p => p.tab === tab.id && live.has(p.terminal) && p.program?.key === key);
+    },
     state(tab) {
       const words = statuses.get(tab.id);
       if (!words) return tab.status;
@@ -180,12 +183,12 @@ function directState(space, key) {
   const value = typeof record === "string" ? { id: record } : record;
   if (value && typeof value === "object" && "id" in value && typeof value.id === "string") {
     const tab = space.tabs.find(tab => tab.id === value.id);
-    return { kind: tab ? "bound" : "missing", tab };
+    return { kind: tab ? "bound" : "missing", tab, token: value.id };
   }
   if (value && typeof value === "object" && "name" in value && "until" in value &&
       typeof value.name === "string" && value.name.startsWith("Direct ") && typeof value.until === "number") {
     const matches = space.tabs.filter(tab => tab.named && tab.name === value.name);
-    return { kind: "pending", tab: matches.length === 1 ? matches[0] : null, until: value.until };
+    return { kind: "pending", tab: matches.length === 1 ? matches[0] : null, until: value.until, token: value.name };
   }
   return { kind: "empty", tab: null };
 }
@@ -209,9 +212,9 @@ function startDirect(space, key, argv) {
   run("tab.new", { space: space.id, argv, name });
 }
 
-function launch(space, key, cx, direct = false) {
+function launch(space, key, cx, direct = false, replace = null) {
   const choice = shortcuts(space).get(key);
-  if (direct) {
+  if (direct && !replace) {
     const state = reconcile(space, key);
     if (state.tab) return run("tab.select", { id: state.tab.id });
     if (state.kind !== "empty") {
@@ -232,6 +235,11 @@ function launch(space, key, cx, direct = false) {
       if (current) {
         if (direct) {
           const state = reconcile(current, key);
+          if (!machines().some(m => m.name === current.machine && m.layout === "ready")) return;
+          if (replace && state.kind === replace.kind && state.token === replace.token &&
+              (state.kind !== "pending" || !state.tab) && (!state.tab || !reports().running(state.tab, key))) {
+            return startDirect(current, key, preset.run);
+          }
           if (state.tab) return run("tab.select", { id: state.tab.id });
           if (state.kind === "empty") startDirect(current, key, preset.run);
           return;
@@ -338,10 +346,36 @@ export default class Conversations extends View {
     if (!space) return column;
     const agents = section("agents", "AGENTS").border_t(1).border_color(t.border).pt(12);
     for (const [key, preset] of shortcuts(space)) {
-      const target = directTab(space, key);
+      const state = directState(space, key), target = state.tab;
+      const ready = connections.get(space.machine) === "ready";
+      const saved = target && !report.running(target, key);
+      const subtitle = !ready ? "Not connected" : saved ? "Saved chat" : state.kind === "missing" ? "Tab missing"
+        : state.kind === "pending" ? "Launch pending" : presets.has(key) ? preset.name : key;
       agents.child(tile(`agent-${key}`, preset.role, div().text_size(12).text_color(mix(t.foreground, palette[preset.tint], 0.65))
-        .child(presets.has(key) ? preset.name : key), target?.active, (_, cx) => launch(space, key, cx, true))
-        .tooltip(target ? "Show direct chat" : `Start ${preset.name}`));
+        .child(subtitle), target?.active, (_, cx) => {
+          if (ready) return launch(space, key, cx, true);
+        }).tooltip(target && ready ? "Show direct chat" : subtitle));
+      if (!ready || !(saved || state.kind === "missing" || state.kind === "pending")) continue;
+      const binding = directKey(space, key);
+      if (this.recovery?.binding === binding && this.recovery.token === state.token) {
+        agents.child(div().text_size(12).text_color(t.muted)
+          .child("Start a separate session? The previous one may still be running."))
+          .child(button(`confirm-${key}`, "Start new session", (_, cx) => {
+            this.recovery = null;
+            cx.notify();
+            return launch(space, key, cx, true, state);
+          }))
+          .child(button(`cancel-${key}`, "Cancel", (_, cx) => { this.recovery = null; cx.notify(); }));
+      } else {
+        agents.child(button(`recover-${key}`, "Start fresh", (_, cx) => {
+          if (state.kind === "pending" && state.until > Date.now()) {
+            notify({ title: "Still waiting for the direct chat", level: "warning" });
+            return;
+          }
+          this.recovery = { binding, token: state.token };
+          cx.notify();
+        }));
+      }
     }
     if (this.picker?.space === space.id) {
       const items = this.picker.items;
@@ -453,7 +487,8 @@ export default class Conversations extends View {
       if (!tab || grouped.has(tab.id)) continue;
       grouped.add(tab.id);
       const foldKey = `erik-conversations.fold.${space.id}.${key}`;
-      wrappers.push({ id: `agent-${key}`, name: preset.role, tint: preset.tint,
+      const live = connection === "ready" && report.running(tab, key);
+      wrappers.push({ id: `agent-${key}`, name: live ? preset.role : `${preset.role} (saved)`, tint: preset.tint,
         members: [tab.id], folded: shared(foldKey) === true, foldKey });
     }
     for (const g of wrappers) {
