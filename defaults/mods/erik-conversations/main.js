@@ -1,6 +1,6 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
-import { props, spaces, panes, theme, run, pickFolder, notify, shared, setShared, openOverlay, closeOverlay } from "herdr";
+import { props, spaces, panes, theme, run, pickFolder, notify, shared, setShared, openOverlay, closeOverlay, knownAgents } from "herdr";
 
 function button(id, label, action, active = false) {
   const t = theme();
@@ -20,6 +20,24 @@ function newSpace(_event, cx) {
 }
 
 const groupKey = space => `erik-conversations.v1.${space.id}`;
+const agents = new Map([["copilot", "Bob"], ["hermes", "Clanker"]]);
+
+function launch(space, key, cx) {
+  return cx.spawn(async () => {
+    const machine = space.machine ?? "this computer";
+    try {
+      const presets = await knownAgents({ on: space.machine });
+      const preset = presets.find(a => a.key === key);
+      if (!preset?.installed) {
+        notify({ title: `${key === "copilot" ? "Copilot" : "Hermes"} not found on ${machine}`, level: "warning" });
+        return;
+      }
+      if (spaces().some(s => s.id === space.id && s.machine === space.machine)) {
+        run("tab.new", { space: space.id, argv: preset.run });
+      }
+    } catch { notify({ title: `Cannot check agents on ${machine}`, level: "error" }); }
+  });
+}
 
 function groupsFor(space) {
   const data = shared(groupKey(space));
@@ -41,7 +59,8 @@ function dialog(space, options) {
 }
 
 function chat(space, tab, pane) {
-  const title = tab.named ? tab.name : `${tab.index}  ${pane?.program?.name ?? pane?.mod ?? "Terminal"}`;
+  const program = agents.get(pane?.program?.key) ?? pane?.program?.name ?? pane?.mod ?? "Terminal";
+  const title = tab.named ? tab.name : `${tab.index}  ${program}`;
   return h_flex().items_center().flex_none()
     .child(button(`chat-${tab.id}`, div().flex_1().min_w(0).truncate().child(title),
       () => run("tab.select", { id: tab.id }), tab.active).flex_1().min_w(0)
@@ -121,6 +140,9 @@ export default class Conversations extends View {
     const row = tab => chat(space, tab, byTab.get(tab.id));
     const list = column.id(`chats-${space.id}`).overflow_y_scrollbar()
       .child(div().px(7).py(6).font_semibold().truncate().child(space.name))
+      .child(h_flex().flex_none().gap(3)
+        .child(button("copilot", "Bob / Copilot", (_, cx) => launch(space, "copilot", cx)))
+        .child(button("hermes", "Clanker / Hermes", (_, cx) => launch(space, "hermes", cx))))
       .child(h_flex().child(button("shell", "+ Terminal", () => run("tab.new", { space: space.id })))
         .child(button("new-group", "+ Group", () => dialog(space, {}))));
     for (const g of groups) {

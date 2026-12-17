@@ -44,7 +44,21 @@ test("a renamed, collapsed group survives reload without changing terminal ident
   assert.deepEqual(calls, []);
 });
 
-function mount(props, spaces, calls, store = new Map()) {
+test("Bob uses the workspace machine's configured preset and unavailable Clanker never launches", async () => {
+  const calls = [], space = { id: "remote/a", machine: "remote", active: true, tabs: [] };
+  const ui = mount(null, [space], calls, new Map(), {
+    knownAgents: async ({ on }) => {
+      assert.equal(on, "remote");
+      return [{ key: "copilot", installed: true, run: ["my-copilot"] }, { key: "hermes", installed: false }];
+    },
+    notify: n => calls.push(n.title),
+  });
+  await ui.click("copilot");
+  await ui.click("hermes");
+  assert.deepEqual(calls, [["tab.new", { space: space.id, argv: ["my-copilot"] }], "Hermes not found on remote"]);
+});
+
+function mount(props, spaces, calls, store = new Map(), overrides = {}) {
   const events = new Map();
   const text = [];
   function element() {
@@ -69,6 +83,7 @@ function mount(props, spaces, calls, store = new Map()) {
     machines: () => [{ name: null, layout: "ready" }], theme: () => ({}),
     shared: key => store.get(key), setShared: (key, value) => store.set(key, structuredClone(value)),
     run: (...args) => calls.push(args),
+    ...overrides,
   };
   const src = read("mods/erik-conversations/main.js").replace(/^import .*;$/gm, "").replace("export default class", "return class");
   const Mod = new Function(...Object.keys(host), src)(...Object.values(host));
