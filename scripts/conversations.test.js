@@ -27,7 +27,7 @@ test("a renamed, collapsed group survives reload without changing terminal ident
   const open = props => mount(props, [space], calls, store);
   open().click("new-group");
   open(calls.pop().props).submit("Work");
-  open().click("move-x");
+  open().right("chat-x");
   open(calls.pop().props).click("target-0");
   open().click("rename-0");
   open(calls.pop().props).submit("Build");
@@ -37,7 +37,7 @@ test("a renamed, collapsed group survives reload without changing terminal ident
   assert.ok(restored.text.includes("Build") && restored.text.includes("Beta"));
   assert.ok(!restored.text.includes("New title"));
   restored.click("fold-0");
-  open().click("move-x");
+  open().right("chat-x");
   open(calls.pop().props).click("standalone");
   open().click("fold-0");
   assert.ok(open().text.includes("New title"));
@@ -70,7 +70,7 @@ test("folded Tabs and inactive spaces count each non-idle report, unless offline
   open().click("new-group");
   mount(calls.pop().props, [space], calls, store).submit("Work");
   for (const id of ["0", "1", "2"]) {
-    open().click(`move-${id}`);
+    open().right(`chat-${id}`);
     mount(calls.pop().props, [space], calls, store).click("target-0");
   }
   open().click("fold-0");
@@ -98,7 +98,7 @@ test("split tabs distinguish errors from input and do not attribute them to the 
   assert.ok(ui.text.includes("1  2 panes"));
 });
 
-test("live descendants appear under their chat and open without launching another session", () => {
+test("live descendants start folded and right-click toggles them without launching a session", async () => {
   const calls = [], space = { id: "s", machine: null, active: true, tabs: [{ id: "chat", named: true, name: "Build" }] };
   const host = {
     panes: () => [{ tab: "chat", terminal: "root" }],
@@ -111,9 +111,15 @@ test("live descendants appear under their chat and open without launching anothe
     ],
   };
   const ui = mount(null, [space], calls, new Map(), host);
+  assert.ok(ui.text.includes("2") && !ui.text.includes("Research"));
+  ui.right("chat-chat");
+  await ui.settle();
   assert.ok(ui.text.includes("Research") && ui.text.includes("Review"));
   assert.ok(!ui.text.includes("Finished") && !ui.text.includes("Elsewhere"));
   ui.click("helper-child");
+  ui.right("chat-chat");
+  await ui.settle();
+  assert.ok(!ui.text.includes("Review"));
   assert.deepEqual(calls, [["terminal.peek", { terminal: "child" }]]);
   assert.ok(mount({ part: "rail" }, [space], calls, new Map(), host).tips.includes("Awaiting input: 1"));
 });
@@ -168,6 +174,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     const el = new Proxy({}, { get: (_, key) => (...args) => {
       if (key === "id") id = args[0];
       if (key === "on_click") events.set(id, args[0]);
+      if (key === "on_mouse_down" && args[0] === "right") events.set(`right:${id}`, args[1]);
       if (key === "tooltip") tips.push(args[0]);
       if (key === "child" && typeof args[0] === "string") text.push(args[0]);
       if (key === "when" && args[0]) args[1](el);
@@ -206,7 +213,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     text.length = 0;
     events.clear();
     view.render(cx);
-  }, submit(name) { value = name; submit(); }, click: id => {
+  }, submit(name) { value = name; submit(); }, right(id) { return this.click(`right:${id}`); }, click: id => {
     assert.ok(events.has(id), `missing ${id}`);
     return events.get(id)({}, cx);
   } };

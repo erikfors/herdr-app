@@ -26,7 +26,7 @@ function reports() {
     add(tab, address);
     reported.set(address, status);
   }
-  const all = panes(), byTab = new Map();
+  const all = panes();
   const listed = new Set(all.map(p => p.terminal));
   const seen = new Set();
   function descend(tab, parent, depth) {
@@ -44,14 +44,13 @@ function reports() {
     }
   }
   for (const pane of all) {
-    byTab.set(pane.tab, pane);
     if (pane.terminal) {
       add(pane.tab, pane.terminal);
       descend(pane.tab, pane.terminal, 1);
     }
   }
   return {
-    byTab, helpers,
+    helpers,
     state(tab) {
       const words = statuses.get(tab.id);
       if (!words) return tab.status;
@@ -103,7 +102,7 @@ function signal(state, count = null) {
 function attention(tabs, connection, report) {
   if (connection !== "ready") return signal(displayState(null, connection));
   const states = tabs.map(report.state);
-  const row = h_flex().items_center().gap(9);
+  const row = h_flex().items_center().flex_wrap().gap(7);
   for (const state of ["blocked", "error", "working", "done"]) {
     const count = states.filter(s => s === state).length;
     if (count) row.child(signal(state, count));
@@ -138,6 +137,10 @@ function newSpace(_event, cx) {
 }
 
 const groupKey = space => `erik-conversations.v1.${space.id}`;
+const palette = [
+  ["#bc9afa", "#352e4c"], ["#f894b6", "#412c3e"], ["#84c9ff", "#293952"],
+  ["#59d8b9", "#203b3e"], ["#f5b579", "#40332f"], ["#b1cf80", "#323941"],
+];
 const presets = new Map([["copilot", { role: "Bob", name: "Copilot" }], ["hermes", { role: "Clanker", name: "Hermes" }]]);
 
 function launch(space, key, cx) {
@@ -166,6 +169,7 @@ function groupsFor(space) {
         typeof g.name !== "string" || !g.name.trim() || !Array.isArray(g.members)) continue;
     ids.add(g.id);
     groups.push({ id: g.id, name: g.name, folded: g.folded === true,
+      tint: Number.isInteger(g.tint) && palette[g.tint] ? g.tint : g.id % palette.length,
       members: g.members.filter(id => available.delete(id)) });
   }
   return groups;
@@ -176,17 +180,27 @@ function dialog(space, options) {
     props: { space: space.id, ...options } });
 }
 
-function chat(space, tab, report, connection) {
-  const pane = report.byTab.get(tab.id);
-  const program = presets.get(pane?.program?.key)?.role ?? pane?.program?.name ?? pane?.mod ?? "Terminal";
-  const title = tab.named ? tab.name : `${tab.index}  ${tab.panes > 1 ? `${tab.panes} panes` : program}`;
-  const row = h_flex().items_center().flex_none()
-    .child(tile(`chat-${tab.id}`, title, signal(displayState(report.state(tab), connection)), tab.active,
-      () => run("tab.select", { id: tab.id })).flex_1()
-      .on_mouse_down("right", () => run("tab.rename", { id: tab.id })))
-    .child(button(`move-${tab.id}`, "...", () => dialog(space, { tab: tab.id })).tooltip("Move to group"));
-  const helpers = report.helpers.get(tab.id);
-  if (!helpers?.length) return row;
+function chat(space, tab, report, connection, expanded) {
+  const t = colors(), helpers = report.helpers.get(tab.id) ?? [];
+  const title = tab.named ? tab.name : tab.panes > 1 ? `${tab.index}  ${tab.panes} panes` : `Chat ${tab.index}`;
+  const state = displayState(report.state(tab), connection);
+  const wash = { blocked: "#735310", done: "#184992", error: "#622433" }[state] ?? "#23243b";
+  const edit = () => dialog(space, { tab: tab.id });
+  const row = h_flex().id(`chat-${tab.id}`).items_center().flex_none().min_w(0).h(64).gap(10).px(12)
+    .rounded(9).bg(wash).border_1().border_color(tab.active ? t.foreground : t.border)
+    .cursor_pointer().hover(s => s.border_color(t.accent)).tooltip(title)
+    .on_click(e => e.modifiers?.shift ? edit() : run("tab.select", { id: tab.id }))
+    .on_mouse_down("right", (_, cx) => {
+      if (!helpers.length) return edit();
+      if (!expanded.delete(tab.id)) expanded.add(tab.id);
+      cx.notify();
+    })
+    .when(state !== "idle", el => el.child(signal(state)))
+    .child(v_flex().flex_1().min_w(0).gap(4)
+      .child(div().truncate().text_size(14).font_semibold().child(title))
+      .when(helpers.length > 0, el => el.child(h_flex().gap(5).text_size(12)
+        .tooltip("Subagents").child("\u21b3").child(String(helpers.length)))));
+  if (!helpers.length || !expanded.has(tab.id)) return row;
   return v_flex().flex_none().gap(3).child(row)
     .children(helpers.map(({ child, depth, status, hasPane }) => {
       const name = child.name || child.template || child.program?.name || child.address;
@@ -199,9 +213,10 @@ function chat(space, tab, report, connection) {
 
 export default class Conversations extends View {
   init() {
+    this.expanded = new Set();
     const p = props();
     if (p?.space && !p.tab) {
-      this.input = InputState.new({ value: p.name ?? "", placeholder: "Group name" });
+      this.input = InputState.new({ value: p.name ?? "", placeholder: "Tab name" });
       this.input.on("submit", () => this.save());
       this.input.focus();
     }
@@ -222,7 +237,8 @@ export default class Conversations extends View {
       if (!name) return;
       if (p.group == null) {
         const id = groups.reduce((next, g) => Math.max(next, g.id + 1), 0);
-        groups.push({ id, name, members: [], folded: false });
+        const tint = Math.floor(Math.random() * palette.length);
+        groups.push({ id, name, members: [], folded: false, tint });
       } else {
         const group = groups.find(g => g.id === p.group);
         if (group) group.name = name;
@@ -238,10 +254,14 @@ export default class Conversations extends View {
     if (p?.space) {
       const form = v_flex().size_full().p(14).gap(8).text_size(13).text_color(t.foreground);
       if (!space) return form.child("Workspace unavailable");
-      if (p.tab) return form.id("targets").overflow_y_scrollbar().child("Move chat to")
+      if (p.tab) return form.id("targets").overflow_y_scrollbar()
+        .child(button("rename-chat", "Rename chat", () => {
+          closeOverlay(p.overlay);
+          run("tab.rename", { id: p.tab });
+        })).child("Move chat to")
         .child(button("standalone", "Standalone", () => this.save()))
         .children(groupsFor(space).map(g => button(`target-${g.id}`, g.name, () => this.save(g.id))));
-      return form.child(p.group == null ? "New group" : "Rename group")
+      return form.child(p.group == null ? "New Tab" : "Rename Tab")
         .child(Input.new(this.input).h(34).px(8).rounded(6).bg(t.background))
         .child(h_flex().justify_end().child(button("cancel", "Cancel", () => closeOverlay(p.overlay)))
           .child(button("save", "Save", () => this.save(), true)));
@@ -250,11 +270,13 @@ export default class Conversations extends View {
       return h_flex().size_full().items_center().gap(4).px(8).text_size(13).border_b(1).border_color(t.border)
         .child(button("menu", "Menu", () => run("app.palette")))
         .child(button("chats", "Chats", () => run("layout.toggle", { id: "sidebar" })))
-        .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(space?.folder || space?.name || "Conversations"))
+        .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(space?.name || "Conversations"))
+        .children((space?.tabs ?? []).filter(tab => tab.active).map(tab =>
+          button(`move-${tab.id}`, "Edit chat", () => dialog(space, { tab: tab.id }))))
         .child(button("documents", "Documents", () => run("layout.toggle", { id: "documents" })))
         .child(button("settings", "Settings", () => run("app.settings")));
     }
-    const column = v_flex().size_full().min_h(0).p(7).gap(5).text_size(13).text_color(t.foreground);
+    const column = v_flex().size_full().min_h(0).p(10).gap(10).bg(t.surface).text_size(13).text_color(t.foreground);
     const connections = new Map(machines().map(m => [m.name, m.layout]));
     const report = reports();
     if (p?.part === "rail") {
@@ -269,7 +291,7 @@ export default class Conversations extends View {
     const groups = groupsFor(space);
     const grouped = new Set(groups.flatMap(g => g.members));
     const connection = connections.get(space.machine);
-    const row = tab => chat(space, tab, report, connection);
+    const row = tab => chat(space, tab, report, connection, this.expanded);
     const list = column.id(`chats-${space.id}`).overflow_y_scrollbar()
       .child(div().px(7).py(6).font_semibold().truncate().child(space.name))
       .child(h_flex().flex_none().gap(6)
@@ -277,7 +299,7 @@ export default class Conversations extends View {
           this.creating = this.creating === space.id ? null : space.id;
           cx.notify();
         }).h(38).flex_1().justify_center().bg(t.solid).text_color(t.solid_foreground).font_semibold())
-        .child(button("new-group", "+ Group", () => dialog(space, {})).h(38)))
+        .child(button("new-group", "+ Tab", () => dialog(space, {})).h(38)))
       .when(this.creating === space.id, el => {
         const choice = (key, label) => button(key, label, (_, cx) => {
           this.creating = null;
@@ -288,20 +310,25 @@ export default class Conversations extends View {
         return el.child(v_flex().flex_none().p(5).bg(t.background).rounded(8)
           .children(Array.from(presets, ([key, preset]) => choice(key, `${preset.role} / ${preset.name}`)))
           .child(choice("shell", "Terminal")));
-      })
-      .child(div().px(7).py(4).text_size(11).text_color(t.dim).child("Last report, not a live check"));
+      });
     for (const g of groups) {
       const tabs = space.tabs.filter(tab => g.members.includes(tab.id));
-      list.child(h_flex().flex_none().items_center()
+      const [edge, tint] = palette[g.tint];
+      const wrapper = v_flex().flex_none().border_l(4).border_b(3).rounded_l(10).border_color(edge);
+      wrapper.child(h_flex().flex_none().items_center().rounded_t(7).bg(tint).h(42).px(4)
         .child(button(`fold-${g.id}`, g.folded ? ">" : "v", () => {
           g.folded = !g.folded;
           setShared(groupKey(space), groups);
-        }).flex_1().min_w(0).child(div().flex_1().truncate().font_semibold().child(g.name)).child(String(tabs.length))
-          .when(tabs.length > 0, el => el.child(attention(tabs, connection, report))))
+        }).flex_1().min_w(0).text_color(edge).child(div().flex_1().truncate().font_semibold().child(g.name))
+          .when(tabs.length > 0, el => el.child(String(tabs.length))))
         .child(button(`rename-${g.id}`, "Edit", () => dialog(space, { group: g.id, name: g.name }))));
-      if (!g.folded) list.children(tabs.map(row));
+      const items = v_flex().flex_none().gap(7).p(8);
+      if (tabs.length) items.child(attention(tabs, connection, report));
+      if (!g.folded) items.children(tabs.map(row));
+      wrapper.child(items);
+      list.child(wrapper);
+      if (g.folded) list.child(div().mx(9).h(3).flex_none().rounded(2).bg(edge).opacity(0.5));
     }
-    return list.child(div().px(7).pt(8).text_size(11).text_color(t.dim).child("STANDALONE"))
-      .children(space.tabs.filter(tab => !grouped.has(tab.id)).map(row));
+    return list.children(space.tabs.filter(tab => !grouped.has(tab.id)).map(row));
   }
 }

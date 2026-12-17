@@ -185,14 +185,14 @@ Each file is one whole window. `layout.switch` (`ctrl-shift-l`) cycles
 through them, `layout.switch {name}` picks one; `shared("layout")` is the
 shown one's name. Fresh homes in this fork start on `erik-conversations`
 ("Conversations"). Pick a folder with + Workspace, select spaces on the rail and
-tabs in Chats. Right-click a space or chat to rename it. Switch to `main`
+tabs in Chats. Right-click a space to rename it. Switch to `main`
 ("Herdr") for the upstream layout and reset fallback. In Conversations,
-use + Group, Edit, and the chat's ... menu to organize tabs. Groups only
+use + Tab for a named group and Edit chat or Shift-click to rename or move a chat. Groups only
 store tab IDs, names and folds on this screen; they never merge histories.
 Use + New chat for Bob, Clanker or a terminal. Bob and Clanker open the space machine's installed Copilot and Hermes
-presets in new tabs, with normal shell permissions. Labels follow the
-current program, not a saved agent or a promise of session recovery.
-Select an indented live child terminal beneath a chat to peek at it
+presets in new tabs, with normal shell permissions. Names do not imply session recovery.
+Right-click a chat with a child count to expand or fold its live children.
+Select an indented child terminal beneath a chat to peek at it
 or focus its existing pane. Only core-reported parent links are shown.
 Workspace and group totals count chats by their most urgent report:
 yellow pulse (blocked), red (error), blue (unseen completion, not necessarily

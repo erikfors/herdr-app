@@ -56,14 +56,20 @@ opt-in restore behavior and automatic fresh-home selection.
 ### Controls
 
 Use **+ Workspace** to open a local project. **+ New chat** offers Bob,
-Clanker or a terminal. Select an indented subagent to peek at its terminal
+Clanker or a terminal. Right-click a chat with a child count to expand or
+collapse it. Select an indented subagent to peek at its terminal
 or focus its pane. Only live children reported by core appear here, not
 private tasks internal to a CLI. New tabs follow the focused folder
-using Herdr's usual shell rules. **+ Group** creates an empty group;
-**...** moves a chat, including back to Standalone. Right-click to name
-a chat or workspace. Native space and tab order determine row order
+using Herdr's usual shell rules. **+ Tab** creates a colored group by name.
+**Edit chat** (or Shift-click a chat) renames or moves it, including back to
+Standalone. Right-click a workspace to rename it. Native space and tab order determine row order
 within each section. Use **Menu** for native commands; Ctrl+Shift+B
 toggles Chats. Drag the divider after opening **Documents**.
+
+The bottom strip belongs to the native terminal. The CLI positions its
+own prompt. Green grid = working, yellow pulse = blocked, blue = unseen
+completion and red = error. Counts summarize chats, not processes. Idle
+is unmarked; unknown or disconnected sessions are not assumed idle.
 
 ## Updating the fork
 

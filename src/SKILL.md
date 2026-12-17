@@ -6,7 +6,9 @@ what the person sees. For starting, reading, messaging, waiting on or cleaning
 up agents and programs, read `hc --skill` and use hc.
 Your terminal address is `$HC_TERMINAL_ID`; it is not a pane ID.
 
-In `erik-conversations`, workspaces are spaces and chats are tabs.
+In `erik-conversations`, workspaces are spaces and chats are native tabs.
+The sidebar's colored Tabs are local groups, not native tabs. Use Edit chat
+to move or rename a chat. Right-click a child count to reveal live descendants.
 Use `space.select` and `tab.select` to show existing sessions; `layout.switch`
 with `name` set to `main` restores the stock view.
 
