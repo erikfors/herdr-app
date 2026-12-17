@@ -113,7 +113,7 @@ function attention(tabs, connection, report) {
 
 function tile(id, title, status, active, action) {
   const t = colors();
-  return v_flex().id(id).h(62).flex_none().min_w(0).px(12).gap(5).justify_center().rounded(9)
+  return v_flex().id(id).min_h(64).py(10).flex_none().min_w(0).px(12).gap(5).justify_center().rounded(9)
     .border_1().border_color(active ? t.accent : t.border).bg(active ? t.selected : t.background)
     .cursor_pointer().hover(s => s.bg(t.hover)).tooltip(title).on_click(action)
     .child(div().text_size(14).font_semibold().truncate().child(title)).child(status);
@@ -137,24 +137,47 @@ function newSpace(_event, cx) {
 }
 
 const groupKey = space => `erik-conversations.v1.${space.id}`;
+/** @type {Array<[`#${string}`, `#${string}`]>} */
 const palette = [
   ["#bc9afa", "#352e4c"], ["#f894b6", "#412c3e"], ["#84c9ff", "#293952"],
   ["#59d8b9", "#203b3e"], ["#f5b579", "#40332f"], ["#b1cf80", "#323941"],
 ];
-const presets = new Map([["copilot", { role: "Bob", name: "Copilot" }], ["hermes", { role: "Clanker", name: "Hermes" }]]);
+const presets = new Map([["copilot", { role: "Bob", name: "Copilot", tint: 2 }], ["hermes", { role: "Clanker", name: "Hermes", tint: 0 }]]);
+const shortcutKey = space => `erik-conversations.shortcuts.${space.id}`;
+const directName = preset => `${preset.role} / Direct`;
 
-function launch(space, key, cx) {
+function shortcuts(space) {
+  const choices = new Map(presets);
+  const extra = shared(shortcutKey(space));
+  for (const item of Array.isArray(extra) ? extra : []) {
+    if (typeof item?.key === "string" && typeof item.name === "string" && !choices.has(item.key))
+      choices.set(item.key, { role: item.name, name: item.name, tint: 3 });
+  }
+  return choices;
+}
+
+function directTab(space, preset) {
+  return space.tabs.find(tab => tab.named && tab.name === directName(preset));
+}
+
+function launch(space, key, cx, direct = false) {
+  const choice = shortcuts(space).get(key);
+  const existing = direct && directTab(space, choice);
+  if (existing) return run("tab.select", { id: existing.id });
   return cx.spawn(async () => {
     const machine = space.machine ?? "this computer";
     try {
       const available = await knownAgents({ on: space.machine });
       const preset = available.find(a => a.key === key);
       if (!preset?.installed) {
-        notify({ title: `${presets.get(key).name} not found on ${machine}`, level: "warning" });
+        notify({ title: `${choice.name} not found on ${machine}`, level: "warning" });
         return;
       }
-      if (spaces().some(s => s.id === space.id && s.machine === space.machine)) {
-        run("tab.new", { space: space.id, argv: preset.run });
+      const current = spaces().find(s => s.id === space.id && s.machine === space.machine && s.active);
+      if (current) {
+        const target = direct && directTab(current, choice);
+        if (target) return run("tab.select", { id: target.id });
+        run("tab.new", { space: space.id, argv: preset.run, ...(direct ? { name: directName(choice) } : {}) });
       }
     } catch { notify({ title: `Cannot check agents on ${machine}`, level: "error" }); }
   });
@@ -180,9 +203,9 @@ function dialog(space, options) {
     props: { space: space.id, ...options } });
 }
 
-function chat(space, tab, report, connection, expanded) {
+function chat(space, tab, report, connection, expanded, direct = false) {
   const t = colors(), helpers = report.helpers.get(tab.id) ?? [];
-  const title = tab.named ? tab.name : tab.panes > 1 ? `${tab.index}  ${tab.panes} panes` : `Chat ${tab.index}`;
+  const title = direct ? "Direct" : tab.named ? tab.name : tab.panes > 1 ? `${tab.index}  ${tab.panes} panes` : `Chat ${tab.index}`;
   const state = displayState(report.state(tab), connection);
   const wash = { blocked: "#735310", done: "#184992", error: "#622433" }[state] ?? "#23243b";
   const edit = () => dialog(space, { tab: tab.id });
@@ -220,6 +243,52 @@ export default class Conversations extends View {
       this.input.on("submit", () => this.save());
       this.input.focus();
     }
+  }
+
+  availableShortcuts(space, cx) {
+    return cx.spawn(async cx => {
+      try {
+        const available = await knownAgents({ on: space.machine });
+        const current = shortcuts(space);
+        this.picker = { space: space.id, items: available.filter(a => a.installed && !current.has(a.key)) };
+        cx.notify();
+      } catch { notify({ title: "Cannot check installed presets", level: "error" }); }
+    });
+  }
+
+  rail(column, all, space, connections, report) {
+    const t = colors();
+    const section = (id, title) => v_flex().id(id).flex_1().min_h(0).gap(8).overflow_y_scrollbar()
+      .child(div().text_size(12).font_semibold().text_color(t.muted).child(title));
+    const work = section("workspaces", "WORKSPACES")
+      .children(all.map(s => tile(`space-${s.id}`, s.name, attention(s.tabs, connections.get(s.machine), report),
+        s.active, () => run("space.select", { id: s.id }))
+        .tooltip(`${s.name}  ${s.machine ?? "Local"}  ${s.folder}`)
+        .on_mouse_down("right", () => run("space.rename", { id: s.id }))))
+      .child(button("add-space", "+ Create workspace", newSpace).h(38).tooltip("Open local folder"));
+    column.child(work);
+    if (!space) return column;
+    const agents = section("agents", "AGENTS").border_t(1).border_color(t.border).pt(12);
+    for (const [key, preset] of shortcuts(space)) {
+      const target = directTab(space, preset);
+      agents.child(tile(`agent-${key}`, preset.role, div().text_size(12).text_color(palette[preset.tint][0])
+        .child(presets.has(key) ? preset.name : key), target?.active, (_, cx) => launch(space, key, cx, true))
+        .tooltip(target ? "Show direct chat" : `Start ${preset.name}`));
+    }
+    if (this.picker?.space === space.id) {
+      const items = this.picker.items;
+      if (!items.length) agents.child("No more installed presets");
+      for (const { key, name } of items) {
+        agents.child(button(`pin-${key}`, name, () => {
+          const pinned = Array.from(shortcuts(space), ([key, p]) => ({ key, name: p.name }))
+            .filter(p => !presets.has(p.key));
+          this.picker = null;
+          setShared(shortcutKey(space), [...pinned, { key, name }]);
+        }));
+      }
+      agents.child(button("cancel-pin", "Cancel", (_, cx) => { this.picker = null; cx.notify(); }));
+    } else agents.child(button("add-agent", "+ Add agent shortcut", (_, cx) => this.availableShortcuts(space, cx)));
+    return column.child(agents);
   }
 
   save(target = null) {
@@ -279,21 +348,14 @@ export default class Conversations extends View {
     const column = v_flex().size_full().min_h(0).p(10).gap(10).bg(t.surface).text_size(13).text_color(t.foreground);
     const connections = new Map(machines().map(m => [m.name, m.layout]));
     const report = reports();
-    if (p?.part === "rail") {
-      return column.id("workspaces").overflow_y_scrollbar().bg(t.surface)
-        .child(button("add-space", "+ Workspace", newSpace).h(38).tooltip("Open local folder"))
-        .children(all.map(s => tile(`space-${s.id}`, s.name, attention(s.tabs, connections.get(s.machine), report),
-          s.active, () => run("space.select", { id: s.id }))
-          .tooltip(`${s.name}  ${s.machine ?? "Local"}  ${s.folder}`)
-          .on_mouse_down("right", () => run("space.rename", { id: s.id }))));
-    }
+    if (p?.part === "rail") return this.rail(column, all, space, connections, report);
     if (!space) return column.child(button("open", "Open local folder", newSpace));
     const groups = groupsFor(space);
     const grouped = new Set(groups.flatMap(g => g.members));
     const connection = connections.get(space.machine);
     const row = tab => chat(space, tab, report, connection, this.expanded);
     const list = column.id(`chats-${space.id}`).overflow_y_scrollbar()
-      .child(div().px(7).py(6).font_semibold().truncate().child(space.name))
+      .child(div().px(7).py(6).font_semibold().truncate().child("Chats"))
       .child(h_flex().flex_none().gap(6)
         .child(button("new-chat", this.creating === space.id ? "Cancel" : "+ New chat", (_, cx) => {
           this.creating = this.creating === space.id ? null : space.id;
@@ -311,20 +373,30 @@ export default class Conversations extends View {
           .children(Array.from(presets, ([key, preset]) => choice(key, `${preset.role} / ${preset.name}`)))
           .child(choice("shell", "Terminal")));
       });
-    for (const g of groups) {
+    const wrappers = [...groups];
+    for (const [key, preset] of shortcuts(space)) {
+      const tab = directTab(space, preset);
+      if (!tab || grouped.has(tab.id)) continue;
+      grouped.add(tab.id);
+      const foldKey = `erik-conversations.fold.${space.id}.${key}`;
+      wrappers.push({ id: `agent-${key}`, name: preset.role, tint: preset.tint,
+        members: [tab.id], folded: shared(foldKey) === true, foldKey });
+    }
+    for (const g of wrappers) {
       const tabs = space.tabs.filter(tab => g.members.includes(tab.id));
       const [edge, tint] = palette[g.tint];
       const wrapper = v_flex().flex_none().border_l(4).border_b(3).rounded_l(10).border_color(edge);
       wrapper.child(h_flex().flex_none().items_center().rounded_t(7).bg(tint).h(42).px(4)
         .child(button(`fold-${g.id}`, g.folded ? ">" : "v", () => {
           g.folded = !g.folded;
-          setShared(groupKey(space), groups);
+          if (g.foldKey) setShared(g.foldKey, g.folded);
+          else setShared(groupKey(space), groups);
         }).flex_1().min_w(0).text_color(edge).child(div().flex_1().truncate().font_semibold().child(g.name))
           .when(tabs.length > 0, el => el.child(String(tabs.length))))
-        .child(button(`rename-${g.id}`, "Edit", () => dialog(space, { group: g.id, name: g.name }))));
+        .when(!g.foldKey, el => el.child(button(`rename-${g.id}`, "Edit", () => dialog(space, { group: g.id, name: g.name })))));
       const items = v_flex().flex_none().gap(7).p(8);
       if (tabs.length) items.child(attention(tabs, connection, report));
-      if (!g.folded) items.children(tabs.map(row));
+      if (!g.folded) items.children(tabs.map(tab => chat(space, tab, report, connection, this.expanded, !!g.foldKey)));
       wrapper.child(items);
       list.child(wrapper);
       if (g.folded) list.child(div().mx(9).h(3).flex_none().rounded(2).bg(edge).opacity(0.5));

@@ -184,13 +184,15 @@ the highlighted line shows where it will land.
 Each file is one whole window. `layout.switch` (`ctrl-shift-l`) cycles
 through them, `layout.switch {name}` picks one; `shared("layout")` is the
 shown one's name. Fresh homes in this fork start on `erik-conversations`
-("Conversations"). Pick a folder with + Workspace, select spaces on the rail and
+("Conversations"). Pick a folder with + Create workspace, select spaces on the rail and
 tabs in Chats. Right-click a space to rename it. Switch to `main`
 ("Herdr") for the upstream layout and reset fallback. In Conversations,
 use + Tab for a named group and Edit chat or Shift-click to rename or move a chat. Groups only
 store tab IDs, names and folds on this screen; they never merge histories.
 Use + New chat for Bob, Clanker or a terminal. Bob and Clanker open the space machine's installed Copilot and Hermes
 presets in new tabs, with normal shell permissions. Names do not imply session recovery.
+Agents selects the workspace's named direct tab (e.g. `Bob / Direct`) or
+launches it if absent. Add agent shortcut pins an installed preset, not a new profile.
 Right-click a chat with a child count to expand or fold its live children.
 Select an indented child terminal beneath a chat to peek at it
 or focus its existing pane. Only core-reported parent links are shown.

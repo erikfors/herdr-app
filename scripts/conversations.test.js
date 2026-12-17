@@ -62,6 +62,24 @@ test("Bob uses the workspace machine's configured preset and unavailable Clanker
   assert.deepEqual(calls, [["tab.new", { space: space.id, argv: ["my-copilot"] }], "Hermes not found on remote"]);
 });
 
+test("agent shortcuts select their direct session without taking over ordinary chats", async () => {
+  const calls = [], store = new Map();
+  const space = { id: "s", active: true, machine: null, tabs: [{ id: "other", index: 1 }] };
+  const host = {
+    knownAgents: async () => [{ key: "copilot", installed: true, run: ["my-copilot"] }],
+    panes: () => [{ tab: "other", program: { key: "copilot" } }],
+  };
+  const rail = () => mount({ part: "rail" }, [space], calls, store, host);
+  assert.ok(!mount(null, [space], calls, store, host).text.includes("Bob"));
+  await rail().click("agent-copilot");
+  assert.deepEqual(calls, [["tab.new", { space: "s", name: "Bob / Direct", argv: ["my-copilot"] }]]);
+  space.tabs.push({ id: "direct", named: true, name: "Bob / Direct" });
+  await rail().click("agent-copilot");
+  assert.deepEqual(calls[1], ["tab.select", { id: "direct" }]);
+  const sidebar = mount(null, [space], calls, store, host);
+  assert.ok(sidebar.text.includes("Bob") && sidebar.text.includes("Direct"));
+});
+
 test("folded Tabs and inactive spaces count each non-idle report, unless offline", () => {
   const store = new Map(), calls = [];
   const space = { id: "a", machine: null, active: true,
