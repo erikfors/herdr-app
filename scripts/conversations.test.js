@@ -259,15 +259,240 @@ test("Files reopens the chosen document only in the original workspace and folde
   assert.equal(reads.length, 2);
 });
 
-function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "erik-conversations") {
+const workspaceKey = space => `erik-conversations.workspace.${JSON.stringify([space.machine ?? null, space.id])}`;
+const chatFolderKey = (space, tab) => `erik-conversations.chat-folder.${JSON.stringify([space.machine ?? null, space.id, tab])}`;
+
+test("workspace context menu stays at the pointer and targets an inactive workspace", () => {
+  const calls = [], spaces = [{ id: "a", name: "One", active: true, tabs: [] }, { id: "b", name: "Two", tabs: [] }];
+  const rail = mount({ part: "rail" }, spaces, calls);
+  rail.right("space-b", { position: { x: 932, y: 440 } });
+  const menu = calls.pop();
+  assert.equal(rail.stopped, 1);
+  assert.equal(menu.kind, "popup");
+  assert.deepEqual(menu.at, { x: 932, y: 440 });
+  mount(menu.props, spaces, calls).click("workspace-action-0");
+  assert.deepEqual(calls, [["space.rename", { id: "b" }]]);
+  assert.equal(spaces[0].active, true);
+});
+
+test("hide survives reload, retains attention and identity, and restore never stops sessions", () => {
+  const calls = [], store = new Map(), spaces = [
+    { id: "a", name: "One", active: true, machine: null, tabs: [{ id: "t", status: "blocked" }] },
+    { id: "b", name: "Two", tabs: [] },
+  ];
+  const open = props => mount(props, spaces, calls, store);
+  open({ part: "rail" }).right("space-a");
+  open(calls.pop().props).click("workspace-action-2");
+  assert.deepEqual(calls, [["space.select", { id: "b" }]]);
+  calls.length = 0;
+  const restoredRail = open({ part: "rail" });
+  assert.ok(!restoredRail.has("space-a") && restoredRail.has("space-b"));
+  assert.ok(restoredRail.text.includes("Hidden workspaces (1)"));
+  assert.ok(restoredRail.tips.includes("Awaiting input: 1"));
+  restoredRail.click("hidden-spaces");
+  const hidden = open(calls.pop().props);
+  hidden.click("restore-a");
+  assert.ok(open({ part: "rail" }).has("space-a"));
+  assert.deepEqual(spaces[0].tabs.map(t => t.id), ["t"]);
+  assert.deepEqual(calls, []);
+});
+
+test("remove opens the existing native confirmation rather than closing directly", () => {
+  const calls = [], space = { id: "b", name: "Project", machine: null, tabs: [] };
+  mount({ part: "rail" }, [space], calls).right("space-b");
+  mount(calls.pop().props, [space], calls).click("workspace-action-3");
+  const confirmation = calls.pop();
+  assert.equal(confirmation.mod, "confirm");
+  assert.match(confirmation.props.detail, /stops all terminals/);
+  assert.match(confirmation.props.detail, /files.*not deleted/);
+  assert.deepEqual(confirmation.props.command, { name: "space.close", args: { id: "b", confirmed: true } });
+  assert.deepEqual(calls, []);
+});
+
+test("offline and stale workspace menus never rename, edit or remove the wrong target", () => {
+  const calls = [], space = { id: "remote/s", name: "Remote", machine: "remote", tabs: [] };
+  const host = { machines: () => [{ name: "remote", layout: "unavailable" }] };
+  mount({ part: "rail" }, [space], calls, new Map(), host).right("space-remote/s");
+  const options = calls.pop().props;
+  const store = new Map(), menu = mount(options, [space], calls, store, host);
+  for (const n of [0, 1, 3]) menu.click(`workspace-action-${n}`);
+  assert.deepEqual(calls, []);
+  menu.click("workspace-action-2");
+  assert.equal(store.get(workspaceKey(space)).hidden, true);
+  const available = [space];
+  const stale = mount(options, available, calls, store, { machines: () => [{ name: "remote", layout: "ready" }] });
+  available.length = 0;
+  stale.click("workspace-action-3");
+  assert.deepEqual(calls, []);
+});
+
+test("a folderless workspace binds its unassigned root after reload without another launch", async () => {
+  const calls = [], store = new Map(), spaces = [];
+  mount({ part: "rail" }, spaces, calls, store).click("add-space");
+  const form = mount(calls.pop().props, spaces, calls, store);
+  form.input(0, "Notes");
+  await form.click("workspace-save");
+  assert.equal(calls.length, 1);
+  const [command, launch] = calls[0];
+  assert.equal(command, "space.new");
+  assert.equal(launch.name, "Notes");
+  assert.equal(launch.folder, "/home/test");
+  assert.equal(launch.machine, "");
+  const space = { id: "new", name: "Notes", machine: null, active: true,
+    tabs: [{ id: "initial", name: launch.tab, named: true, active: true }] };
+  spaces.push(space);
+  mount({ part: "rail" }, spaces, calls, store);
+  mount({ part: "rail" }, spaces, calls, store);
+  assert.equal(store.get(workspaceKey(space)).root, null);
+  assert.deepEqual(calls.at(-1), ["tab.rename", { id: "initial", name: "" }]);
+  assert.equal(calls.filter(c => c[0] === "space.new").length, 1);
+  assert.equal(store.get("erik-conversations.workspace-launches").length, 0);
+  const chats = mount(null, spaces, calls, store);
+  chats.click("new-chat"); await chats.settle(); chats.click("shell");
+  assert.deepEqual(calls.at(-1), ["tab.new", { space: "new", folder: "/home/test" }]);
+});
+
+test("create validates before persisting, guards duplicate submit, and cancellation prevents late creation", async () => {
+  const calls = [], store = new Map();
+  let finish;
+  const host = { exec: () => new Promise(resolve => { finish = resolve; }) };
+  const form = mount({ workspaceAction: "new", machine: null }, [], calls, store, host);
+  form.input(0, "Build"); form.input(1, "/project");
+  const first = form.click("workspace-save");
+  form.click("workspace-save");
+  assert.equal(store.size, 0);
+  form.click("workspace-cancel");
+  finish({ code: 0 });
+  await first;
+  assert.deepEqual(calls, []);
+  assert.equal(store.size, 0);
+  const retry = mount({ workspaceAction: "new", machine: null }, [], calls, store);
+  retry.input(0, "Build"); retry.input(1, "relative");
+  await retry.click("workspace-save"); await retry.settle();
+  assert.ok(retry.text.includes("Use an absolute folder path."));
+  assert.equal(store.size, 0);
+  assert.deepEqual(calls, []);
+});
+
+test("workspace and chat paths validate on the remote machine and only change future launches", async () => {
+  const calls = [], checked = [], store = new Map();
+  const space = { id: "remote/s", name: "Project", machine: "remote", active: true, folder: "/old",
+    tabs: [{ id: "remote/t", active: true }] };
+  const host = {
+    machines: () => [{ name: "remote", layout: "ready" }],
+    panes: () => [{ tab: "remote/t", cwd: "/live" }],
+    exec: async (cmd, argv, options) => { checked.push([cmd, argv, options]); return { code: 0 }; },
+    knownAgents: async () => [{ key: "copilot", installed: true, run: ["copilot"] }],
+  };
+  const bar = mount({ part: "bar" }, [space], calls, store, host);
+  bar.click("workspace-path");
+  const form = mount(calls.pop().props, [space], calls, store, host);
+  assert.ok(form.text.includes("Live folder (unchanged): /live"));
+  assert.ok(!form.has("browse-workspace"));
+  form.input(1, "/default"); form.input(2, "/override");
+  await form.click("workspace-save");
+  assert.deepEqual(checked.map(c => [c[1].at(-1), c[2].on]), [["/default", "remote"], ["/override", "remote"]]);
+  assert.deepEqual(calls, []);
+  assert.equal(space.folder, "/old");
+  assert.equal(store.get(workspaceKey(space)).root, "/default");
+  assert.equal(store.get(chatFolderKey(space, "remote/t")), "/override");
+  const chats = mount(null, [space], calls, store, host);
+  chats.click("new-chat"); await chats.settle(); await chats.click("copilot");
+  assert.deepEqual(calls.at(-1), ["tab.new", { space: space.id, argv: ["copilot"], folder: "/override" }]);
+  space.tabs[0].active = false;
+  const rail = mount({ part: "rail" }, [space], calls, store, host);
+  await rail.click("agent-copilot");
+  assert.equal(calls.at(-1)[1].folder, "/default");
+});
+
+test("invalid or disconnected paths leave stored defaults unchanged, and clearing overrides inherits", async () => {
+  const calls = [], store = new Map(), space = { id: "s", machine: null, active: true, folder: "/native",
+    tabs: [{ id: "t", active: true }] };
+  store.set(workspaceKey(space), { root: "/saved", hidden: true });
+  store.set(chatFolderKey(space, "t"), "/override");
+  const options = { workspaceAction: "paths", space: "s", machine: null, tab: "t" };
+  const invalid = mount(options, [space], calls, store, { exec: async () => ({ code: 1 }) });
+  invalid.input(1, "/missing");
+  await invalid.click("workspace-save");
+  assert.equal(store.get(workspaceKey(space)).root, "/saved");
+  let resolve;
+  let layout = "ready";
+  const late = mount(options, [space], calls, store, {
+    exec: () => new Promise(r => { resolve = r; }),
+    machines: () => [{ name: null, layout }],
+  });
+  late.input(2, "");
+  const work = late.click("workspace-save");
+  layout = "unavailable"; resolve({ code: 0 }); await work;
+  assert.equal(store.get(workspaceKey(space)).root, "/saved");
+  const clear = mount(options, [space], calls, store);
+  clear.input(1, ""); clear.input(2, "");
+  await clear.click("workspace-save");
+  assert.deepEqual(store.get(workspaceKey(space)), { root: null, hidden: true });
+  assert.equal(store.get(chatFolderKey(space, "t")), null);
+  const chats = mount(null, [space], calls, store);
+  chats.click("new-chat"); await chats.settle(); chats.click("shell");
+  assert.deepEqual(calls, [["tab.new", { space: "s", folder: "/home/test" }]]);
+});
+
+test("Windows folder checks quote literal paths and fall back only when remote sh is missing", async () => {
+  const calls = [], checked = [], space = { id: "s", machine: "win", tabs: [] };
+  const folder = "C:\\a $b; (c) 'quoted'\u2019";
+  const form = mount({ workspaceAction: "paths", space: "s", machine: "win" }, [space], calls, new Map(), {
+    machines: () => [{ name: "win", layout: "ready" }],
+    exec: async (cmd, argv, options) => {
+      checked.push([cmd, argv, options]);
+      if (cmd === "sh") throw new Error("cannot start sh: program not found");
+      return { code: 0 };
+    },
+  });
+  form.input(1, folder);
+  await form.click("workspace-save");
+  assert.equal(checked[1][0], "powershell");
+  assert.equal(checked[1][2].on, "win");
+  assert.ok(checked[1][1].at(-1).includes("''quoted''\u2019\u2019"));
+  assert.deepEqual(calls, []);
+});
+
+test("malformed metadata is ignored and launch folders stay scoped to stable machine/space/tab IDs", async () => {
+  const calls = [], store = new Map(), space = { id: "s", machine: null, active: true, tabs: [{ id: "t", active: true }] };
+  store.set(workspaceKey(space), { root: { folder: "/wrong" }, hidden: "yes" });
+  store.set(chatFolderKey(space, "t"), { folder: "/wrong" });
+  store.set("erik-conversations.workspace-launches", [null, 3, { token: "Workspace bad", root: {}, machine: null }]);
+  const ui = mount(null, [space], calls, store);
+  ui.click("new-chat"); await ui.settle(); ui.click("shell");
+  assert.deepEqual(calls.pop(), ["tab.new", { space: "s" }]);
+  store.set(workspaceKey({ id: "s", machine: "other" }), { root: "/wrong", hidden: true });
+  assert.ok(mount({ part: "rail" }, [space], calls, store).has("space-s"));
+});
+
+test("native mod clones keep every workspace overlay in the personal copy without migrating shared keys", () => {
+  const calls = [], store = new Map(), space = { id: "s", name: "Project", machine: null, tabs: [] };
+  const clone = source => source.replaceAll('mod: "erik-conversations"', 'mod: "personal"');
+  const open = props => mount(props, [space], calls, store, {}, "erik-conversations", clone);
+  const rail = open({ part: "rail" });
+  rail.click("add-space");
+  assert.equal(calls.pop().mod, "personal");
+  rail.right("space-s");
+  const menu = calls.pop();
+  assert.equal(menu.mod, "personal");
+  open(menu.props).click("workspace-action-1");
+  assert.equal(calls.pop().mod, "personal");
+  open(menu.props).click("workspace-action-2");
+  assert.equal(store.get(workspaceKey(space)).hidden, true);
+});
+
+function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "erik-conversations", transform = source => source) {
   const events = new Map();
-  const text = [], tips = [];
+  const text = [], tips = [], inputs = [];
+  let view, stopped = 0;
   function element() {
     let id;
     const el = new Proxy({}, { get: (_, key) => (...args) => {
       if (key === "id") id = args[0];
       if (key === "on_click") events.set(id, args[0]);
       if (key === "on_mouse_down" && args[0] === "right") events.set(`right:${id}`, args[1]);
+      if (key === "on_key_down") events.set(`key:${id}`, args[0]);
       if (key === "tooltip") tips.push(args[0]);
       if (key === "child" && typeof args[0] === "string") text.push(args[0]);
       if (key === "when" && args[0]) args[1](el);
@@ -275,40 +500,56 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     } });
     return el;
   }
-  let submit, value;
+  let submit;
   const host = {
-    openOverlay: options => calls.push(options), closeOverlay() {},
-    Input: { new: element }, InputState: { new: () => ({
-      focus() {}, value: () => value, on(key, fn) { if (key === "submit") submit = fn; },
-    }) },
+    openOverlay: options => calls.push(options), closeOverlay() { view?.close?.(); },
+    Input: { new: element }, InputState: { new: ({ value = "" } = {}) => {
+      const input = {
+        focus() {}, release() {}, value: () => value, set_value: v => { value = v; },
+        on(key, fn) { if (key === "submit") submit = fn; },
+      };
+      inputs.push(input);
+      return input;
+    } },
     View: class {}, div: element, svg: element, v_flex: element, h_flex: element,
     props: () => props, spaces: () => spaces, panes: () => [],
     terminals: () => [], agents: () => [],
     machines: () => [{ name: null, layout: "ready" }], theme: () => ({}),
+    window: () => ({ platform: "linux" }), settings: () => ({}), home: () => "/home/test",
+    exec: async () => ({ code: 0 }), pickFolder: async () => null,
     shared: key => store.get(key), setShared: (key, value) => store.set(key, structuredClone(value)),
     run: (...args) => calls.push(args),
     ...overrides,
   };
-  const src = read(`mods/${mod}/main.js`).replace(/^import .*;$/gm, "").replace("export default class", "return class");
+  if (mod === "erik-conversations") {
+    const module = read("mods/erik-conversations/workspace-actions.js");
+    const names = [...module.matchAll(/^export (?:async )?(?:const|function|class) (\w+)/gm)].map(m => m[1]);
+    const src = module.replace(/^import .*;$/gm, "").replace(/^export /gm, "") + `\nreturn { ${names.join(", ")} };`;
+    Object.assign(host, new Function(...Object.keys(host), src)(...Object.values(host)));
+  }
+  const src = transform(read(`mods/${mod}/main.js`)).replace(/^import .*;$/gm, "").replace("export default class", "return class");
   const Mod = new Function(...Object.keys(host), src)(...Object.values(host));
-  const view = new Mod();
+  view = new Mod();
   const tasks = [], timers = [];
-  const cx = { notify() {}, timer: { every() {}, after(ms, fn) { timers.push(fn); } }, spawn(fn) {
+  const cx = { notify() {}, stop_propagation() { stopped++; }, focus_handle: () => ({ focus() {} }),
+    timer: { every() {}, after(ms, fn) { timers.push(fn); } }, spawn(fn) {
     const task = fn(cx);
     tasks.push(task);
     return task;
   } };
   view.init?.(props, cx);
   view.render(cx);
-  return { text, tips, has: id => events.has(id), async settle() {
+  return { text, tips, get stopped() { return stopped; }, has: id => events.has(id), async settle() {
     tips.length = 0;
-    await Promise.all(tasks.splice(0));
+    while (tasks.length) await Promise.all(tasks.splice(0));
     for (const fn of timers.splice(0)) fn(cx);
     text.length = 0;
     events.clear();
     view.render(cx);
-  }, submit(name) { value = name; submit(); }, right(id) { return this.click(`right:${id}`); }, click: id => {
+  }, input(index, value) { inputs[index].set_value(value); },
+  submit(name) { inputs[0].set_value(name); submit({}, cx); },
+  right(id, event) { return this.click(`right:${id}`, event); }, click: (id, event = {}) => {
     assert.ok(events.has(id), `missing ${id}`);
-    return events.get(id)({}, cx);
+    return events.get(id)(event, cx);
   } };
 }

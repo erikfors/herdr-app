@@ -1,7 +1,9 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
-import { props, spaces, panes, machines, agents, terminals, theme, run, pickFolder, notify, shared, setShared, openOverlay, closeOverlay, knownAgents } from "herdr";
+import { props, spaces, panes, machines, agents, terminals, theme, run, notify, shared, setShared, openOverlay, closeOverlay, knownAgents } from "herdr";
+import { WorkspacePanel, workspaceHidden, workspaceRoot, workspaceLaunchFolder, reconcileWorkspaceLaunches, openWorkspacePanel, setWorkspaceHidden } from "./workspace-actions.js";
 
+const workspaceMod = { mod: "erik-conversations" };
 const colors = () => /** @type {Record<string, `#${string}`>} */ (theme());
 const priority = states => ["blocked", "error", "done", "working", "idle"].find(s => states.includes(s));
 const seenKey = (tab, child) => `erik-conversations.seen.${JSON.stringify([tab, child.address])}`;
@@ -141,14 +143,7 @@ function button(id, label, action, active = false) {
     .hover(s => s.bg(t.hover).text_color(t.foreground)).on_click(action).child(label);
 }
 
-function newSpace(_event, cx) {
-  cx.spawn(async () => {
-    try {
-      const folder = await pickFolder({ prompt: "Open workspace" });
-      if (folder) run("space.new", { folder, machine: "" });
-    } catch { notify({ title: "Could not open folder picker", level: "error" }); }
-  });
-}
+const newSpace = () => openWorkspacePanel(workspaceMod.mod, "new");
 
 const groupKey = space => `erik-conversations.v1.${space.id}`;
 /** @type {Array<`#${string}`>} */
@@ -205,15 +200,16 @@ function reconcile(space, key) {
   return state;
 }
 
-function startDirect(space, key, argv) {
+function startDirect(space, key, argv, folder) {
   const binding = directKey(space, key);
   const name = `Direct ${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   setShared(binding, { kind: "pending", name, until: Date.now() + 10000 });
-  run("tab.new", { space: space.id, argv, name });
+  run("tab.new", { space: space.id, argv, name, ...folder });
 }
 
 function launch(space, key, cx, direct = false, replace = null) {
   const choice = shortcuts(space).get(key);
+  const folder = workspaceLaunchFolder(space);
   if (direct && !replace) {
     const state = reconcile(space, key);
     if (state.tab) return run("tab.select", { id: state.tab.id });
@@ -238,13 +234,13 @@ function launch(space, key, cx, direct = false, replace = null) {
           if (!machines().some(m => m.name === current.machine && m.layout === "ready")) return;
           if (replace && state.kind === replace.kind && state.token === replace.token &&
               (state.kind !== "pending" || !state.tab) && (!state.tab || !reports().running(state.tab, key))) {
-            return startDirect(current, key, preset.run);
+            return startDirect(current, key, preset.run, folder);
           }
           if (state.tab) return run("tab.select", { id: state.tab.id });
-          if (state.kind === "empty") startDirect(current, key, preset.run);
+          if (state.kind === "empty") startDirect(current, key, preset.run, folder);
           return;
         }
-        run("tab.new", { space: space.id, argv: preset.run });
+        run("tab.new", { space: space.id, argv: preset.run, ...folder });
       }
     } catch { notify({ title: `Cannot check agents on ${machine}`, level: "error" }); }
   });
@@ -307,15 +303,21 @@ function chat(space, tab, report, connection, expanded) {
 }
 
 export default class Conversations extends View {
-  init() {
+  init(_props, cx) {
     this.expanded = new Set();
     const p = props();
+    if (p?.workspaceAction) {
+      this.workspacePanel = new WorkspacePanel(p, cx, workspaceMod.mod);
+      return;
+    }
     if (p?.space && !p.tab) {
       this.input = InputState.new({ value: p.name ?? "", placeholder: "Tab name" });
       this.input.on("submit", () => this.save());
       this.input.focus();
     }
   }
+
+  close() { this.workspacePanel?.close(); }
 
   availableShortcuts(space, cx) {
     return cx.spawn(async cx => {
@@ -337,11 +339,18 @@ export default class Conversations extends View {
     const section = (id, title) => v_flex().id(id).flex_1().min_h(0).gap(8).overflow_y_scrollbar()
       .child(div().text_size(12).font_semibold().text_color(t.muted).child(title));
     const work = section("workspaces", "WORKSPACES")
-      .children(all.map(s => tile(`space-${s.id}`, s.name, attention(s.tabs, connections.get(s.machine), report),
+      .children(all.filter(s => !workspaceHidden(s)).map(s => tile(`space-${s.id}`, s.name, attention(s.tabs, connections.get(s.machine), report),
         s.active, () => run("space.select", { id: s.id }))
-        .tooltip(`${s.name}  ${s.machine ?? "Local"}  ${s.folder}`)
-        .on_mouse_down("right", () => run("space.rename", { id: s.id }))))
-      .child(button("add-space", "+ Create workspace", newSpace).h(38).tooltip("Open local folder"));
+        .tooltip(`${s.name}  ${s.machine ?? "Local"}  ${workspaceRoot(s) || "No assigned root"}`)
+        .on_mouse_down("right", (e, cx) => {
+          cx.stop_propagation();
+          openWorkspacePanel(workspaceMod.mod, "menu", s, null, e.position);
+        })))
+      .child(button("add-space", "+ Create workspace", newSpace).h(38).tooltip("Name and optional folder"))
+      .when(all.some(workspaceHidden), el => el.child(button("hidden-spaces",
+        `Hidden workspaces (${all.filter(workspaceHidden).length})`, () => openWorkspacePanel(workspaceMod.mod, "hidden"))
+        .tooltip("Hidden on this desktop. Sessions keep running.")
+        .children(all.filter(workspaceHidden).map(s => attention(s.tabs, connections.get(s.machine), report)))));
     column.child(work);
     if (!space) return column;
     const agents = section("agents", "AGENTS").border_t(1).border_color(t.border).pt(12);
@@ -419,7 +428,9 @@ export default class Conversations extends View {
     closeOverlay(p.overlay);
   }
 
-  render() {
+  render(cx) {
+    if (this.workspacePanel) return this.workspacePanel.render(cx);
+    reconcileWorkspaceLaunches();
     const t = colors(), all = spaces(), p = props();
     const space = all.find(s => p?.space ? s.id === p.space : s.active);
     if (p?.space) {
@@ -431,6 +442,10 @@ export default class Conversations extends View {
         .child(button("rename-chat", "Rename chat", () => {
           closeOverlay(p.overlay);
           run("tab.rename", { id: p.tab });
+        }))
+        .child(button("chat-paths", "Workspace and chat paths...", () => {
+          closeOverlay(p.overlay);
+          openWorkspacePanel(workspaceMod.mod, "paths", space, p.tab);
         }));
         if (direct) return form;
         return form.child("Move chat to")
@@ -447,6 +462,10 @@ export default class Conversations extends View {
         .child(button("menu", "Menu", () => run("app.palette")))
         .child(button("chats", "Chats", () => run("layout.toggle", { id: "sidebar" })))
         .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(space?.name || "Conversations"))
+        .when(Boolean(space), el => el.child(button("workspace-path", "Workspace path", () =>
+          openWorkspacePanel(workspaceMod.mod, "paths", space, space.tabs.find(t => t.active)?.id))))
+        .when(Boolean(space && workspaceHidden(space)), el => el.child(button("show-workspace", "Show workspace",
+          () => setWorkspaceHidden(space, false))))
         .children((space?.tabs ?? []).filter(tab => tab.active).map(tab =>
           button(`move-${tab.id}`, "Edit chat", () => dialog(space, { tab: tab.id }))))
         .child(button("documents", "Documents", () => run("layout.toggle", { id: "documents" })))
@@ -456,7 +475,7 @@ export default class Conversations extends View {
     const connections = new Map(machines().map(m => [m.name, m.layout]));
     const report = reports();
     if (p?.part === "rail") return this.rail(column, all, space, connections, report);
-    if (!space) return column.child(button("open", "Open local folder", newSpace));
+    if (!space) return column.child(button("open", "Create workspace", newSpace));
     const groups = groupsFor(space);
     const grouped = new Set(groups.flatMap(g => g.members));
     const connection = connections.get(space.machine);
@@ -473,7 +492,7 @@ export default class Conversations extends View {
         const choice = (key, label) => button(key, label, (_, cx) => {
           this.creating = null;
           cx.notify();
-          if (key === "shell") return run("tab.new", { space: space.id });
+          if (key === "shell") return run("tab.new", { space: space.id, ...workspaceLaunchFolder(space) });
           return launch(space, key, cx);
         }).h(36);
         return el.child(v_flex().flex_none().p(5).bg(t.background).rounded(8)
