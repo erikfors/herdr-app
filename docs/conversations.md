@@ -1,5 +1,9 @@
 # Conversations on Windows
 
+Fork baseline: `11ca88ff7f968cf7bb6503b9707893ebb7b53bef`, Ghostty
+`291fd050b9e9c293c8adb6a140742649b7e42d3a`. The UI uses the locked
+mod API. The Rust change registers the layout and selects it on first use.
+
 Build the fork with `just build` (Rust 1.95.0 MSVC, Zig 0.16.0 and
 the locked Ghostty submodule). Use a new PowerShell window, a compatible
 `hc` on PATH and **new** directories for a muted trial:

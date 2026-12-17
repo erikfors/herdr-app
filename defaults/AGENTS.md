@@ -192,7 +192,7 @@ store tab IDs, names and folds on this screen; they never merge histories.
 Bob and Clanker open the space machine's installed Copilot and Hermes
 presets in new tabs, with normal shell permissions. Labels follow the
 current program, not a saved agent or a promise of session recovery.
-The rail and groups prioritize ! Input (blocked or error), D Done (unseen,
+The rail and groups prioritize ! Input (blocked), E Error, D Done (unseen,
 not necessarily successful), * Working, then - Idle. ? means no report,
 x offline, ... connecting. These are last reports, not heartbeats.
 Documents toggles a resizable, read-only Files panel beside the active tab.

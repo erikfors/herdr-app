@@ -1,19 +1,49 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
-import { props, spaces, panes, machines, theme, run, pickFolder, notify, shared, setShared, openOverlay, closeOverlay, knownAgents } from "herdr";
+import { props, spaces, panes, machines, agents, terminals, theme, run, pickFolder, notify, shared, setShared, openOverlay, closeOverlay, knownAgents } from "herdr";
 
 const colors = () => /** @type {Record<string, `#${string}`>} */ (theme());
 
-function attention(tabs, connection, compact = false) {
+// TabInfo folds errors into blocked. Resolve the raw reports by address,
+// retaining the app's seen/unseen semantics for completed turns.
+function reports() {
+  const live = new Map(terminals().map(t => [t.address, t]));
+  const statuses = new Map();
+  function add(tab, address) {
+    const terminal = live.get(address);
+    if (!statuses.has(tab)) statuses.set(tab, new Set());
+    if (terminal?.state === "running") statuses.get(tab).add(terminal.status);
+  }
+  for (const { tab, address } of agents()) add(tab, address);
+  const byTab = new Map();
+  for (const pane of panes()) {
+    byTab.set(pane.tab, pane);
+    if (pane.terminal) add(pane.tab, pane.terminal);
+  }
+  return {
+    byTab,
+    state(tab) {
+      const words = statuses.get(tab.id);
+      if (!words) return tab.status;
+      if (words.has("blocked")) return "blocked";
+      if (words.has("error")) return "error";
+      if (tab.status === "blocked" || !["working", "idle", "done"].some(word => words.has(word))) return null;
+      return tab.status;
+    },
+  };
+}
+
+function attention(tabs, connection, report, compact = false) {
   const t = colors();
+  const states = new Set(tabs.map(report.state));
   const state = connection === "ready"
-    ? ["blocked", "done", "working", "idle"].find(s => tabs.some(tab => tab.status === s)) ?? "unknown"
+    ? ["blocked", "error", "done", "working", "idle"].find(s => states.has(s)) ?? "unknown"
     : connection === "loading" ? "loading" : "offline";
   const [label, mark] = {
-    blocked: ["! Input", "!"], done: ["Done", "D"], working: ["Working", "*"],
+    blocked: ["! Input", "!"], error: ["Error", "E"], done: ["Done", "D"], working: ["Working", "*"],
     idle: ["Idle", "-"], unknown: ["Unknown", "?"], offline: ["Offline", "x"], loading: ["Connecting", "..."],
   }[state];
-  return div().flex_none().text_size(11).text_color(t[state] ?? t.dim)
+  return div().flex_none().text_size(11).text_color(state === "error" ? t.ansi1 : t[state] ?? t.dim)
     .when(state === "blocked", el => el.font_semibold()).child(compact ? mark : label);
 }
 
@@ -35,16 +65,16 @@ function newSpace(_event, cx) {
 }
 
 const groupKey = space => `erik-conversations.v1.${space.id}`;
-const agents = new Map([["copilot", "Bob"], ["hermes", "Clanker"]]);
+const presets = new Map([["copilot", { role: "Bob", name: "Copilot" }], ["hermes", { role: "Clanker", name: "Hermes" }]]);
 
 function launch(space, key, cx) {
   return cx.spawn(async () => {
     const machine = space.machine ?? "this computer";
     try {
-      const presets = await knownAgents({ on: space.machine });
-      const preset = presets.find(a => a.key === key);
+      const available = await knownAgents({ on: space.machine });
+      const preset = available.find(a => a.key === key);
       if (!preset?.installed) {
-        notify({ title: `${key === "copilot" ? "Copilot" : "Hermes"} not found on ${machine}`, level: "warning" });
+        notify({ title: `${presets.get(key).name} not found on ${machine}`, level: "warning" });
         return;
       }
       if (spaces().some(s => s.id === space.id && s.machine === space.machine)) {
@@ -73,13 +103,14 @@ function dialog(space, options) {
     props: { space: space.id, ...options } });
 }
 
-function chat(space, tab, pane, connection) {
-  const program = agents.get(pane?.program?.key) ?? pane?.program?.name ?? pane?.mod ?? "Terminal";
-  const title = tab.named ? tab.name : `${tab.index}  ${program}`;
+function chat(space, tab, report, connection) {
+  const pane = report.byTab.get(tab.id);
+  const program = presets.get(pane?.program?.key)?.role ?? pane?.program?.name ?? pane?.mod ?? "Terminal";
+  const title = tab.named ? tab.name : `${tab.index}  ${tab.panes > 1 ? `${tab.panes} panes` : program}`;
   return h_flex().items_center().flex_none()
     .child(button(`chat-${tab.id}`, div().flex_1().min_w(0).truncate().child(title),
       () => run("tab.select", { id: tab.id }), tab.active).flex_1().min_w(0)
-      .child(attention([tab], connection))
+      .child(attention([tab], connection, report))
       .tooltip(title).on_mouse_down("right", () => run("tab.rename", { id: tab.id })))
     .child(button(`move-${tab.id}`, "...", () => dialog(space, { tab: tab.id })).tooltip("Move to group"));
 }
@@ -143,28 +174,28 @@ export default class Conversations extends View {
     }
     const column = v_flex().size_full().min_h(0).p(7).gap(5).text_size(13).text_color(t.foreground);
     const connections = new Map(machines().map(m => [m.name, m.layout]));
+    const report = reports();
     if (p?.part === "rail") {
       return column.id("workspaces").overflow_y_scrollbar().bg(t.surface)
         .child(button("add-space", "+", newSpace).justify_center().tooltip("Open local folder"))
         .children(all.map(s => button(`space-${s.id}`, Array.from(s.name)[0] ?? "-",
           () => run("space.select", { id: s.id }), s.active).h(38).justify_center()
-          .child(attention(s.tabs, connections.get(s.machine), true))
+          .child(attention(s.tabs, connections.get(s.machine), report, true))
           .tooltip(`${s.name}  ${s.machine ?? "Local"}  ${s.folder}`)
           .on_mouse_down("right", () => run("space.rename", { id: s.id }))));
     }
     if (!space) return column.child(button("open", "Open local folder", newSpace));
-    const byTab = new Map(panes().map(p => [p.tab, p]));
     const groups = groupsFor(space);
     const grouped = new Set(groups.flatMap(g => g.members));
     const connection = connections.get(space.machine);
-    const row = tab => chat(space, tab, byTab.get(tab.id), connection);
+    const row = tab => chat(space, tab, report, connection);
     const list = column.id(`chats-${space.id}`).overflow_y_scrollbar()
       .child(div().px(7).py(6).font_semibold().truncate().child(space.name))
-      .child(h_flex().flex_none().gap(3)
-        .child(button("copilot", "Bob / Copilot", (_, cx) => launch(space, "copilot", cx)))
-        .child(button("hermes", "Clanker / Hermes", (_, cx) => launch(space, "hermes", cx))))
+      .child(h_flex().flex_none().gap(3).children(Array.from(presets, ([key, preset]) =>
+        button(key, `${preset.role} / ${preset.name}`, (_, cx) => launch(space, key, cx)))))
       .child(h_flex().child(button("shell", "+ Terminal", () => run("tab.new", { space: space.id })))
-        .child(button("new-group", "+ Group", () => dialog(space, {}))));
+        .child(button("new-group", "+ Group", () => dialog(space, {}))))
+      .child(div().px(7).py(4).text_size(11).text_color(t.dim).child("Last report, not a live check"));
     for (const g of groups) {
       const tabs = space.tabs.filter(tab => g.members.includes(tab.id));
       list.child(h_flex().flex_none().items_center()
@@ -172,7 +203,7 @@ export default class Conversations extends View {
           g.folded = !g.folded;
           setShared(groupKey(space), groups);
         }).flex_1().min_w(0).child(div().flex_1().truncate().font_semibold().child(g.name)).child(String(tabs.length))
-          .when(tabs.length > 0, el => el.child(attention(tabs, connection))))
+          .when(tabs.length > 0, el => el.child(attention(tabs, connection, report))))
         .child(button(`rename-${g.id}`, "Edit", () => dialog(space, { group: g.id, name: g.name }))));
       if (!g.folded) list.children(tabs.map(row));
     }

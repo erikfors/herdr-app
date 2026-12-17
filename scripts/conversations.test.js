@@ -80,6 +80,17 @@ test("blocked wins on folded groups and inactive spaces, unavailable overrides c
   assert.ok(offline.text.includes("Offline") && !offline.text.includes("! Input"));
 });
 
+test("split tabs distinguish errors from input and do not attribute them to the last pane", () => {
+  const space = { id: "a", machine: null, active: true, tabs: [{ id: "t", index: 1, status: "blocked", panes: 2 }] };
+  const ui = mount(null, [space], [], new Map(), {
+    panes: () => [{ tab: "t", terminal: "one", program: { key: "copilot" } },
+      { tab: "t", terminal: "two", program: { key: "hermes" } }],
+    terminals: () => [{ address: "one", status: "error", state: "running" }, { address: "two", status: "working", state: "running" }],
+  });
+  assert.ok(ui.text.includes("Error") && !ui.text.includes("! Input"));
+  assert.ok(ui.text.includes("1  2 panes"));
+});
+
 test("Documents toggles a hidden Files panel without touching the selected tab", () => {
   const layout = JSON.parse(read("layouts/erik-conversations.json"));
   const calls = [];
@@ -144,6 +155,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     }) },
     View: class {}, div: element, svg: element, v_flex: element, h_flex: element,
     props: () => props, spaces: () => spaces, panes: () => [],
+    terminals: () => [], agents: () => [],
     machines: () => [{ name: null, layout: "ready" }], theme: () => ({}),
     shared: key => store.get(key), setShared: (key, value) => store.set(key, structuredClone(value)),
     run: (...args) => calls.push(args),

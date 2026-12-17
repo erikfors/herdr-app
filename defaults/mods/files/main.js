@@ -152,7 +152,9 @@ export default class Files extends View {
       let file = saved?.file;
       if (!saved && this.rememberPreview && cwd) {
         const path = localStorage.getItem(`preview:${next}`);
-        if (path && !/[\\:\0]/.test(path) && path.split("/").every(part => part && part !== "." && part !== "..")) file = path;
+        const unix = cwd.startsWith("/") && !cwd.startsWith("//");
+        if (path && !path.includes("\0") && (unix || !/[\\:]/.test(path)) &&
+            path.split("/").every(part => part && part !== "." && part !== "..")) file = path;
       }
       if (file) this.show(file, cx);
     }
