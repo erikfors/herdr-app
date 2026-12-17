@@ -35,12 +35,12 @@ test("a renamed, collapsed group survives reload without changing terminal ident
   space.tabs[0].name = "New title";
   const restored = open();
   assert.ok(restored.text.includes("Build") && restored.text.includes("Beta"));
-  assert.ok(!restored.text.includes("New title"));
+  assert.ok(!restored.has("chat-x"));
   restored.click("fold-0");
   open().right("chat-x");
   open(calls.pop().props).click("standalone");
   open().click("fold-0");
-  assert.ok(open().text.includes("New title"));
+  assert.ok(open().has("chat-x"));
   assert.deepEqual(calls, []);
 });
 
@@ -225,7 +225,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   } };
   view.init?.(props, cx);
   view.render(cx);
-  return { text, tips, async settle() {
+  return { text, tips, has: id => events.has(id), async settle() {
     tips.length = 0;
     await Promise.all(tasks.splice(0));
     text.length = 0;

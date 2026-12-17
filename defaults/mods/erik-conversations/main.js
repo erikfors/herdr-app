@@ -373,6 +373,7 @@ export default class Conversations extends View {
           .children(Array.from(presets, ([key, preset]) => choice(key, `${preset.role} / ${preset.name}`)))
           .child(choice("shell", "Terminal")));
       });
+    /** @type {Array<{id: string | number, name: string, members: string[], tint: number, folded: boolean, foldKey?: string}>} */
     const wrappers = [...groups];
     for (const [key, preset] of shortcuts(space)) {
       const tab = directTab(space, preset);
@@ -395,7 +396,12 @@ export default class Conversations extends View {
           .when(tabs.length > 0, el => el.child(String(tabs.length))))
         .when(!g.foldKey, el => el.child(button(`rename-${g.id}`, "Edit", () => dialog(space, { group: g.id, name: g.name })))));
       const items = v_flex().flex_none().gap(7).p(8);
-      if (tabs.length) items.child(attention(tabs, connection, report));
+      if (tabs.length) {
+        const focus = tabs.find(tab => tab.active) ?? tabs[0];
+        if (g.folded) items.child(div().truncate().text_size(12).text_color(t.muted)
+          .child(g.foldKey ? "Direct" : focus.named ? focus.name : `Chat ${focus.index}`));
+        items.child(attention(tabs, connection, report));
+      }
       if (!g.folded) items.children(tabs.map(tab => chat(space, tab, report, connection, this.expanded, !!g.foldKey)));
       wrapper.child(items);
       list.child(wrapper);

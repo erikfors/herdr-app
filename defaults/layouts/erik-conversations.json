@@ -21,7 +21,7 @@
           "content": { "mod": "erik-conversations" } },
         { "id": "main", "type": "block", "min": 240, "background": "background",
           "content": { "tab": "active", "pane": {
-            "gap": 2, "focus": { "width": 1, "color": "accent" },
+            "lone": true, "gap": 2, "focus": { "width": 1, "color": "accent" },
             "header": { "content": { "mod": "pane" }, "height": 30, "position": "bottom" }
           } } },
         { "id": "documents", "type": "block", "hidden": true,
