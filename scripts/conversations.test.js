@@ -80,7 +80,49 @@ test("blocked wins on folded groups and inactive spaces, unavailable overrides c
   assert.ok(offline.text.includes("Offline") && !offline.text.includes("! Input"));
 });
 
-function mount(props, spaces, calls, store = new Map(), overrides = {}) {
+test("Documents toggles a hidden Files panel without touching the selected tab", () => {
+  const layout = JSON.parse(read("layouts/erik-conversations.json"));
+  const calls = [];
+  const bar = mount(layout.children[0].content.props, [], calls);
+  bar.click("documents");
+  const panel = layout.children[1].children.find(n => n.id === calls[0][1].id);
+  assert.equal(panel.content.mod, "files");
+  assert.equal(panel.hidden, true);
+  bar.click("documents");
+  assert.deepEqual(calls, Array(2).fill(["layout.toggle", { id: "documents" }]));
+});
+
+test("Files reopens the chosen document only in the original workspace and folder", async () => {
+  const store = new Map(), reads = [];
+  const space = { id: "a", active: true, folder: "/project", machine: "host" };
+  const open = async () => {
+    const ui = mount({ rememberPreview: true }, [space], [], store, {
+      localStorage: { getItem: k => store.get(k), setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k) },
+      focused: () => ({}), window: () => null,
+      exec: async cmd => cmd === "sh" ? { code: 0, stdout: "f\0guide.md\0" } : { code: 1 },
+      readTextFile: async path => { reads.push(path); return null; },
+    }, "files");
+    await ui.settle();
+    return ui;
+  };
+  const first = await open();
+  first.click("file-guide.md");
+  await first.settle();
+  space.id = "b";
+  await open();
+  space.id = "a";
+  space.folder = "/other";
+  await open();
+  space.folder = "/project";
+  const restored = await open();
+  assert.deepEqual(reads, ["/project/guide.md", "/project/guide.md"]);
+  assert.ok(restored.text.includes("This file is no longer available"));
+  restored.click("files-back");
+  await open();
+  assert.equal(reads.length, 2);
+});
+
+function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "erik-conversations") {
   const events = new Map();
   const text = [];
   function element() {
@@ -100,20 +142,30 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}) {
     Input: { new: element }, InputState: { new: () => ({
       focus() {}, value: () => value, on(key, fn) { if (key === "submit") submit = fn; },
     }) },
-    View: class {}, div: element, v_flex: element, h_flex: element,
+    View: class {}, div: element, svg: element, v_flex: element, h_flex: element,
     props: () => props, spaces: () => spaces, panes: () => [],
     machines: () => [{ name: null, layout: "ready" }], theme: () => ({}),
     shared: key => store.get(key), setShared: (key, value) => store.set(key, structuredClone(value)),
     run: (...args) => calls.push(args),
     ...overrides,
   };
-  const src = read("mods/erik-conversations/main.js").replace(/^import .*;$/gm, "").replace("export default class", "return class");
+  const src = read(`mods/${mod}/main.js`).replace(/^import .*;$/gm, "").replace("export default class", "return class");
   const Mod = new Function(...Object.keys(host), src)(...Object.values(host));
   const view = new Mod();
-  const cx = { notify() {}, spawn: fn => fn(cx) };
+  const tasks = [];
+  const cx = { notify() {}, timer: { every() {} }, spawn(fn) {
+    const task = fn(cx);
+    tasks.push(task);
+    return task;
+  } };
   view.init?.(props, cx);
   view.render(cx);
-  return { text, submit(name) { value = name; submit(); }, click: id => {
+  return { text, async settle() {
+    await Promise.all(tasks.splice(0));
+    text.length = 0;
+    events.clear();
+    view.render(cx);
+  }, submit(name) { value = name; submit(); }, click: id => {
     assert.ok(events.has(id), `missing ${id}`);
     return events.get(id)({}, cx);
   } };

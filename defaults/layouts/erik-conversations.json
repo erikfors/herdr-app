@@ -16,7 +16,10 @@
           "content": { "tab": "active", "pane": {
             "gap": 2, "focus": { "width": 1, "color": "accent" },
             "header": { "content": { "mod": "pane" }, "height": 30 }
-          } } }
+          } } },
+        { "id": "documents", "type": "block", "hidden": true,
+          "size": { "px": 360 }, "min": 240, "max": 900, "background": "background",
+          "content": { "mod": "files", "props": { "bare": true, "rememberPreview": true } } }
       ]
     }
   ]

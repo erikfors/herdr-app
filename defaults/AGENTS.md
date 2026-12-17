@@ -195,6 +195,9 @@ current program, not a saved agent or a promise of session recovery.
 The rail and groups prioritize ! Input (blocked or error), D Done (unseen,
 not necessarily successful), * Working, then - Idle. ? means no report,
 x offline, ... connecting. These are last reports, not heartbeats.
+Documents toggles a resizable, read-only Files panel beside the active tab.
+Files with `rememberPreview: true` remembers only the relative filename
+per machine, space and folder. The back arrow clears that choice.
 In `main`, the active tab joins
 the terminal surface, with Files and Changes beside the panes when open.
 `sheet-side` groups spaces by machine and shows agents and their helpers.

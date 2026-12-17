@@ -138,6 +138,7 @@ export default class Conversations extends View {
         .child(button("menu", "Menu", () => run("app.palette")))
         .child(button("chats", "Chats", () => run("layout.toggle", { id: "sidebar" })))
         .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(space?.folder || space?.name || "Conversations"))
+        .child(button("documents", "Documents", () => run("layout.toggle", { id: "documents" })))
         .child(button("settings", "Settings", () => run("app.settings")));
     }
     const column = v_flex().size_full().min_h(0).p(7).gap(5).text_size(13).text_color(t.foreground);

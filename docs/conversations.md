@@ -1,0 +1,55 @@
+# Conversations on Windows
+
+Build the fork with `just build` (Rust 1.95.0 MSVC, Zig 0.16.0 and
+the locked Ghostty submodule). Use a new PowerShell window, a compatible
+`hc` on PATH and **new** directories for a muted trial:
+
+```powershell
+$trial = Join-Path $env:TEMP ("conversations-" + [guid]::NewGuid().ToString("N"))
+$env:HERDR_APP_HOME = Join-Path $trial "app"
+$env:XDG_STATE_HOME = Join-Path $trial "state"
+$env:XDG_CONFIG_HOME = Join-Path $trial "config"
+$env:HC_SESSION = "cv" + [guid]::NewGuid().ToString("N").Substring(0,10)
+"HC_SOCKET","HC_TERMINAL_ID","HC_TERMINAL_SOCKET","HC_SCOPE" | ForEach-Object {
+    Remove-Item "Env:$_" -ErrorAction SilentlyContinue
+}
+$env:HERDR_APP_NO_SOUND = "1"
+$env:HERDR_APP_NO_UPDATE = "1"
+$env:HERDR_TELEMETRY = "0"
+$app = (Resolve-Path .\target\debug\herdr-app.exe).Path
+Start-Process $app
+```
+
+Keep this shell for commands. Fresh homes start in Conversations. For an
+existing home, select Conversations in Settings or use
+`& $app do layout.switch --name erik-conversations`. Switch back with
+`& $app do layout.switch --name main`. Neither command closes terminals.
+Isolation separates Herdr state, not agent accounts or permissions.
+
+Use **+** to open a local project. New tabs follow the focused folder
+using Herdr's usual shell rules. **+ Group** creates an empty group;
+**...** moves a chat, including back to Standalone. Right-click to name
+a chat or workspace. Native space and tab order determine row order
+within each section. Use **Menu** for native commands; Ctrl+Shift+B
+toggles Chats. Drag the divider after opening **Documents**.
+
+## Updating the fork
+
+`origin` is the personal fork; `upstream` is herdrdev. On a clean sync
+branch from the fork, fetch upstream, merge `upstream/master`, update
+submodules to the recorded commits and inspect the layout registration
+and fresh-home choice in `src/window.rs`, the namespaced layout/mod,
+and Files' opt-in preview persistence. Keep the API locks and upstream
+notices intact. Never update by editing installed copies. Stock binaries
+can remove layouts no longer shipped; use separate homes. No release,
+branding or update-channel change is part of this workflow.
+
+Run `just check` with Bun installed and `& $app check` on each changed
+mod folder. In the same trial home before and after rebuilding, compare
+`& $app ls` and `& $app status`. Use two spaces and several tabs, rename
+and fold a group, move a chat, and check a waiting report on an inactive
+space. Toggle and resize Documents, select a text file and switch spaces.
+Reopen against the same trial core: check order, selection, folds, preview
+and terminal addresses. Test a missing file and stock fallback. A restored
+tab or reused address is not proof of a resumed agent: verify live process
+continuity separately. Core loss can restore a shell instead.
