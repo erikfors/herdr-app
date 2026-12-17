@@ -3,6 +3,7 @@ import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { props, spaces, panes, machines, agents, terminals, theme, run, notify, shared, setShared, openOverlay, closeOverlay, knownAgents } from "herdr";
 import { WorkspacePanel, workspaceHidden, workspaceRoot, workspaceLaunchFolder, reconcileWorkspaceLaunches, openWorkspacePanel, setWorkspaceHidden } from "./workspace-actions.js";
 
+const workspaceMod = { mod: "erik-conversations" };
 const colors = () => /** @type {Record<string, `#${string}`>} */ (theme());
 const priority = states => ["blocked", "error", "done", "working", "idle"].find(s => states.includes(s));
 const seenKey = (tab, child) => `erik-conversations.seen.${JSON.stringify([tab, child.address])}`;
@@ -142,7 +143,7 @@ function button(id, label, action, active = false) {
     .hover(s => s.bg(t.hover).text_color(t.foreground)).on_click(action).child(label);
 }
 
-const newSpace = () => openWorkspacePanel("erik-conversations", "new");
+const newSpace = () => openWorkspacePanel(workspaceMod.mod, "new");
 
 const groupKey = space => `erik-conversations.v1.${space.id}`;
 /** @type {Array<`#${string}`>} */
@@ -306,7 +307,7 @@ export default class Conversations extends View {
     this.expanded = new Set();
     const p = props();
     if (p?.workspaceAction) {
-      this.workspacePanel = new WorkspacePanel(p, cx, "erik-conversations");
+      this.workspacePanel = new WorkspacePanel(p, cx, workspaceMod.mod);
       return;
     }
     if (p?.space && !p.tab) {
@@ -343,11 +344,11 @@ export default class Conversations extends View {
         .tooltip(`${s.name}  ${s.machine ?? "Local"}  ${workspaceRoot(s) || "No assigned root"}`)
         .on_mouse_down("right", (e, cx) => {
           cx.stop_propagation();
-          openWorkspacePanel("erik-conversations", "menu", s, null, e.position);
+          openWorkspacePanel(workspaceMod.mod, "menu", s, null, e.position);
         })))
       .child(button("add-space", "+ Create workspace", newSpace).h(38).tooltip("Name and optional folder"))
       .when(all.some(workspaceHidden), el => el.child(button("hidden-spaces",
-        `Hidden workspaces (${all.filter(workspaceHidden).length})`, () => openWorkspacePanel("erik-conversations", "hidden"))
+        `Hidden workspaces (${all.filter(workspaceHidden).length})`, () => openWorkspacePanel(workspaceMod.mod, "hidden"))
         .tooltip("Hidden on this desktop. Sessions keep running.")
         .children(all.filter(workspaceHidden).map(s => attention(s.tabs, connections.get(s.machine), report)))));
     column.child(work);
@@ -444,7 +445,7 @@ export default class Conversations extends View {
         }))
         .child(button("chat-paths", "Workspace and chat paths...", () => {
           closeOverlay(p.overlay);
-          openWorkspacePanel("erik-conversations", "paths", space, p.tab);
+          openWorkspacePanel(workspaceMod.mod, "paths", space, p.tab);
         }));
         if (direct) return form;
         return form.child("Move chat to")
@@ -462,7 +463,7 @@ export default class Conversations extends View {
         .child(button("chats", "Chats", () => run("layout.toggle", { id: "sidebar" })))
         .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(space?.name || "Conversations"))
         .when(Boolean(space), el => el.child(button("workspace-path", "Workspace path", () =>
-          openWorkspacePanel("erik-conversations", "paths", space, space.tabs.find(t => t.active)?.id))))
+          openWorkspacePanel(workspaceMod.mod, "paths", space, space.tabs.find(t => t.active)?.id))))
         .when(Boolean(space && workspaceHidden(space)), el => el.child(button("show-workspace", "Show workspace",
           () => setWorkspaceHidden(space, false))))
         .children((space?.tabs ?? []).filter(tab => tab.active).map(tab =>

@@ -265,7 +265,6 @@ const chatFolderKey = (space, tab) => `erik-conversations.chat-folder.${JSON.str
 test("workspace context menu stays at the pointer and targets an inactive workspace", () => {
   const calls = [], spaces = [{ id: "a", name: "One", active: true, tabs: [] }, { id: "b", name: "Two", tabs: [] }];
   const rail = mount({ part: "rail" }, spaces, calls);
-  let stopped = 0;
   rail.right("space-b", { position: { x: 932, y: 440 } });
   const menu = calls.pop();
   assert.equal(rail.stopped, 1);
@@ -467,7 +466,23 @@ test("malformed metadata is ignored and launch folders stay scoped to stable mac
   assert.ok(mount({ part: "rail" }, [space], calls, store).has("space-s"));
 });
 
-function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "erik-conversations") {
+test("native mod clones keep every workspace overlay in the personal copy without migrating shared keys", () => {
+  const calls = [], store = new Map(), space = { id: "s", name: "Project", machine: null, tabs: [] };
+  const clone = source => source.replaceAll('mod: "erik-conversations"', 'mod: "personal"');
+  const open = props => mount(props, [space], calls, store, {}, "erik-conversations", clone);
+  const rail = open({ part: "rail" });
+  rail.click("add-space");
+  assert.equal(calls.pop().mod, "personal");
+  rail.right("space-s");
+  const menu = calls.pop();
+  assert.equal(menu.mod, "personal");
+  open(menu.props).click("workspace-action-1");
+  assert.equal(calls.pop().mod, "personal");
+  open(menu.props).click("workspace-action-2");
+  assert.equal(store.get(workspaceKey(space)).hidden, true);
+});
+
+function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "erik-conversations", transform = source => source) {
   const events = new Map();
   const text = [], tips = [], inputs = [];
   let view, stopped = 0;
@@ -512,7 +527,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     const src = module.replace(/^import .*;$/gm, "").replace(/^export /gm, "") + `\nreturn { ${names.join(", ")} };`;
     Object.assign(host, new Function(...Object.keys(host), src)(...Object.values(host)));
   }
-  const src = read(`mods/${mod}/main.js`).replace(/^import .*;$/gm, "").replace("export default class", "return class");
+  const src = transform(read(`mods/${mod}/main.js`)).replace(/^import .*;$/gm, "").replace("export default class", "return class");
   const Mod = new Function(...Object.keys(host), src)(...Object.values(host));
   view = new Mod();
   const tasks = [], timers = [];
