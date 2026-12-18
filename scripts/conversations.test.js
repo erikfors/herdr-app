@@ -439,6 +439,19 @@ test("legacy New chat snapshots source folder on open and keeps A targeted after
   assert.deepEqual([...store.keys()], [workspaceKey(a)]);
 });
 
+test("unconfigured production views leave dormant draft launch bookkeeping and native titles untouched", async () => {
+  const calls = [], space = { id: "s", active: true, machine: null,
+    tabs: [{ id: "draft-native", name: "Chat pending fictional", named: true }] };
+  const key = 'erik-conversations.chat-launch.v1.[null,"s"]';
+  const pending = { schemaVersion: 1, status: "pending", token: "Chat pending fictional",
+    title: "Draft title", snapshot: null, before: [] };
+  const store = new Map([[key, pending]]);
+  const ui = mount(null, [space], calls, store);
+  await ui.settle();
+  assert.deepEqual(calls, []);
+  assert.deepEqual(store.get(key), pending);
+});
+
 test("agent shortcuts select their direct session without taking over ordinary chats", async () => {
   const calls = [], store = new Map();
   const space = { id: "s", active: true, machine: null, tabs: [{ id: "other", index: 1 }] };
