@@ -39,3 +39,20 @@ test("description distinguishes detected configuration, unknown state and select
   assert.deepEqual(inherited.value.argv, ["copilot"]);
   assert.equal(inherited.value.snapshot.connections, null);
 });
+
+test("isolated intent uses only discovered literal names and pins an immutable ID-only snapshot", async () => {
+  const found = connections();
+  found.mcp.entries[0] = entry("opaque-literal", "quotes'; $(literal)", "user", false, "allowed");
+  const service = createLaunchProfileService(host({ readConnections: async () => found }));
+  const { value: description } = await service.describeLaunchProfile(target);
+  const selected = intent(["opaque-literal"], ["opaque-plugin"]);
+  const result = await prepare(service, description, selected);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.value.argv,
+    ["copilot", "--enable-mcp-server", "quotes'; $(literal)", "--disable-mcp-server", "plugin-server"]);
+  assert.deepEqual(result.value.snapshot.connections, selected);
+  assert.ok(Object.isFrozen(result.value.snapshot.connections.mcp.enabled));
+  selected.mcp.enabled.length = 0;
+  assert.deepEqual(result.value.snapshot.connections.mcp.enabled, ["opaque-literal"]);
+  assert.ok(!JSON.stringify(result.value.snapshot.connections).includes("literal"));
+});
