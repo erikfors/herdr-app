@@ -79,6 +79,48 @@ function profileFixture(remembered = []) {
   };
 }
 
+test("chat setup dispatches once to its captured target and remembers only the exact native match", async () => {
+  const calls = [], remembered = [], validations = [];
+  const a = { id: "a", machine: null, active: true, folder: "/project",
+    tabs: [{ id: "source", active: true }] };
+  const b = { id: "b", machine: null, active: false, folder: "/elsewhere", tabs: [] };
+  let release;
+  const adapter = profileFixture(remembered);
+  adapter.prepareProfileLaunch = async (context, overrides) => {
+    validations.push([context, overrides]);
+    await new Promise(resolve => { release = resolve; });
+    return { ok: true, value: { schemaVersion: 1, argv: ["my-copilot"], snapshot: { agentKey: "copilot" } } };
+  };
+  const ui = mount(null, [a, b], calls, new Map(), {
+    launchProfiles: adapter,
+    knownAgents: async () => [{ key: "copilot", installed: true }],
+    panes: () => [{ tab: "source", cwd: "/captured", focused: true }],
+  });
+  ui.click("new-chat"); await ui.settle();
+  ui.input(0, "Fix the parser");
+  const first = ui.click("chat-submit");
+  ui.click("chat-submit");
+  a.active = false; b.active = true; a.folder = "/changed";
+  release(); await first; await ui.settle();
+  assert.equal(validations.length, 1);
+  assert.deepEqual(calls, [["tab.new", {
+    space: "a", argv: ["my-copilot"], folder: "/captured", name: calls[0][1].name, focus: false,
+  }]]);
+  assert.deepEqual(remembered, []);
+  const token = calls[0][1].name;
+  b.tabs.push({ id: "unrelated", named: true, name: token });
+  await ui.settle();
+  assert.deepEqual(remembered, []);
+  a.tabs.push({ id: "native-chat", named: true, name: token });
+  await ui.settle(); await ui.settle();
+  assert.deepEqual(calls.at(-1), ["tab.rename", { id: "native-chat", name: "Fix the parser" }]);
+  assert.equal(remembered.length, 1);
+  assert.deepEqual(remembered[0].context, { machine: null, workspaceId: "a" });
+  assert.ok(remembered[0].launchId.includes("native-chat"));
+  assert.deepEqual(remembered[0].snapshot, { agentKey: "copilot" });
+  assert.ok(!calls.some(([cmd]) => cmd === "tab.select" || cmd === "space.select"));
+});
+
 test("Bob uses the workspace machine's configured preset and unavailable Clanker never launches", async () => {
   const calls = [], space = { id: "remote/a", machine: "remote", active: true, tabs: [] };
   const ui = mount(null, [space], calls, new Map(), {
