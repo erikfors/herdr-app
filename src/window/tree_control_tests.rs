@@ -30,6 +30,7 @@ fn native_tree_close_observer(cx: &mut gpui::TestAppContext) {
         core.clone(), requests, Some(crate::files::FileEvents::for_test(home.clone())), window, cx));
     let mut observed = false;
     for _ in 0..50 {
+        cx.advance_clock(std::time::Duration::from_millis(500));
         cx.run_until_parked();
         observed = view.update(cx, |this, _| {
             this.model.tab("fictional-root").is_none()
@@ -42,6 +43,7 @@ fn native_tree_close_observer(cx: &mut gpui::TestAppContext) {
     assert!(observed, "Native reopen must remove exited terminal panes and retain unrelated terminal/mod panes.");
     let mut persisted = false;
     for _ in 0..30 {
+        cx.advance_clock(std::time::Duration::from_millis(500));
         cx.run_until_parked();
         let after = core.call("doc.get", json!({"name":"herdr-app"})).unwrap();
         persisted = after["value"]["spaces"].as_array().unwrap().iter().all(|s|
