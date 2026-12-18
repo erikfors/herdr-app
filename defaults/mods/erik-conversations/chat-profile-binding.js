@@ -45,7 +45,7 @@ function writableFields(description) {
 }
 
 export function createChatProfileBinding(service) {
-  const sessions = new WeakMap();
+  const sessions = new WeakMap(), revisions = new WeakMap();
   function current(captured, owner) {
     const entry = sessions.get(owner);
     if (!entry || entry.captured !== captured || owner.closed)
@@ -55,19 +55,26 @@ export function createChatProfileBinding(service) {
   return {
     protocol: "launch-profile-v1",
     async describe(captured, edits = {}, owner = captured) {
+      if (owner.closed) throw asError(failure("unavailable", "target", "Setup expired."));
+      const revision = (revisions.get(owner) ?? 0) + 1, previous = sessions.get(owner);
+      revisions.set(owner, revision);
+      sessions.delete(owner);
       const request = { machine: captured.context.machine, workspace: captured.context.workspaceId,
         sourceTab: captured.source };
       if (captured.focus?.space === request.workspace && captured.focus?.tab === captured.source &&
           typeof captured.focus.pane === "string") request.sourcePane = captured.focus.pane;
       if (owns(edits, "agent")) request.preset = edits.agent ?? "copilot";
       const result = await service.describeLaunchProfile(request);
+      if (owner.closed || revisions.get(owner) !== revision)
+        throw asError(failure("unavailable", "target", "Setup refresh was superseded or expired."));
       if (!result.ok) throw asError(result);
       const description = result.value;
       if (description.target.machine !== request.machine || description.target.workspace !== request.workspace ||
           description.target.sourceTab !== captured.source)
         throw asError(failure("stale-target", "target", "Source context changed. Reopen setup."));
-      const base = projectChatProfile(description), previous = sessions.get(owner);
-      const modelIntents = new Map(previous?.description.target.preset === description.target.preset
+      const base = projectChatProfile(description);
+      const modelIntents = new Map(previous?.captured === captured &&
+        previous.description.target.preset === description.target.preset
         ? previous.modelIntents : []);
       for (const option of base.model.options)
         modelIntents.set(option.id, option.intent === null ? null : { ...option.intent });
