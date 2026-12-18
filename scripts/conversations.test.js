@@ -225,6 +225,28 @@ test("workspace and chat selection target existing identities, not new terminals
   assert.deepEqual(calls, [["space.select", { id: "a" }], ["tab.select", { id: "t" }]]);
 });
 
+test("New group wraps the clicked existing chat once and preserves native order and other groups", () => {
+  const calls = [], space = { id: "s", machine: null, active: true,
+    tabs: [{ id: "other", active: true }, { id: "clicked", named: true, name: "Fictional history" }] };
+  const original = structuredClone(space.tabs);
+  const store = new Map([["erik-conversations.v1.s", [
+    { id: 4, name: "Legacy", members: ["clicked", "other"], folded: true, tint: 2 },
+  ]]]);
+  const open = props => mount(props, [space], calls, store);
+  open().click("fold-4");
+  open().right("chat-clicked");
+  open(calls.pop().props).click("chat-action-group");
+  const form = open(calls.pop().props);
+  form.submit("Fictional project");
+  const groups = store.get("erik-conversations.v1.s");
+  assert.deepEqual(groups[0], { id: 4, name: "Legacy", members: ["other"], folded: false, tint: 2 });
+  assert.deepEqual(groups[1].members, ["clicked"]);
+  assert.equal(groups[1].name, "Fictional project");
+  assert.deepEqual(space.tabs, original);
+  assert.equal(open().text.filter(t => t === "Fictional history").length, 1);
+  assert.deepEqual(calls, []);
+});
+
 test("a renamed, collapsed group survives reload without changing terminal identities", () => {
   const calls = [], store = new Map();
   const space = { id: "a", active: true, tabs: [{ id: "x", named: true, name: "Alpha" }, { id: "y", named: true, name: "Beta" }] };
