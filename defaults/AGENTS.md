@@ -204,6 +204,12 @@ directory, loaded instructions or tools. Existing spaces keep native folder
 following until a default is explicitly saved.
 Use + New chat for Bob, Clanker or a terminal. Bob and Clanker open the space machine's installed Copilot and Hermes
 presets in new tabs, with normal shell permissions. Names do not imply session recovery.
+Launch-profile consumers use `mods/erik-conversations/profile-service.js` for
+read-only description and immutable argv preparation; dispatch remains native.
+Model metadata uses the target's installed Copilot SDK catalog protocol and
+requires Node there. Discovery failure is not an empty catalog. Autopilot is
+runtime mode, not permission bypass. This producer does not activate setup UI
+or persist choices.
 Agents selects the workspace's direct tab by ID or launches it on first use.
 Pending launches are matched on workspace updates, including after reload.
 An unresolved launch or missing saved tab never triggers an automatic retry.
