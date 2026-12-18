@@ -1053,6 +1053,7 @@ test("native mod clones keep every workspace overlay in the personal copy withou
 
 function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "erik-conversations", transform = source => source) {
   const events = new Map();
+  const overlayViews = overrides.overlayViews ?? new Map();
   const text = [], tips = [], inputs = [];
   let view, stopped = 0;
   function element() {
@@ -1071,7 +1072,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   }
   let submit;
   const host = {
-    openOverlay: options => calls.push(options), closeOverlay() { view?.close?.(); },
+    openOverlay: options => calls.push(options), closeOverlay(id) { (overlayViews.get(id) ?? view)?.close?.(); },
     Input: { new: element }, InputState: { new: ({ value = "" } = {}) => {
       const input = {
         focus() {}, release() {}, value: () => value, set_value: v => { value = v; },
@@ -1090,21 +1091,26 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     run: (...args) => { calls.push(args); return null; },
     ...overrides,
   };
-  if (mod === "erik-conversations") {
+  const moduleExports = overrides.moduleExports ?? {};
+  if (mod === "erik-conversations" && !overrides.moduleExports) {
     for (const file of ["workspace-actions.js", "chat-settings.js", "chat-launcher.js"]) {
       const module = read(`mods/erik-conversations/${file}`);
       const names = [...module.matchAll(/^export (?:async )?(?:const|function|class) (\w+)/gm)].map(m => m[1]);
       const src = module.replace(/^import .*;$/gm, "").replace(/^export /gm, "") + `\nreturn { ${names.join(", ")} };`;
-      Object.assign(host, new Function(...Object.keys(host), src)(...Object.values(host)));
+      const exports = new Function(...Object.keys(host), src)(...Object.values(host));
+      Object.assign(host, exports);
+      Object.assign(moduleExports, exports);
     }
     if (overrides.launchProfiles) host.configureChatLauncher(overrides.launchProfiles, {
       openAdvancedSettings: overrides.openAdvancedSettings,
       settingsBinding: overrides.settingsBinding,
     });
   }
+  Object.assign(host, moduleExports);
   const src = transform(read(`mods/${mod}/main.js`)).replace(/^import .*;$/gm, "").replace("export default class", "return class");
   const Mod = new Function(...Object.keys(host), src)(...Object.values(host));
   view = new Mod();
+  if (props?.overlay) overlayViews.set(props.overlay, view);
   const tasks = [], timers = [];
   const cx = { notify() {}, stop_propagation() { stopped++; }, focus_handle: () => ({ focus() {} }),
     timer: { every() {}, after(ms, fn) { timers.push(fn); } }, spawn(fn) {
@@ -1121,6 +1127,10 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     text.length = 0;
     events.clear();
     view.render(cx);
+  }, openOverlay() {
+    const options = calls.at(-1);
+    return mount({ ...options.props, overlay: `overlay-${calls.length}` }, spaces, calls, store,
+      { ...overrides, moduleExports, overlayViews }, mod);
   }, input(index, value) { inputs[index].set_value(value); },
   submit(name) { inputs[0].set_value(name); submit({}, cx); },
   right(id, event) { return this.click(`right:${id}`, event); }, click: (id, event = {}) => {
