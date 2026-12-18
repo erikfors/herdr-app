@@ -134,13 +134,28 @@ still-open gates. A changed helper still needs its affected verification.
 
 ## Consumer contract (version 1)
 
-`describeLaunchProfile({machine:null|string, workspace, sourceTab?, preset?})`
+`describeLaunchProfile({machine:null|string, workspace, sourceTab?, sourcePane?, preset?})`
 defaults `preset` to saved Agent then `copilot` (Bob); `shell` means Terminal. Supply a stable
 workspace and machine, not the current focus. `sourceTab` pins the workspace
-owner's chat-folder override. The workspace owner resolves paths; the service
-captures explicit effective `folder`, falling back to that tab's focused pane
-cwd then workspace folder, matching native `folder_for`. Empty folder means the
-target machine's home.
+owner's chat-folder override. Optional `sourcePane` is a pane ID from that exact
+machine/workspace/tab, captured by the consumer before focus changes (for
+example from the opening action's pane target); never substitute a current
+pane from another target. The service verifies membership on every capture.
+Without that ID it captures the globally focused pane only if it belongs to
+the source tab, or the sole pane in that tab. An unfocused split tab without a
+source ID or explicit workspace-owner folder fails `unavailable`, rather than
+guessing the first pane or silently falling back to the workspace folder.
+
+The workspace owner resolves explicit folders first; otherwise the captured
+pane's live cwd supplies the effective `folder`, then the workspace folder if
+that pane has no cwd (or the tab has no panes). Empty folder means the target
+machine's home. Preparation reuses the captured pane identity regardless of
+visible focus, tab selection or a sibling pane becoming focused. Actual
+effective-folder changes fail `stale-target`; a removed/moved source pane
+fails `unavailable`. When no pane is needed/available, captured `sourcePane`
+is null and is not replaced by later focus. Pane IDs, like directories, are
+transient context only: retain them with the original description/snapshot in
+RAM, never in feature defaults, remembered choices or a serialized snapshot.
 
 Every result is deeply frozen:
 
@@ -149,7 +164,7 @@ Every result is deeply frozen:
   connectionProvenance,issues}`.
   Keep the original description object with its service instance; preparation
   rejects reconstructed descriptions. No serialization or persistence of it.
-- `target:{machine,workspace,sourceTab,preset,folder}`.
+- `target:{machine,workspace,sourceTab,sourcePane:null|string,preset,folder}`.
 - `draft:{model:null|{id,provider:null|string},reasoning:null|string,
   autopilot:null|boolean,connections:null|object}`. Connection shape is above.
   Null means runtime inheritance, never disabled.

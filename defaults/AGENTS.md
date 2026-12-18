@@ -216,7 +216,9 @@ prepared snapshot plus verified native creation. Connections remember
 independently. Cancel and uncertain dispatch save nothing. Feature state stays
 in local `shared.json`, including for remote targets; workspace paths remain
 owned by the workspace. Consumers read `docs/launch-profiles.md` in the source
-repository for revisions, correlation and read-only schema rules.
+repository before capturing source-pane context or integrating revisions,
+correlation and read-only schema rules. Source panes stay transient; ambiguous
+unfocused split tabs require a verified source ID or workspace-owner folder.
 Connection metadata lists configured MCP/plugin names on the captured target,
 not running health. Only validated opaque-ID intent belongs in profiles.
 MCP enable/disable requests are next-launch-only and remain subject to native

@@ -255,6 +255,34 @@ test("captured source cwd survives visible focus changes but not source changes 
   assert.equal((await service.prepareProfileLaunch(request)).ok, false);
 });
 
+test("unfocused descriptions use verified source panes and reject ambiguous fallback directories", async () => {
+  const allPanes = [
+    { pane: "split-a", tab: "chat-a", focused: false, cwd: "/split-a" },
+    { pane: "source-a", tab: "chat-a", focused: false, cwd: "/source-a" },
+    { pane: "source-b", tab: "chat-b", focused: true, cwd: "/source-b" },
+  ];
+  const service = createLaunchProfileService(createLaunchProfileHost({
+    spaces: () => [{ id: "work-a", machine: null, folder: "/workspace-a",
+      tabs: [{ id: "chat-a", active: true }] }],
+    machines: () => [{ name: null, layout: "ready" }],
+    panes: () => allPanes,
+    workspaceLaunchFolder: () => ({}),
+  }));
+  const request = { machine: null, workspace: "work-a", sourceTab: "chat-a", preset: "shell" };
+  assert.equal((await service.describeLaunchProfile(request)).ok, false);
+  assert.equal((await service.describeLaunchProfile({ ...request, sourcePane: "source-b" })).ok, false);
+  assert.equal((await service.describeLaunchProfile({ ...request, sourcePane: null })).ok, false);
+  const { value: description } = await service.describeLaunchProfile({ ...request, sourcePane: "source-a" });
+  assert.equal(description.target.folder, "/source-a");
+  assert.deepEqual((await service.prepareProfileLaunch({
+    description, draft: description.draft, attemptId: "unfocused-source", order: 1,
+  })).value.native, { space: "work-a", folder: "/source-a" });
+  allPanes.shift();
+  const unique = await service.describeLaunchProfile(request);
+  assert.equal(unique.ok, true);
+  assert.equal(unique.value.target.folder, "/source-a");
+});
+
 test("configured command wrappers remain launchable without probing a different executable", async () => {
   let probes = 0;
   const adapter = createLaunchProfileHost({
