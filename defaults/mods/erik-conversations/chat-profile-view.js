@@ -2,7 +2,7 @@
 // The caller keeps its original description and service instance separately.
 // This DTO is never passed to prepare, persisted, or used as launch authority.
 const modelKey = model => model === null ? null : JSON.stringify([model.id, model.provider]);
-const inherited = () => ({ id: null, label: "Inherit runtime", intent: null, disabled: false });
+const inherited = () => ({ id: null, label: "Default", intent: null, disabled: false });
 
 function connectionIntent(intent, kind, id, value) {
   const next = {
@@ -54,12 +54,12 @@ function connectionView(kind, capability, intent, runtime, conflict) {
           row.control !== "launch-only" || row.availability !== "detected" ? "Session controls unsupported." :
           ambiguous ? "Ambiguous connection identity." : null);
       const options = kind === "mcp" ? [
-        { id: null, label: "Inherit runtime", intent: connectionIntent(intent, kind, row.id, null), disabled: restricted },
+        { id: null, label: "Default", intent: connectionIntent(intent, kind, row.id, null), disabled: restricted },
         ...[["enabled", "enable"], ["disabled", "disable"]].map(([value, action]) => {
           const message = locked ?? (row.actions?.[action] !== true ? "Session action unavailable." :
             value === "enabled" && row.source === "builtin" && intent?.builtins === "disabled"
               ? "Conflicts with the per-chat builtin disable request." : null);
-          return { id: value, label: `Request ${action}`, intent: connectionIntent(intent, kind, row.id, value),
+          return { id: value, label: value === "enabled" ? "On" : "Off", intent: connectionIntent(intent, kind, row.id, value),
             disabled: message !== null, message: message ??
               (row.restriction === "unknown" ? "policy unverified; health unknown" : "not a health check") };
         }),
@@ -72,7 +72,7 @@ function connectionView(kind, capability, intent, runtime, conflict) {
           ? "Disabled by per-chat builtin request"
           : `Inherited · configured ${row.enabled === null ? "unknown" : row.enabled ? "on" : "off"}` :
           `${value === "enabled" ? "Enable" : "Disable"} requested · policy ${row.restriction === "unknown" ? "unverified" : row.restriction}`,
-        message: row.availability === "unavailable" ? "Selected request unavailable. Inherit runtime to clear." :
+        message: row.availability === "unavailable" ? "Selected request unavailable. Pick Default to clear." :
           restricted ? `Policy ${row.restriction}; session changes locked.` :
           kind === "plugins" ? "Plugin session controls unsupported." : null,
       };
@@ -89,8 +89,8 @@ function connectionView(kind, capability, intent, runtime, conflict) {
       builtins: kind === "mcp" ? {
         state, value: intent?.builtins ?? null,
         options: [
-          { id: null, label: "Inherit runtime", intent: connectionIntent(intent, "builtins", null, null), disabled: false },
-          { id: "disabled", label: "Request disable", intent: connectionIntent(intent, "builtins", null, "disabled"),
+          { id: null, label: "Default", intent: connectionIntent(intent, "builtins", null, null), disabled: false },
+          { id: "disabled", label: "Off", intent: connectionIntent(intent, "builtins", null, "disabled"),
             disabled: builtinMessage !== null, message: builtinMessage },
         ],
       } : undefined,
@@ -98,7 +98,7 @@ function connectionView(kind, capability, intent, runtime, conflict) {
       message: (!known ? discoveryMessage : kind === "plugins" ? "Plugin session controls unsupported; health unknown." :
         unverified ? "MCP requests: policy unverified; health unknown." :
           "MCP configured state and requested intent; health unknown.") +
-        (missing.length ? " Selected requests unavailable; inherit runtime to clear." : ""),
+        (missing.length ? " Selected requests unavailable; pick Default to clear." : ""),
     };
   }
   return { state, source: capability.source, scope: capability.scope, message: discoveryMessage,
@@ -129,9 +129,9 @@ export function projectChatProfile(description, staged = {}) {
   const selectedOption = options.find(option => option.id === modelKey(draft.model));
   const modelMessages = [];
   if (capabilities.models.status !== "ready")
-    modelMessages.push(`Model discovery ${capabilities.models.status}. Inherit runtime or retry discovery.`);
+    modelMessages.push(`Model discovery ${capabilities.models.status}. Pick Default or retry.`);
   if (draft.model !== null && (!selectedOption || selectedOption.disabled))
-    modelMessages.push("Selected model is unavailable. Choose a model or inherit runtime.");
+    modelMessages.push("Selected model is unavailable. Choose a model or Default.");
   else if (options.some(option => option.disabled))
     modelMessages.push("Some model choices are unavailable or restricted.");
   const reasoning = [inherited(), ...(selected?.efforts ?? []).map(effort => {
@@ -144,7 +144,7 @@ export function projectChatProfile(description, staged = {}) {
     draft.model !== null && !selected ? "unavailable" :
     selected?.efforts === null ? "unknown" : "ready";
   const reasoningMessage = draft.reasoning !== null && !reasoning.some(option => option.id === draft.reasoning && !option.disabled)
-    ? "Selected reasoning is unavailable. Choose a supported level or inherit runtime." :
+    ? "Selected reasoning is unavailable. Choose a supported level or Default." :
     reasoningState === "unknown" ? "Supported reasoning levels are unknown." :
     reasoningState === "unsupported" ? "Explicit reasoning is unsupported." :
     reasoningState === "unavailable" ? "Choose an available model for reasoning." :
@@ -157,7 +157,7 @@ export function projectChatProfile(description, staged = {}) {
       label: options.find(option => option.id === modelKey(draft.model))?.label ?? draft.model?.id,
       options, provenance: provenance.model,
       message: modelMessages.join(" ") || null },
-    reasoning: { state: reasoningState, value: draft.reasoning, label: draft.reasoning ?? "Inherit runtime",
+    reasoning: { state: reasoningState, value: draft.reasoning, label: draft.reasoning ?? "Default",
       options: reasoning, provenance: provenance.reasoning, message: reasoningMessage },
     autopilot: { supported: capabilities.autopilot.status === "ready" && runtime.installed,
       value: draft.autopilot, provenance: provenance.autopilot,

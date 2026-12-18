@@ -1,5 +1,7 @@
-import { h_flex, v_flex, Checkbox } from "gpui-base";
+import { div } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
 import { theme, openOverlay, closeOverlay, spaces, knownAgents } from "herdr";
+import { uiButton, uiCheckbox, uiSwitch, uiDropdown, uiLabel, uiError, uiWindow, uiFooter } from "./ui.js";
 import { formatProfileError } from "./profile-helpers.js";
 import { ChatProfileDraft } from "./chat-profile-binding.js";
 
@@ -18,67 +20,6 @@ const writableGroups = (view, selected) => !view || view.defaults?.state === "un
 export function configureChatSettings(binding) { boundSettingsProjection = binding ?? null; }
 export function chatSettingsBinding() { return boundSettingsProjection; }
 
-export function settingsButton(id, label, action, cx, enabled = true) {
-  const t = theme();
-  return h_flex().id(id).h(28).px(7).gap(4).items_center().rounded(5)
-    .text_color(enabled ? t.foreground : t.muted)
-    .role("button").accessibility_label(label).tab_index(0).on_key_down((e, cx) => {
-      if (enabled && ["enter", "space"].includes(e.key)) { action(cx); cx.stop_propagation(); }
-    })
-    .when(enabled, el => el.cursor_pointer().hover(s => s.bg(t.hover)))
-    .on_click((_e, cx) => { if (enabled) return action(cx); }).child(label);
-}
-
-export function settingsToggle(id, label, checked, action, enabled = true) {
-  const t = theme();
-  return h_flex().items_center().child(Checkbox.new(id).h(28).px(7).rounded(5).checked(checked).disabled(!enabled)
-    .text_color(enabled ? t.foreground : t.muted).tab_index(0).accessibility_label(label)
-    .on_change(action).child(`${checked ? "☑" : "☐"} ${label}`));
-}
-
-export function settingsChoice(owner, id, label, field, value, change, cx) {
-  const box = v_flex().gap(2).min_w(0);
-  const enabled = field?.state !== "loading" && field?.disabled !== true &&
-    Boolean(field?.options?.some(option => option.disabled !== true));
-  box.child(settingsButton(id, `${label}: ${field?.options?.find(o => o.id === value)?.label ?? field?.label ?? "unavailable"}`,
-    cx => { owner.picker = owner.picker === id ? null : id; cx.notify(); }, cx, enabled)
-    .tooltip(field?.provenance ?? field?.message ?? label));
-  if (owner.picker === id && enabled) field.options.forEach((option, index) =>
-    box.child(settingsButton(`${id}-option-${index}`, `${option.label}${option.message ? ` · ${option.message}` : ""}`, cx => {
-      owner.picker = null; return change(option.id, cx);
-    }, cx, option.disabled !== true)));
-  if (field?.message) box.child(field.message);
-  else if (field?.state && field.state !== "ready") box.child(`${label}: ${field.state}`);
-  return box;
-}
-
-export function connectionSummary(kind, category, handle, cx) {
-  const t = theme();
-  const label = kind === "mcp" ? "MCPs" : "Plugins";
-  const known = category?.state === "ready" && Array.isArray(category.items);
-  const unknown = known && category.items.some(item => typeof item.selected !== "boolean");
-  const selected = known ? category.items.filter(item => item.selected) : [];
-  const names = known || category?.items?.length ? category.items.filter(item => category.counts || item.selected || typeof item.selected !== "boolean")
-    .map(item => category.counts ? `${item.name} (${item.status})` :
-      `${item.name}${typeof item.selected !== "boolean" ? " (unknown)" : ""}`).join(", ") || "None selected" :
-    category?.message ?? "Discovery unavailable";
-  const count = known && category.counts
-    ? `${selected.length} selected${unknown ? " + unknown" : ""} · ${category.counts.detected ?? "unknown"} detected`
-    : unknown ? "unknown" : known ? `${selected.length} selected` : category?.state ?? "unavailable";
-  return v_flex().id(`chat-summary-${kind}`).min_w(0).h(28).px(7).rounded(5).overflow_hidden()
-    .role("button").tab_index(0).track_focus(handle).cursor_pointer()
-    .hover(style => style.bg(t.hover)).focus(style => style.h_auto().bg(t.hover))
-    .on_click(() => handle.focus())
-    .on_key_down((e, cx) => {
-      if (["enter", "space"].includes(e.key)) { handle.focus(); cx.stop_propagation(); }
-    })
-    .tooltip(`${names}. Configured state / requested per-chat intent; not policy clearance or a live health check.`)
-    .accessibility_label(`${label}: ${names}. Configured state / requested per-chat intent; not policy clearance or a live health check.`)
-    .child(h_flex().h(28).flex_none().items_center()
-      .child(`${label}: ${count}`))
-    .child(names);
-}
-
 export class ChatSettingsDraft extends ChatProfileDraft {
   change(field, value, cx) {
     if (this.closed || this.loading) return;
@@ -91,13 +32,16 @@ export class ChatSettingsDraft extends ChatProfileDraft {
   }
 }
 
-export function openChatSettings(draft, recapture, apply) {
+export const advancedWidth = 400;
+
+// placement: { at } beside the New chat box, or {} to center it.
+export function openChatSettings(draft, recapture, apply, placement = {}) {
   if (draft.editorId || draft.closed) return draft.editorId;
   const id = `chat-settings-${++nextEditor}`;
   draft.editorId = id;
   editors.set(id, { draft, recapture, apply });
-  openOverlay({ mod: "erik-conversations", kind: "dialog", width: 440, height: 520,
-    props: { chatSettings: id } });
+  openOverlay({ mod: "erik-conversations", kind: "window", frame: "none", width: advancedWidth,
+    ...(placement?.at ? { at: placement.at } : {}), props: { chatSettings: id } });
   return id;
 }
 
@@ -118,7 +62,7 @@ export class ChatSettingsEditor {
   async refreshAgents() {
     this.agents = [];
     try { this.agents = await knownAgents({ on: this.draft.captured.context.machine }); }
-    catch (error) { this.error = `Agent discovery failed: ${error.message ?? error}`; }
+    catch (error) { this.error = "Couldn't list the installed agents."; }
   }
   close() {
     this.draft?.close();
@@ -132,7 +76,7 @@ export class ChatSettingsEditor {
     if (this.busy || this.draft.loading) return;
     try {
       const space = spaces().find(space => space.id === id);
-      if (!space) throw new Error("Project unavailable.");
+      if (!space) throw new Error("That project is gone.");
       this.draft.captured = this.entry.recapture(space);
       this.draft.edits = { rememberModel: this.draft.edits.rememberModel };
       return cx.spawn(async cx => {
@@ -153,7 +97,7 @@ export class ChatSettingsEditor {
     this.busy = true; this.error = null; this.saved = false;
     return cx.spawn(async cx => {
       try {
-        if (!this.draft.binding.saveProjectDefaults) throw new Error("Project defaults integration pending.");
+        if (!this.draft.binding.saveProjectDefaults) throw new Error("Saving defaults isn't available here.");
         const result = await this.draft.binding.saveProjectDefaults(this.draft.captured,
           clone(this.draft.edits), fields, this.draft);
         if (!result?.ok) throw new Error(result?.message
@@ -164,81 +108,99 @@ export class ChatSettingsEditor {
       finally { this.busy = false; if (!this.closed) cx.notify(); }
     });
   }
-  render(cx) {
-    const t = theme();
-    const form = v_flex().id("chat-settings-editor").size_full().p(10).gap(6).bg(t.popover)
-      .text_size(13).text_color(t.foreground).overflow_y_scrollbar().track_focus(this.handle)
-      .on_key_down((e, cx) => {
-        if (e.key === "escape" && !this.busy) { this.dismiss(); cx.stop_propagation(); }
-      }).child("Advanced settings");
-    if (!this.entry || this.entry.draft.closed) return form.child("Settings draft expired. Reopen Advanced settings.");
-    const draft = this.draft, view = draft.view, enabled = !this.busy && !draft.loading;
-    const saveEnabled = enabled && !draft.error && writableGroups(view, this.fields).length > 0;
-    const change = (field, value, cx) => { if (enabled) return draft.change(field, value, cx); };
-    form.child(settingsChoice(this, "advanced-agent", "Agent", {
-      state: enabled ? "ready" : "loading",
-      options: [...(this.agents ?? []).filter(a => a.installed && a.key !== "shell")
-        .map(a => ({ id: a.key, label: a.name ?? a.key })), { id: "shell", label: "Terminal" }],
-    }, draft.edits.agent ?? view?.agent?.value, (value, cx) => change("agent", value, cx), cx));
-    form.child(settingsChoice(this, "advanced-project", "Project", {
-      state: enabled ? "ready" : "loading", options: spaces().map(s => ({ id: s.id, label: s.name ?? s.id })),
-    }, draft.captured.context.workspaceId, (value, cx) => this.changeProject(value, cx), cx));
-    const autopilot = draft.edits.autopilot ?? view?.autopilot?.value;
-    form.child(settingsToggle("advanced-autopilot", `Autopilot: ${autopilot === true ? "On" : autopilot === false ? "Off" : autopilot === null ? "Inherited" : "unknown"}`,
-      autopilot === true, (value, cx) => draft.change("autopilot", value, cx),
-      enabled && view?.autopilot?.supported === true).tooltip("Native mode; does not bypass permission policy."));
-    if (view?.autopilot?.supported !== true) form.child(view?.autopilot?.message ?? "Autopilot unsupported or unavailable.");
-    form.child(settingsButton("advanced-connections", "Change connections", cx => {
-      this.connectionsOpen = !this.connectionsOpen; cx.notify();
-    }, cx, enabled));
-    for (const [kind, category] of Object.entries(view?.connections ?? {})) {
-      if (category.message || category.state !== "ready") form.child(`${kind}: ${category.message ?? category.state}`);
-      if (this.connectionsOpen && category.inheritSupported)
-        form.child(settingsButton("advanced-connections-inherit", "Inherit runtime connections", cx =>
-          change("connections", null, cx), cx, enabled));
-      if (this.connectionsOpen && category.builtins)
-        form.child(settingsChoice(this, "advanced-builtins", "Built-in MCPs", category.builtins,
-          category.builtins.value, (value, cx) =>
-            change("connections", category.builtins.options.find(option => option.id === value).intent, cx), cx));
+  apply(cx) {
+    const draft = this.draft;
+    if (this.closed || this.busy || draft.loading || draft.error || !draft.view) return;
+    if (!this.saveDefaults) {
+      this.entry.apply(draft);
+      return this.dismiss();
+    }
+    return cx.spawn(async cx => {
+      await this.save(cx);
+      if (this.closed || this.error || !this.saved) return;
+      this.entry.apply(draft);
+      this.dismiss();
+    });
+  }
+  connections(form, enabled, change) {
+    const t = theme(), draft = this.draft, view = draft.view;
+    const categories = Object.entries(view?.connections ?? {});
+    if (!categories.length) return;
+    const head = h_flex().items_center().justify_between().child(uiLabel("Connections"));
+    if (categories.some(([, c]) => c.inheritSupported))
+      head.child(uiButton("advanced-connections-inherit", "Use defaults", cx => change("connections", null, cx), "link", enabled)
+        .tooltip("Start with the agent's own MCP and plugin setup."));
+    const notes = categories.map(([, category]) => category.state === "ready" ? category.message : null).filter(Boolean);
+    const list = v_flex().id("advanced-connections").gap(2)
+      .when(notes.length > 0, el => el.tooltip(notes.join("\n"))).max_h(220).overflow_y_scrollbar()
+      .p(6).rounded(6).border_1().border_color(t.border).bg(t.input ?? t.background);
+    for (const [kind, category] of categories) {
+      const name = kind === "mcp" ? "MCP servers" : "Plugins";
+      if (category.state === "ready" && categories.length > 1)
+        list.child(div().px(4).pt(4).text_size(11).text_color(t.muted).child(name));
+      if (category.state !== "ready")
+        list.child(div().id(`advanced-${kind}-state`).px(4).h(26).flex().items_center().text_size(12).text_color(t.muted)
+          .truncate().tooltip(category.message ?? category.state ?? "unavailable").child(`${name} unavailable`));
+      if (category.builtins)
+        list.child(uiDropdown(this, "advanced-builtins", "Built-in MCPs", category.builtins, category.builtins.value,
+          (value, cx) => change("connections", category.builtins.options.find(option => option.id === value).intent, cx), enabled, true));
       for (const item of category.items ?? []) {
-        if (item.message || item.editable !== true && item.status)
-          form.child(`${item.name}: ${item.message ?? item.status}`);
-        if (!this.connectionsOpen) continue;
+        const tip = [item.source && item.source !== "unknown" && `From ${item.source}`, item.status, item.message].filter(Boolean).join(" · ");
         if (item.options) {
-          form.child(settingsChoice(this, `advanced-${kind}-${item.id}`, `${item.name} · ${item.source}`, item,
-            item.value, (value, cx) => change("connections", item.options.find(option => option.id === value).intent, cx), cx));
+          list.child(uiDropdown(this, `advanced-${kind}-${item.id}`, item.name, { ...item, message: tip || undefined }, item.value,
+            (value, cx) => change("connections", item.options.find(option => option.id === value).intent, cx), enabled, true));
           continue;
         }
         const selected = draft.edits.connections?.[kind]?.[item.id] ?? item.selected;
-        form.child(settingsButton(`advanced-${kind}-${item.id}`,
-          `${item.name} · ${item.source ?? "unknown source"} · ${selected == null ? "unknown" : selected ? "selected" : "not selected"}${item.status ? ` · ${item.status}` : ""}`,
-          cx => change("connections", { ...draft.edits.connections, [kind]: {
+        list.child(uiCheckbox(`advanced-${kind}-${item.id}`, selected == null ? `${item.name} (unknown)` : item.name,
+          selected === true, (_value, cx) => change("connections", { ...draft.edits.connections, [kind]: {
             ...draft.edits.connections?.[kind], [item.id]: !selected,
-          } }, cx), cx, enabled && item.editable === true));
+          } }, cx), enabled && item.editable === true).when(Boolean(tip), el => el.tooltip(tip)));
       }
     }
-    for (const warning of view?.warnings ?? []) form.child(warning);
-    if (draft.error || this.error) form.child(draft.error ?? this.error);
-    if (draft.error) form.child(settingsButton("advanced-retry", "Retry discovery", cx =>
-      cx.spawn(async cx => { await draft.refresh(); cx.notify(); }), cx, enabled));
-    form.child(`Save defaults for project: ${draft.captured.name}`);
-    if (view?.defaults?.message) form.child(view.defaults.message);
-    for (const [field, label] of [["agent", "Agent"], ["autopilot", "Autopilot"], ["connections", "Connections"], ["model", "Model and reasoning"]]) {
-      const supported = writableGroups(view, [field]).length > 0;
-      form.child(settingsToggle(`advanced-save-${field}`, label, supported && this.fields.has(field), (value, cx) => {
-        if (value) this.fields.add(field); else this.fields.delete(field);
-        cx.notify();
-      }, enabled && !draft.error && supported));
-    }
-    if (this.saved && this.saved === this.saveScope())
-      form.child("Project defaults saved. Cancel will not undo this save.");
-    return form.child(settingsButton("advanced-save", this.busy ? "Saving…" : "Save project defaults", cx => this.save(cx), cx, saveEnabled))
-      .child(h_flex().gap(6)
-        .child(settingsButton("advanced-cancel", "Cancel", () => this.dismiss(), cx, !this.busy))
-        .child(settingsButton("advanced-apply", "Apply to this chat", () => {
-          if (draft.error || !draft.view) return;
-          this.entry.apply(draft);
-          this.dismiss();
-        }, cx, enabled)));
+    form.child(v_flex().gap(6).child(head).child(list));
+  }
+  render(cx) {
+    const t = theme();
+    const form = uiWindow("chat-settings-editor", "Advanced settings").w(advancedWidth)
+      .track_focus(this.handle)
+      .on_key_down((e, cx) => {
+        if (e.key === "escape" && !this.busy) { this.dismiss(); cx.stop_propagation(); }
+      });
+    if (!this.entry || this.entry.draft.closed) return form.child(uiError("This window is out of date. Open Advanced settings again."))
+      .child(uiFooter(null, uiButton("advanced-cancel", "Close", () => this.dismiss())));
+    const draft = this.draft, view = draft.view, enabled = !this.busy && !draft.loading;
+    const change = (field, value, cx) => { if (enabled) return draft.change(field, value, cx); };
+    form.child(h_flex().gap(10).items_start()
+      .child(uiDropdown(this, "advanced-agent", "Agent", {
+        options: [...(this.agents ?? []).filter(a => a.installed && a.key !== "shell")
+          .map(a => ({ id: a.key, label: a.name ?? a.key })), { id: "shell", label: "Terminal" }],
+      }, draft.edits.agent ?? view?.agent?.value, (value, cx) => change("agent", value, cx), enabled))
+      .child(uiDropdown(this, "advanced-project", "Project", {
+        options: spaces().map(s => ({ id: s.id, label: s.name ?? s.id })),
+      }, draft.captured.context.workspaceId, (value, cx) => this.changeProject(value, cx), enabled)));
+    const autopilot = draft.edits.autopilot ?? view?.autopilot?.value;
+    form.child(uiSwitch("advanced-autopilot", "Autopilot", autopilot === true,
+      (value, cx) => change("autopilot", value, cx), enabled && view?.autopilot?.supported === true)
+      .tooltip(view?.autopilot?.supported === true ? "Lets the agent keep going without asking each step."
+        : view?.autopilot?.message ?? "This agent has no autopilot."));
+    this.connections(form, enabled, change);
+    const notes = view?.warnings ?? [];
+    if (notes.length) form.child(div().id("advanced-notes").text_size(12).text_color(t.muted).truncate()
+      .tooltip(notes.join("\n")).child(notes.length === 1 ? notes[0] : `${notes.length} notes (hover to read)`));
+    const error = draft.error ?? this.error;
+    if (error) form.child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).child(uiError(error)))
+      .when(Boolean(draft.error), el => el.child(uiButton("advanced-retry", "Retry", cx =>
+        cx.spawn(async cx => { await draft.refresh(); cx.notify(); }), "link", enabled))));
+    const writable = writableGroups(view, this.fields);
+    const saveTip = writable.length ? `Also save ${writable.join(", ")} as defaults for ${draft.captured.name}.`
+      : view?.defaults?.message ?? "Defaults can't be saved for this project.";
+    form.child(uiCheckbox("advanced-save", "Save as project defaults", this.saveDefaults === true, (value, cx) => {
+      this.saveDefaults = value; cx.notify();
+    }, enabled && !draft.error && writable.length > 0).tooltip(saveTip));
+    return form.child(uiFooter(null,
+      uiButton("advanced-cancel", "Cancel", () => this.dismiss(), "secondary", !this.busy),
+      uiButton("advanced-apply", this.busy ? "Saving…" : "Apply", cx => this.apply(cx), "primary",
+        enabled && !draft.error && Boolean(view))));
   }
 }

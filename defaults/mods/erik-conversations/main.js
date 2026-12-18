@@ -1,12 +1,12 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
-import { props, spaces, panes, machines, agents, terminals, theme, run, notify, shared, setShared, openOverlay, closeOverlay, knownAgents } from "herdr";
+import { props, spaces, panes, machines, agents, terminals, theme, run, notify, shared, setShared, openOverlay, closeOverlay, knownAgents, nextCommand } from "herdr";
 import { WorkspacePanel, workspaceHidden, workspaceRoot, workspaceLaunchFolder, reconcileWorkspaceLaunches, openWorkspacePanel, setWorkspaceHidden } from "./workspace-actions.js";
 import { ChatMenu, openChatMenu } from "./chat-menu.js";
 import { ChatTreePanel, treeResultSummary } from "./tree-panel.js";
 import { ChatMcpPanel } from "./chat-mcp.js";
 import { isUnread, openUnreadChat, reconcileUnread } from "./unread.js";
-import { ChatLauncher, reconcileChatLaunches, chatLaunchWarning, hasLaunchProfileAdapter, captureChatLaunchContext, chatLaunchFolderArgs, chatLaunchFocus } from "./chat-launcher.js";
+import { ChatLauncher, reconcileChatLaunches, hasLaunchProfileAdapter, captureChatLaunchContext, chatLaunchFolderArgs, chatLaunchFocus, openNewChat, newChatEntry, openNewChatLauncher } from "./chat-launcher.js";
 import { reconcileChatTitles, chatDisplayTitle } from "./chat-titles.js";
 import { ChatSettingsEditor } from "./chat-settings.js";
 import { initializeNativeChatLauncher } from "./native-chat-launch.js";
@@ -330,6 +330,13 @@ export default class Conversations extends View {
     initializeNativeChatLauncher();
     this.expanded = new Set();
     const p = props();
+    if (p?.newChat) {
+      const entry = newChatEntry(p.newChat, p.overlay);
+      // A window left from an earlier run has no captured context: close it.
+      if (entry) this.chatLauncher = new ChatLauncher(entry, cx, p.overlay);
+      else if (p.overlay) closeOverlay(p.overlay);
+      return;
+    }
     if (p?.chatMcp) {
       this.mcpPanel = new ChatMcpPanel(p, cx);
       return;
@@ -358,6 +365,33 @@ export default class Conversations extends View {
       this.input.on("submit", () => this.save());
       this.input.focus();
     }
+    // Only the chat list copy listens, so each command runs once.
+    if (!p?.space && !p?.part && !p?.overlay) this.listen(cx);
+  }
+
+  listen(cx) {
+    cx.spawn(async cx => {
+      while (!this.closed) {
+        let command;
+        try { command = await nextCommand(); } catch { return; }
+        if (this.closed) return;
+        try { this.command(command, cx); } catch { /* One bad command must not stop the loop. */ }
+      }
+    });
+  }
+
+  command(command, cx) {
+    const space = spaces().find(s => s.active);
+    if (command === "new-chat" && space) return this.newChat(space, cx);
+    if (command === "advanced") return openNewChatLauncher()?.openAdvanced(cx);
+  }
+
+  newChat(space, cx) {
+    if (!hasLaunchProfileAdapter()) {
+      this.creating = this.creating ? null : captureChatLaunchContext(space);
+      return cx.notify();
+    }
+    openNewChat(workspaceMod.mod, space);
   }
 
   close() {
@@ -491,13 +525,17 @@ export default class Conversations extends View {
   }
 
   render(cx) {
+    if (this.chatLauncher) {
+      reconcileChatLaunches(cx);
+      this.chatLauncher.reconcile();
+      return this.chatLauncher.render(cx);
+    }
     if (this.mcpPanel) return this.mcpPanel.render(cx);
     if (this.treePanel) return this.treePanel.render(cx);
     if (this.chatMenu) return this.chatMenu.render(cx);
     if (this.chatSettingsEditor) return this.chatSettingsEditor.render(cx);
     reconcileChatLaunches(cx);
     reconcileChatTitles();
-    this.chatLauncher?.reconcile(cx);
     if (this.workspacePanel) return this.workspacePanel.render(cx);
     reconcileWorkspaceLaunches();
     reconcileUnread();
@@ -548,20 +586,13 @@ export default class Conversations extends View {
     const groups = groupsFor(space);
     const grouped = new Set(groups.flatMap(g => g.members));
     const connection = connections.get(space.machine);
-    const launchWarning = chatLaunchWarning(space);
     const row = tab => chat(space, tab, report, connection, this.expanded);
     const list = column.id(`chats-${space.id}`).overflow_y_scrollbar()
       .child(div().px(7).py(6).font_semibold().truncate().child("Chats"))
       .child(h_flex().flex_none().gap(6)
-        .child(button("new-chat", (this.creating || this.chatLauncher && !this.chatLauncher.closed) ? "Cancel" : "+ New chat", (_, cx) => {
-          if (!hasLaunchProfileAdapter()) this.creating = this.creating ? null : captureChatLaunchContext(space);
-          else if (this.chatLauncher && !this.chatLauncher.closed) this.chatLauncher.close();
-          else this.chatLauncher = new ChatLauncher(space, cx);
-          cx.notify();
-        }).h(38).flex_1().justify_center().bg(t.solid).text_color(t.solid_foreground).font_semibold())
+        .child(button("new-chat", this.creating ? "Cancel" : "+ New chat", (_, cx) => this.newChat(space, cx))
+          .h(38).flex_1().justify_center().bg(t.solid).text_color(t.solid_foreground).font_semibold())
         .child(button("new-group", "+ Tab", () => dialog(space, {})).h(38)))
-      .when(Boolean(this.chatLauncher && !this.chatLauncher.closed), el => el.child(this.chatLauncher.render(cx)))
-      .when(Boolean(launchWarning && (!this.chatLauncher || this.chatLauncher.closed)), el => el.child(launchWarning))
       .when(Boolean(this.creating), el => {
         const choice = (key, label) => button(key, label, (_, cx) => {
           if (!this.creating) return;
