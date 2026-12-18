@@ -59,8 +59,9 @@ gates. The installed core's built-in schema was inspected: InterruptResult's
 
 The separate mounted panel verifies explicit root selection, Force-stop
 confirmation, cancellation and visible per-member survivor results.
-Mounted-menu integration and the shipped guide remain serialized behind the
-coordinator's grouping/unread integration release.
+Mounted-menu integration preserves the reviewed unread/grouping behavior.
+The shipped guide describes distinct Stop, Force stop and confirmed whole-tab
+Close, with incomplete results rather than a silent fallback.
 
 `scripts\chat-tree-native.mjs <core.exe> <app.exe>` creates fresh sibling homes
 outside every Git ancestor, clears inherited `HC_*` routing, and removes its
@@ -73,8 +74,11 @@ checking. The additional `--layout-proof <freshly-built-test.exe>` mode stores
 a real native document, then reopens a muted GPUI native test window. It verified
 root-tab removal, preservation of an unrelated terminal and a mod in a mixed
 child tab, and persistence of the cleaned document.
-The widened fresh-active Close adapter fixture is pending its next checkpoint
-check; the previous broad Close gate is superseded by this observed path.
+The widened fixture passed: a fresh active Close ended both independent
+roots and their recursive descendants (five members), removed the root tab
+and visible child pane through the native app, persisted that layout, and
+retained the unrelated terminal/mod panes. The previous broad Close gate is
+superseded by this observed path.
 Use only fresh, muted app/core homes outside Git, clear inherited `HC_*`
 routing, and never control live user sessions. This adapter checkpoint is
 not completed acceptance for #29.

@@ -229,6 +229,20 @@ right-click and automatic focus/restoration. Only clicking that chat's body
 or explicitly opening its bound agent shortcut clears it. Offline chats keep
 the reminder; confirmed deletion removes it. Unread dots and folded totals
 are separate from runtime attention, including urgent reports.
+Stop and Force stop capture the clicked chat, not focus. Choose an explicit
+agent root when the tab has independent roots. Both cover every recursive
+core-reported descendant, including visible, hidden and outliving children;
+the displayed child count is not the destructive scope. Stop requests
+status-aware graceful interruption and never silently forces a survivor.
+Force stop confirms destructive consequences: programs end, panes or the chat
+may disappear, and no retained visible transcript is guaranteed.
+Close confirms the whole clicked tab, all its independent roots and their
+descendants before ending active work. Native terminal-exit cleanup removes
+descendant panes while unrelated terminal/mod panes in mixed tabs stay.
+Only the confirmed root tab may receive an explicit tab close if still present.
+Cancellation before execution sends no lifecycle command. Results name stopped
+members, survivors, failures, unknowns and remaining panes/tabs; offline,
+unsupported, timed-out or unverified cleanup stays incomplete, not “closed.”
 Click the disclosure arrow to the left of the live child count, or the count
 itself, to expand or fold children without selecting the parent. Chats with
 no children have no disclosure control.

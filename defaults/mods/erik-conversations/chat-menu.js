@@ -2,6 +2,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { spaces, panes, machines, run, theme, openOverlay, closeOverlay } from "herdr";
 import { markUnread } from "./unread.js";
+import { openTreeControl } from "./tree-panel.js";
 
 export function openChatMenu(mod, space, tab, at) {
   return openOverlay({ mod, kind: "popup", width: 236, at,
@@ -31,6 +32,10 @@ export class ChatMenu {
     const ready = connection === "ready";
     const reason = !exists ? "Chat no longer available" : connection === "loading" ? "Machine connecting. Wait to rename."
       : !ready ? "Machine disconnected. Reconnect to rename." : null;
+    const current = panes().filter(p => p.tab === target.tab && p.terminal);
+    const rooted = current.some(p => target.terminals.includes(p.terminal))
+      && current.every(p => target.terminals.includes(p.terminal));
+    const controlReason = reason?.replace("rename", "control") ?? (!rooted ? "Captured agent root no longer available." : null);
     return [
       { id: "rename", label: "Rename", enabled: exists && ready, reason,
         action: () => run("tab.rename", { id: target.tab }) },
@@ -44,6 +49,12 @@ export class ChatMenu {
       ...(exists && ready && this.report().state(tab) === "idle" ? [
         { id: "unread", label: "Mark unread", enabled: true, action: () => markUnread(space, tab) },
       ] : []),
+      { id: "stop", label: "Stop...", enabled: exists && ready && rooted, reason: controlReason,
+        action: () => openTreeControl(this.mod, "stop", target) },
+      { id: "force", label: "Force stop...", enabled: exists && ready && rooted, reason: controlReason,
+        action: () => openTreeControl(this.mod, "force", target) },
+      { id: "close", label: "Close...", enabled: exists && ready, reason: reason?.replace("rename", "close"),
+        action: () => openTreeControl(this.mod, "close", target) },
     ];
   }
 

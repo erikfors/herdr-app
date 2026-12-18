@@ -4,6 +4,53 @@ import { readFileSync } from "node:fs";
 
 const read = path => readFileSync(new URL("../defaults/" + path, import.meta.url), "utf8");
 
+test("mounted menu Stop reaches visible-child descendants while preserving inactive unread/grouped chats", async () => {
+  const calls = [], controls = [], store = new Map([["erik-conversations.v1.s",
+    [{ id: 1, name: "Keep group", members: ["target"], folded: false, tint: 0 }]]]);
+  const space = { id: "s", machine: null, active: true, tabs: [
+    { id: "current", active: true, status: "idle" }, { id: "target", status: "idle" }, { id: "child", status: "idle" },
+  ] };
+  const rows = [{ address: "t1", state: "live", status: { state: "idle" } },
+    { address: "t2", parent: "t1", state: "live", status: { state: "idle" } },
+    { address: "t3", parent: "t2", state: "live", status: { state: "idle" }, die_with_parent: false },
+    { address: "t9", state: "live", status: { state: "idle" } }];
+  const host = {
+    panes: () => [{ pane: "p1", tab: "target", terminal: "t1" }, { pane: "p2", tab: "child", terminal: "t2" },
+      { pane: "p9", tab: "current", terminal: "t9" }],
+    terminals: () => rows.map(t => ({ ...t, status: t.status.state })),
+    notify: notice => calls.push({ notice }),
+    exec: async (_, args) => {
+      let response;
+      if (args[0] === "server") response = { core: { id: "fictional", name: "fictional-host" } };
+      else if (args[0] === "machine") response = { machines: [] };
+      else if (args[0] === "ls") response = { terminals: structuredClone(rows), hidden_finished: 0, machines: [] };
+      else if (args[0] === "interrupt") {
+        controls.push(["interrupt", args[1]]);
+        response = { key: "esc", outcome: args[1] === "t1" ? "stopped" : "still_working" };
+      } else assert.fail(`Unexpected control ${args[0]}`);
+      return { code: 0, stdout: JSON.stringify(response), stderr: "" };
+    },
+  };
+  const open = options => mount(options, [space], calls, store, host);
+  open().right("chat-target");
+  open(calls.pop().props).click("chat-action-unread");
+  const original = structuredClone([...store]);
+  rows[1].status.state = rows[2].status.state = "working";
+  open().right("chat-target");
+  const menu = open(calls.pop().props);
+  menu.click("chat-action-stop");
+  const panel = open(calls.pop().props);
+  await panel.settle();
+  assert.match(panel.text.join(" "), /t1.*3.*recursive/);
+  panel.click("tree-execute");
+  await panel.settle();
+  assert.deepEqual(controls, [["interrupt", "t1"], ["interrupt", "t2"], ["interrupt", "t3"]]);
+  assert.match(panel.text.join(" "), /Incomplete.*3.*Survivors: t2, t3/);
+  assert.deepEqual([...store], original);
+  assert.equal(space.tabs[0].active, true);
+  assert.ok(calls.some(c => c.notice?.body?.includes("t2, t3")));
+});
+
 test("manual unread persists through runtime changes and clears only on deliberate chat opening", async () => {
   const calls = [], store = new Map([["legacy-group", [{ name: "Keep" }]]]);
   const space = { id: "s", machine: null, active: true,
@@ -860,7 +907,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     ...overrides,
   };
   if (mod === "erik-conversations") {
-    for (const file of ["workspace-actions.js", "unread.js", "chat-menu.js"]) {
+    for (const file of ["workspace-actions.js", "unread.js", "tree-controls.js", "tree-panel.js", "chat-menu.js"]) {
       const module = read(`mods/erik-conversations/${file}`);
       const names = [...module.matchAll(/^export (?:async )?(?:const|function|class) (\w+)/gm)].map(m => m[1]);
       const src = module.replace(/^import .*;$/gm, "").replace(/^export /gm, "") + `\nreturn { ${names.join(", ")} };`;
