@@ -234,11 +234,12 @@ test("v1 Advanced stages canonical per-chat requests while policy restrictions a
 });
 
 test("v1 unavailable discovery preserves explicit intent and keeps model, reasoning and connection inheritance reachable", async () => {
-  for (const status of ["failed", "unsupported", "unknown"]) {
+  for (const status of ["empty", "failed", "unsupported", "unknown"]) {
     const description = v1ConnectionsDescription();
     description.capabilities.models = { ...description.capabilities.models, status: status === "unknown" ? "failed" : status, models: [] };
+    const total = status === "empty" ? 0 : null;
     description.capabilities.mcp = { ...description.capabilities.mcp, status, entries: [],
-      counts: { detected: null, configuredEnabled: null, configuredDisabled: null, unknown: null, healthy: null } };
+      counts: { detected: total, configuredEnabled: total, configuredDisabled: total, unknown: total, healthy: null } };
     description.draft = { model: { id: "removed-model", provider: null }, reasoning: "removed-effort", autopilot: null,
       connections: { mcp: { enabled: ["removed-opaque"], disabled: ["another-opaque"] },
         builtins: null, plugins: { enabled: [], disabled: [] } } };
@@ -246,7 +247,8 @@ test("v1 unavailable discovery preserves explicit intent and keeps model, reason
     const projected = projectChatProfile(description);
     assert.deepEqual(projected.connections.mcp.items?.map(item => [item.id, item.selected]),
       [["removed-opaque", true], ["another-opaque", false]], status);
-    assert.equal(projected.connections.mcp.counts.detected, null);
+    assert.equal(projected.connections.mcp.counts.detected, total);
+    assert.equal(projected.connections.mcp.counts.healthy, null);
     assert.equal(projected.connections.plugins.state, "ready", "one category failure must not erase the other");
     const ui = mount(null, [{ id: "work", machine: "fictional", active: true, tabs: [] }], calls, store, {
       launchProfiles: profileFixture(),
@@ -262,7 +264,7 @@ test("v1 unavailable discovery preserves explicit intent and keeps model, reason
     });
     ui.click("new-chat"); await ui.flush();
     assert.ok(ui.text.includes("Model: removed-model"));
-    assert.ok(ui.text.includes(`MCPs: ${status}`));
+    assert.ok(ui.text.includes(status === "empty" ? "MCPs: 1 selected · 0 detected" : `MCPs: ${status}`));
     assert.ok(ui.tips.some(tip => tip.includes("removed-opaque") && /unavailable/i.test(tip)));
     assert.ok(!Object.hasOwn(edits.at(-1), "connections"), "opening must not silently clear saved intent");
     ui.click("chat-model"); await ui.flush();
@@ -279,7 +281,8 @@ test("v1 unavailable discovery preserves explicit intent and keeps model, reason
     editor.click("advanced-connections-inherit"); await editor.flush();
     assert.equal(edits.at(-1).connections, null);
     editor.click("advanced-apply"); await ui.flush();
-    assert.ok(ui.text.includes(`MCPs: ${status}`), "resetting intent is not discovery success or an empty catalog");
+    assert.ok(ui.text.includes(status === "empty" ? "MCPs: 0 selected · 0 detected" : `MCPs: ${status}`),
+      "resetting intent must preserve the catalog's actual known/unknown state");
     assert.ok(!ui.tips.some(tip => tip.includes("removed-opaque")));
     assert.deepEqual(description, before);
     assert.deepEqual(calls.filter(Array.isArray), []);
