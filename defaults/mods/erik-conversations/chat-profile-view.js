@@ -24,7 +24,22 @@ export function projectChatProfile(description, staged = {}) {
     };
   })];
   const selected = models.find(model => modelKey(model) === modelKey(draft.model));
-  const reasoning = [inherited(), ...(selected?.efforts ?? []).map(effort => ({ id: effort, label: effort }))];
+  const selectedOption = options.find(option => option.id === modelKey(draft.model));
+  const reasoning = [inherited(), ...(selected?.efforts ?? []).map(effort => {
+    const disabled = !runtime.flags.reasoning || selectedOption.disabled ||
+      Boolean(runtime.reasoningValues && !runtime.reasoningValues.includes(effort));
+    return { id: effort, label: effort, disabled,
+      message: disabled ? "Unsupported by the selected model or installed runtime." : null };
+  })];
+  const reasoningState = !runtime.flags.reasoning ? "unsupported" :
+    draft.model !== null && !selected ? "unavailable" :
+    selected?.efforts === null ? "unknown" : "ready";
+  const reasoningMessage = draft.reasoning !== null && !reasoning.some(option => option.id === draft.reasoning && !option.disabled)
+    ? "Selected reasoning is unavailable. Choose a supported level or inherit runtime." :
+    reasoningState === "unknown" ? "Supported reasoning levels are unknown." :
+    reasoningState === "unsupported" ? "Explicit reasoning is unsupported." :
+    reasoningState === "unavailable" ? "Choose an available model for reasoning." :
+    selected?.efforts.length === 0 ? "No explicit reasoning levels supported." : null;
   return {
     context: { machine: target.machine, workspace: target.workspace, sourceTab: target.sourceTab, preset: target.preset },
     agent: { value: target.preset, label: target.preset === "shell" ? "Terminal" : target.preset, editable: false },
@@ -33,8 +48,8 @@ export function projectChatProfile(description, staged = {}) {
       label: options.find(option => option.id === modelKey(draft.model))?.label ?? draft.model?.id,
       options, provenance: provenance.model,
       message: options.some(option => option.disabled) ? "Some model choices are unavailable or restricted." : null },
-    reasoning: { state: "ready", value: draft.reasoning, label: draft.reasoning ?? "Inherit runtime",
-      options: reasoning, provenance: provenance.reasoning },
+    reasoning: { state: reasoningState, value: draft.reasoning, label: draft.reasoning ?? "Inherit runtime",
+      options: reasoning, provenance: provenance.reasoning, message: reasoningMessage },
     autopilot: { supported: capabilities.autopilot.status === "ready" && runtime.installed,
       value: draft.autopilot, provenance: provenance.autopilot },
     rememberModel: staged.rememberModel ?? state.rememberModel,
