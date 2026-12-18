@@ -41,7 +41,7 @@ for (const action of ["force", "close"]) test(`mounted menu ${action} cancellati
   const space = { id: "s", machine: null, active: true, tabs: [
     { id: "current", active: true, status: "idle" }, { id: "target", status: "working" },
   ] };
-  const row = { address: "t1", created_ms: 1, state: "live", status: { state: "working" } };
+  const row = { address: "t1", parent: null, created_ms: 1, state: "live", status: { state: "working" } };
   const host = {
     panes: () => [{ pane: "p1", tab: "target", terminal: "t1" }],
     terminals: () => [{ terminal: "t1", machine: "", created_ms: 1 }],
@@ -62,7 +62,7 @@ for (const action of ["force", "close"]) test(`mounted menu ${action} cancellati
   assert.equal(options.treeControl.target.tab, "target");
   const panel = open(options);
   await panel.settle();
-  assert.match(panel.text.join(" "), /No retained transcript guarantee/);
+  assert.match(panel.text.join(" "), /no retained transcript guarantee/i);
   if (action === "close") assert.match(panel.text.join(" "), /whole clicked tab/);
   panel.key("tree-control", "escape");
   panel.click("tree-execute"); await panel.settle();
