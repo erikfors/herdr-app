@@ -28,6 +28,14 @@ function fixture(initial = {}) {
   return { service, values, host, get writes() { return writes; }, fail: () => { fail = true; } };
 }
 const describe = (f, overrides = {}) => f.service.describeLaunchProfile({ ...target, ...overrides });
+async function prepare(f, order, changes = {}, rememberModel, overrides = {}) {
+  const { value: description } = await describe(f, overrides);
+  return f.service.prepareProfileLaunch({ description, draft: { ...description.draft, ...changes },
+    attemptId: `fictional-attempt-${order}`, order, rememberModel });
+}
+const created = snapshot => ({ source: "native-reconciliation", status: "created",
+  attemptId: snapshot.attemptId, machine: snapshot.target.machine, workspace: snapshot.target.workspace,
+  tabId: `fictional-tab-${snapshot.order}` });
 
 test("explicit defaults resolve app then workspace fields and survive a canceled draft", async () => {
   const f = fixture({ unrelated: { keep: true } });
@@ -47,5 +55,37 @@ test("explicit defaults resolve app then workspace fields and survive a canceled
   assert.equal(next.value.draft.autopilot, false);
   assert.equal(next.value.draft.reasoning, "low");
   assert.deepEqual(f.values.unrelated, { keep: true });
+  assert.ok(!JSON.stringify(f.values).includes("never-persist-this"));
+});
+
+test("only exact prepared native success remembers model, while staged off clears it permanently", async () => {
+  const f = fixture();
+  const chosen = { model: { id: "fictional-a", provider: null }, reasoning: "high", autopilot: false };
+  const first = await prepare(f, 1, chosen);
+  assert.equal(first.ok, true);
+  const snapshot = first.value.snapshot;
+  assert.equal((await f.service.recordSuccessfulProfileLaunch({
+    snapshot: structuredClone(snapshot), native: created(snapshot) })).code, "invalid-success");
+  assert.equal((await f.service.recordSuccessfulProfileLaunch({
+    snapshot, native: { ...created(snapshot), status: "uncertain" } })).code, "invalid-success");
+  assert.equal(f.writes, 0);
+  assert.equal((await f.service.recordSuccessfulProfileLaunch({ snapshot, native: created(snapshot) })).ok, true);
+  let described = (await describe(f)).value;
+  assert.deepEqual(described.draft.model, chosen.model);
+  assert.equal(described.draft.reasoning, "high");
+  assert.equal(described.draft.autopilot, true);
+  assert.equal(described.provenance.model, "remembered");
+  const off = (await prepare(f, 2, {}, false)).value.snapshot;
+  assert.equal((await describe(f)).value.state.rememberModel, true);
+  await f.service.recordSuccessfulProfileLaunch({ snapshot: off, native: created(off) });
+  described = (await describe(f)).value;
+  assert.equal(described.state.rememberModel, false);
+  assert.equal(described.draft.model, null);
+  assert.equal((await f.service.setRememberLastSetup({ description: described, rememberModel: true,
+    expectedRevisions: described.state.revisions })).ok, true);
+  described = (await describe(f)).value;
+  assert.equal(described.state.rememberModel, true);
+  assert.equal(described.draft.model, null);
+  assert.ok(!JSON.stringify(f.values).includes("fictional-runtime"));
   assert.ok(!JSON.stringify(f.values).includes("never-persist-this"));
 });
