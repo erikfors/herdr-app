@@ -364,6 +364,21 @@ test("overlapping setup copies cannot overwrite an unresolved launch after async
   assert.equal(calls.filter(([cmd]) => cmd === "tab.new").length, 1);
 });
 
+test("unknown profile schema is an honest integration error, not permission to launch defaults", async () => {
+  const calls = [], store = new Map(), adapter = profileFixture();
+  adapter.describeLaunchProfile = async () => ({ ok: true, value: {
+    schemaVersion: 2, effective: { agentKey: "copilot" }, rememberLastSetup: true,
+  } });
+  const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, store, {
+    launchProfiles: adapter, knownAgents: async () => [{ key: "copilot", installed: true }],
+  });
+  ui.click("new-chat"); await ui.settle();
+  assert.ok(ui.text.includes("Unsupported launch-profile description. Expected contract v0 / schema 1."));
+  await ui.click("chat-submit");
+  assert.deepEqual(calls, []);
+  assert.equal(store.size, 0);
+});
+
 test("target-machine choices remain visible while the real profile adapter is gated", async () => {
   const calls = [], space = { id: "remote/a", machine: "remote", active: true, tabs: [] };
   const ui = mount(null, [space], calls, new Map(), {

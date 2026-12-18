@@ -186,6 +186,9 @@ export class ChatLauncher {
         await validateWorkspaceFolder(folder, this.context.machine);
         if (this.closed) return;
         const target = this.target();
+        const outstanding = pendingLaunch(this.context);
+        if (outstanding && ["pending", "created"].includes(outstanding.status))
+          throw new Error("Creation pending — do not retry. Native confirmation required.");
         const source = target.tabs.find(t => t.id === this.source);
         const now = focused();
         const unchanged = !this.sourceFocus || ["space", "tab", "pane", "terminal", "shown", "agent"]
@@ -243,6 +246,7 @@ export class ChatLauncher {
       form.child(button("shell", "Terminal", () => this.chooseAgent("shell", cx)));
     }
     if (!this.adapter) form.child("Profile integration pending. Agent launch unavailable.");
+    if (this.agentKey === "shell") form.child("Terminal setup remembering awaits the profile contract.");
     if (this.error) form.child(this.error);
     return form.child(button("chat-remember", `Remember my last setup: ${this.remember ? "On" : "Off"}`, () => {
       if (this.state !== "editing") return;
