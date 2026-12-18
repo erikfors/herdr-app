@@ -219,8 +219,10 @@ Apply is temporary, Cancel discards edits, and an explicit project-default save
 uses the binding's selected fields. Model fields are opt-in for that save.
 `chat-profile-view.js` projects canonical v1 descriptions without retaining runtime
 paths/argv. Its caller keeps the original description and service identity outside
-the view DTO. Native binding, launch and persistence remain disconnected; connection
-details and project-default saves stay gated pending their producer contracts.
+the view DTO. Connection entries/counts now follow the canonical #34 contract:
+opaque-ID requests are not policy clearance or health; plugins are informational
+and blocked/required MCP restrictions stay locked. Native binding, launch and
+persistence remain disconnected; project-default saves await the writer contract.
 Autopilot belongs only in Advanced and needs a supported engine seam.
 Runtime chat titles are a separate, inactive draft: eligible newly bound Copilot
 chats can cache their first subsequent useful intent title for display only.

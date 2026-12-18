@@ -53,9 +53,13 @@ export function connectionSummary(kind, category, handle, cx) {
   const known = category?.state === "ready" && Array.isArray(category.items);
   const unknown = known && category.items.some(item => typeof item.selected !== "boolean");
   const selected = known ? category.items.filter(item => item.selected) : [];
-  const names = known ? category.items.filter(item => item.selected || typeof item.selected !== "boolean")
-    .map(item => `${item.name}${typeof item.selected !== "boolean" ? " (unknown)" : ""}`).join(", ") || "None selected" :
+  const names = known ? category.items.filter(item => category.counts || item.selected || typeof item.selected !== "boolean")
+    .map(item => category.counts ? `${item.name} (${item.status})` :
+      `${item.name}${typeof item.selected !== "boolean" ? " (unknown)" : ""}`).join(", ") || "None selected" :
     category?.message ?? "Discovery unavailable";
+  const count = known && category.counts
+    ? `${selected.length} selected${unknown ? " + unknown" : ""} · ${category.counts.detected ?? "unknown"} detected`
+    : unknown ? "unknown" : known ? `${selected.length} selected` : category?.state ?? "unavailable";
   return v_flex().id(`chat-summary-${kind}`).min_w(0).h(28).px(7).rounded(5).overflow_hidden()
     .role("button").tab_index(0).track_focus(handle).cursor_pointer()
     .hover(style => style.bg(t.hover)).focus(style => style.h_auto().bg(t.hover))
@@ -63,10 +67,10 @@ export function connectionSummary(kind, category, handle, cx) {
     .on_key_down((e, cx) => {
       if (["enter", "space"].includes(e.key)) { handle.focus(); cx.stop_propagation(); }
     })
-    .tooltip(`${names}. Selected launch intent; not a live health check.`)
-    .accessibility_label(`${label}: ${names}. Selected launch intent; not a live health check.`)
+    .tooltip(`${names}. Configured state / requested per-chat intent; not policy clearance or a live health check.`)
+    .accessibility_label(`${label}: ${names}. Configured state / requested per-chat intent; not policy clearance or a live health check.`)
     .child(h_flex().h(28).flex_none().items_center()
-      .child(`${label}: ${unknown ? "unknown" : known ? `${selected.length} selected` : category?.state ?? "unavailable"}`))
+      .child(`${label}: ${count}`))
     .child(names);
 }
 

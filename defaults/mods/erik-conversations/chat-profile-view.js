@@ -1,15 +1,48 @@
-// Presentation only: docs/launch-profiles.md at producer fc6ab9f defines v1.
+// Presentation only: docs/launch-profiles.md at producer a2d33bd defines v1.
 // The caller keeps its original description and service instance separately.
 // This DTO is never passed to prepare, persisted, or used as launch authority.
 const modelKey = model => model === null ? null : JSON.stringify([model.id, model.provider]);
 const inherited = () => ({ id: null, label: "Inherit runtime", intent: null, disabled: false });
 
-function connectionView(label, capability) {
-  const state = capability.status === "ready" ? "unknown" : capability.status;
+function connectionView(kind, capability, intent) {
+  const label = kind === "mcp" ? "MCP" : "Plugin";
+  const known = ["ready", "empty"].includes(capability.status) && Array.isArray(capability.entries);
+  if (known) {
+    const items = capability.entries.map(row => {
+      const value = intent?.[kind]?.enabled.includes(row.id) ? "enabled" :
+        intent?.[kind]?.disabled.includes(row.id) ? "disabled" : null;
+      const selected = value === "enabled" ? true : value === "disabled" ||
+        kind === "mcp" && row.source === "builtin" && intent?.builtins === "disabled" ? false : row.enabled;
+      const restricted = ["blocked", "required"].includes(row.restriction);
+      return {
+        id: row.id, name: row.name, source: row.source, restriction: row.restriction,
+        connectivity: row.connectivity, configured: row.enabled, selected, value,
+        editable: kind === "mcp" && row.control === "launch-only" && !restricted &&
+          (row.actions?.enable === true || row.actions?.disable === true),
+        status: value === null ? `Inherited · configured ${selected === null ? "unknown" : selected ? "on" : "off"}` :
+          `${value === "enabled" ? "Enable" : "Disable"} requested · policy ${row.restriction === "unknown" ? "unverified" : row.restriction}`,
+        message: restricted ? `Policy ${row.restriction}; session changes locked.` :
+          kind === "plugins" ? "Plugin session controls unsupported." : null,
+      };
+    });
+    const unverified = items.some(item => item.value !== null && item.restriction === "unknown");
+    return { state: "ready", source: capability.source, scope: capability.scope, items,
+      counts: {
+        detected: capability.counts?.detected ?? null,
+        configuredEnabled: capability.counts?.configuredEnabled ?? null,
+        configuredDisabled: capability.counts?.configuredDisabled ?? null,
+        unknown: capability.counts?.unknown ?? null, healthy: null,
+      },
+      message: kind === "plugins" ? "Plugin session controls unsupported; health unknown." :
+        unverified ? "MCP requests: policy unverified; health unknown." :
+          "MCP configured state and requested intent; health unknown.",
+    };
+  }
+  const state = ["ready", "empty"].includes(capability.status) ? "unknown" : capability.status;
   const message = state === "unsupported" ? `${label} customization unsupported.` :
     state === "failed" ? `${label} discovery failed.` :
     state === "stale" ? `${label} discovery stale. Refresh setup.` :
-    `${label} details unavailable; connection integration pending.`;
+    `${label} details unavailable.`;
   return { state, source: capability.source, scope: capability.scope, message };
 }
 
@@ -71,8 +104,8 @@ export function projectChatProfile(description, staged = {}) {
       message: capabilities.autopilot.status !== "ready" ? `Autopilot ${capabilities.autopilot.status}.` : null },
     rememberModel: staged.rememberModel ?? state.rememberModel,
     connections: {
-      mcp: connectionView("MCP", capabilities.mcp),
-      plugins: connectionView("Plugin", capabilities.plugins),
+      mcp: connectionView("mcp", capabilities.mcp, draft.connections),
+      plugins: connectionView("plugins", capabilities.plugins, draft.connections),
     },
     defaults: { state: "unavailable", message: "Project defaults integration pending." },
     warnings: [...description.issues.map(issue => `${issue.field}: ${issue.message}`),

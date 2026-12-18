@@ -117,7 +117,7 @@ The older v0 lifecycle fixture path remains separate.
 
 `chat-profile-view.js` is the one pure v1 presentation projection:
 `projectChatProfile(description, { draft?, rememberModel? })`. It consumes the
-canonical contract at producer `fc6ab9f0d10b8f87cda77d14e46a86d05b38bb53`
+canonical contract at producer `a2d33bd0a1ec72d584093f95efcdea1a30f6ce6b`
 (`docs/launch-profiles.md` there), not a v0 fixture schema. Optional `draft` is a
 complete staged v1 intent; the projection does not resolve saved layers or merge
 profile defaults. Model choice IDs are UI-only serialized identity pairs;
@@ -133,8 +133,13 @@ runtime inheritance; unknown effort metadata is not an empty supported list.
 Discovery failures and stale selections remain visible rather than silently
 substituting a model. These are display affordances, not replacement validation:
 the producer alone decides whether an actual prepared launch is valid.
-Connection category readiness is shown without inventing #34 item/count shapes.
-Even a ready category without that contract stays unknown in the summary.
+Connection categories consume #34's safe entries, opaque IDs and supplied counts.
+Configured state and staged enable/disable requests are distinct from policy
+clearance and connectivity: unknown policy stays unknown, and health stays null.
+The summary counts selected intent and detected entries, flags partial unknowns,
+and discloses all detected names/statuses on hover, focus and accessibility labels.
+Plugins remain informational; known blocked/required MCP restrictions stay locked.
+Failed or incomplete metadata never becomes an empty or healthy catalog.
 Project-default saving stays unavailable until #33 supplies the writer contract.
 No service import, native binding, persistence operation or production activation
 is added by this projection; its current tests use only canonical fictional inputs.
