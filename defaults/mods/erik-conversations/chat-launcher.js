@@ -138,6 +138,7 @@ export class ChatLauncher {
     this.rememberModel = true;
     const binding = chatSettingsBinding();
     if (binding) this.settings = new ChatSettingsDraft(this.captured, binding);
+    this.summaryHandles = { mcp: cx.focus_handle(), plugins: cx.focus_handle() };
     this.state = "loading";
     this.choices = [];
     this.title.on("submit", (_e, cx) => this.submit(cx));
@@ -329,8 +330,8 @@ export class ChatLauncher {
           draft.edits.rememberModel = this.rememberModel; cx.notify();
         }, cx, editing).tooltip("Model and reasoning only. Connections remember independently after confirmed creation.")))
       .child(h_flex().flex_wrap().gap(5)
-        .child(connectionSummary("mcp", view?.connections?.mcp, cx))
-        .child(connectionSummary("plugins", view?.connections?.plugins, cx)));
+        .child(connectionSummary("mcp", view?.connections?.mcp, this.summaryHandles.mcp, cx))
+        .child(connectionSummary("plugins", view?.connections?.plugins, this.summaryHandles.plugins, cx)));
     for (const category of Object.values(view?.connections ?? {}))
       if (category.message) form.child(category.message);
     for (const warning of view?.warnings ?? []) form.child(warning);

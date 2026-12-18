@@ -1088,6 +1088,7 @@ test("native mod clones keep every workspace overlay in the personal copy withou
 
 function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "erik-conversations", transform = source => source) {
   const events = new Map();
+  const handles = new Map();
   const overlayViews = overrides.overlayViews ?? new Map();
   const runtimeHost = overrides.runtimeHost ?? {};
   const text = [], tips = [], inputs = [];
@@ -1099,6 +1100,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
       if (key === "on_click") events.set(id, args[0]);
       if (key === "on_mouse_down" && args[0] === "right") events.set(`right:${id}`, args[1]);
       if (key === "on_key_down") events.set(`key:${id}`, args[0]);
+      if (key === "track_focus") handles.set(id, args[0]);
       if (key === "tooltip") tips.push(args[0]);
       if (key === "child" && typeof args[0] === "string") text.push(args[0]);
       if (key === "when" && args[0]) args[1](el);
@@ -1149,7 +1151,11 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   view = new Mod();
   if (props?.overlay) overlayViews.set(props.overlay, view);
   const tasks = [], timers = [];
-  const cx = { notify() {}, stop_propagation() { stopped++; }, focus_handle: () => ({ focus() {} }),
+  let focusedHandle;
+  const cx = { notify() {}, stop_propagation() { stopped++; }, focus_handle: () => {
+    const handle = { focus() { focusedHandle = handle; }, is_focused: () => focusedHandle === handle };
+    return handle;
+  },
     timer: { every() {}, after(ms, fn) { timers.push(fn); } }, spawn(fn) {
     const task = fn(cx);
     tasks.push(task);
@@ -1171,6 +1177,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     return mount({ ...options.props, overlay: `overlay-${calls.length}` }, spaces, calls, store,
       { ...overrides, moduleExports, overlayViews, runtimeHost }, mod);
   }, input(index, value) { inputs[index].set_value(value); },
+  focus(id) { assert.ok(handles.has(id), `missing focus target ${id}`); handles.get(id).focus(); },
   submit(name) { inputs[0].set_value(name); submit({}, cx); },
   right(id, event) { return this.click(`right:${id}`, event); }, click: (id, event = {}) => {
     assert.ok(events.has(id), `missing ${id}`);

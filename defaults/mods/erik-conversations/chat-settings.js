@@ -38,15 +38,19 @@ export function settingsChoice(owner, id, label, field, value, change, cx) {
   return box;
 }
 
-export function connectionSummary(kind, category, cx) {
+export function connectionSummary(kind, category, handle, cx) {
   const label = kind === "mcp" ? "MCPs" : "Plugins";
   const known = category?.state === "ready" && Array.isArray(category.items);
   const selected = known ? category.items.filter(item => item.selected) : [];
   const names = known ? selected.map(item => item.name).join(", ") || "None selected" :
     category?.message ?? "Discovery unavailable";
-  return settingsButton(`chat-summary-${kind}`, `${label}: ${known ? `${selected.length} selected` : category?.state ?? "unavailable"}`,
-    () => {}, cx).tooltip(`${names}. Selected launch intent; not a live health check.`)
-    .accessibility_label(`${label}: ${names}. Selected launch intent; not a live health check.`);
+  const summary = v_flex().min_w(0).gap(2)
+    .child(settingsButton(`chat-summary-${kind}`, `${label}: ${known ? `${selected.length} selected` : category?.state ?? "unavailable"}`,
+      () => handle.focus(), cx).track_focus(handle)
+      .tooltip(`${names}. Selected launch intent; not a live health check.`)
+      .accessibility_label(`${label}: ${names}. Selected launch intent; not a live health check.`));
+  if (handle.is_focused()) summary.child(names);
+  return summary;
 }
 
 export class ChatSettingsDraft {
@@ -81,7 +85,9 @@ export class ChatSettingsDraft {
 }
 
 export function openChatSettings(draft, recapture, apply) {
+  if (draft.editorId || draft.closed) return draft.editorId;
   const id = `chat-settings-${++nextEditor}`;
+  draft.editorId = id;
   editors.set(id, { draft, recapture, apply });
   openOverlay({ mod: "erik-conversations", kind: "dialog", width: 440, height: 520,
     props: { chatSettings: id } });
@@ -108,6 +114,7 @@ export class ChatSettingsEditor {
   }
   close() {
     this.draft?.close();
+    if (this.entry?.draft.editorId === this.options.chatSettings) this.entry.draft.editorId = null;
     editors.delete(this.options.chatSettings);
     this.closed = true;
   }
@@ -126,7 +133,7 @@ export class ChatSettingsEditor {
     } catch (error) { this.error = String(error.message ?? error); cx.notify(); }
   }
   save(cx) {
-    if (this.busy || this.draft.loading || this.draft.error || !this.draft.view) return;
+    if (this.closed || this.entry?.draft.closed || this.busy || this.draft.loading || this.draft.error || !this.draft.view) return;
     this.busy = true; this.error = null; this.saved = false;
     return cx.spawn(async cx => {
       try {
@@ -146,7 +153,7 @@ export class ChatSettingsEditor {
       .on_key_down((e, cx) => {
         if (e.key === "escape" && !this.busy) { this.dismiss(); cx.stop_propagation(); }
       }).child("Advanced settings");
-    if (!this.entry) return form.child("Settings draft expired. Reopen Advanced settings.");
+    if (!this.entry || this.entry.draft.closed) return form.child("Settings draft expired. Reopen Advanced settings.");
     const draft = this.draft, view = draft.view, enabled = !this.busy && !draft.loading;
     const change = (field, value) => { if (enabled) return draft.change(field, value, cx); };
     form.child(settingsChoice(this, "advanced-agent", "Agent", {
