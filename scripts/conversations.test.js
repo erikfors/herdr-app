@@ -313,6 +313,21 @@ test("hidden subagents count only unseen turns, including when their parent has 
   assert.ok(rail().tips.includes("Done: 1"));
 });
 
+test("disclosed children focus their existing panes without opening the parent or launching", async () => {
+  const calls = [], space = { id: "s", machine: null, active: true,
+    tabs: [{ id: "parent" }, { id: "current", active: true }] };
+  const ui = mount(null, [space], calls, new Map(), {
+    panes: () => [{ tab: "parent", terminal: "root" }, { tab: "current", terminal: "child" }],
+    terminals: () => [{ address: "root", state: "live" },
+      { address: "child", parent: "root", state: "live", name: "Fictional child" }],
+  });
+  ui.click("children-parent");
+  await ui.settle();
+  ui.click("helper-child");
+  assert.deepEqual(calls, [["pane.focus", { terminal: "child" }]]);
+  assert.equal(space.tabs[1].active, true);
+});
+
 test("Documents toggles a hidden Files panel without touching the selected tab", () => {
   const layout = JSON.parse(read("layouts/erik-conversations.json"));
   const calls = [];
