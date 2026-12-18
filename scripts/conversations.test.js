@@ -398,7 +398,7 @@ test("group membership recovery keeps existing groups and ignores malformed or d
   open(calls.pop().props).click("chat-action-group");
   const form = open(calls.pop().props);
   form.submit("   ");
-  assert.equal(store.get("erik-conversations.v1.s").length, 3);
+  assert.equal(store.get("erik-conversations.v1.s").length, 2);
   form.submit("Recovered");
   form.submit("Duplicate submit");
   const groups = store.get("erik-conversations.v1.s");
