@@ -277,6 +277,36 @@ test("chat setup dispatches once to its captured target and remembers only the e
   assert.ok(!calls.some(([cmd]) => cmd === "tab.select" || cmd === "space.select"));
 });
 
+test("asynchronous creation retains its original service and exact snapshot after adapter replacement", async () => {
+  const calls = [], recorded = [], replacementRecords = [];
+  const snapshot = Object.freeze({ agentKey: "copilot", model: "fixture-model" });
+  const space = { id: "s", active: true, machine: null, tabs: [] };
+  let release;
+  const adapter = profileFixture();
+  adapter.prepareProfileLaunch = async () => {
+    await new Promise(resolve => { release = resolve; });
+    return { ok: true, value: { schemaVersion: 1, argv: ["my-copilot"], snapshot } };
+  };
+  adapter.recordSuccessfulProfileLaunch = function (_context, launch) {
+    recorded.push({ service: this, snapshot: launch.snapshot });
+    return { ok: true };
+  };
+  const ui = mount(null, [space], calls, new Map(), {
+    launchProfiles: adapter, knownAgents: async () => [{ key: "copilot", installed: true }],
+  });
+  ui.click("new-chat"); await ui.settle();
+  const dispatched = ui.click("chat-submit");
+  ui.configureLaunchProfiles(profileFixture(replacementRecords));
+  release(); await dispatched;
+  space.tabs.push({ id: "native", name: calls[0][1].name, named: true });
+  await ui.settle(); await ui.settle();
+  assert.equal(recorded.length, 1);
+  assert.strictEqual(recorded[0].service, adapter);
+  assert.strictEqual(recorded[0].snapshot, snapshot);
+  assert.deepEqual(replacementRecords, []);
+  assert.equal(calls.filter(([command]) => command === "tab.new").length, 1);
+});
+
 test("dismissing setup during validation creates nothing and never records a successful launch", async () => {
   const calls = [], remembered = [];
   let release;
@@ -1716,6 +1746,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   }
   return { text, tips, get visibleText() { return materialized(snapshot).text; }, get renderCount() { return renderCount; },
   get inputCount() { return inputs.length; }, get stopped() { return stopped; }, has: id => events.has(id),
+  configureLaunchProfiles: adapter => host.configureChatLauncher(adapter),
   settle: () => flush(true), flush: () => flush(), openOverlay() {
     const options = calls.at(-1);
     return mount({ ...options.props, overlay: `overlay-${calls.length}` }, spaces, calls, store,
