@@ -349,6 +349,22 @@ test("model-only Remember defaults on independently of the obsolete whole-profil
   assert.equal(store.size, 0);
 });
 
+test("main setup keeps a connection summary with honest unavailable counts and hover names gate, not inline tools", async () => {
+  const calls = [], remembered = [], store = new Map();
+  const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, store, {
+    launchProfiles: profileFixture(remembered), knownAgents: async () => [{ key: "copilot", installed: true }],
+  });
+  ui.click("new-chat"); await ui.settle();
+  assert.ok(ui.text.includes("Connected MCPs: unavailable"));
+  assert.ok(ui.text.includes("Plugins: unavailable"));
+  assert.ok(ui.tips.some(tip => tip.includes("Connected names unavailable until the revised profile summary contract")));
+  assert.ok(!ui.has("chat-details") && !ui.has("chat-tools"));
+  assert.ok(!ui.text.some(text => /Autopilot|Saved defaults:|Profile provenance/i.test(text)));
+  assert.deepEqual(calls, []);
+  assert.deepEqual(remembered, []);
+  assert.equal(store.size, 0);
+});
+
 test("uncertain native dispatch stays pending across reopen and reconciles late without automatic retry", async () => {
   const calls = [], remembered = [], store = new Map();
   const space = { id: "s", active: true, machine: null, tabs: [] };
