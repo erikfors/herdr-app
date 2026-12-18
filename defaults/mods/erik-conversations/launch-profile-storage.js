@@ -9,6 +9,53 @@ const matches = (entry, target, workspace = false) => entry.machine === target.m
 const modelFields = ["model", "reasoning"];
 const connectionFields = ["connections"];
 export const defaultFields = [...modelFields, "autopilot", ...connectionFields];
+const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
+const keysOnly = (value, keys) => object(value) && Object.keys(value).every(key => keys.includes(key));
+const text = value => typeof value === "string" && value.length > 0 && value.length <= 4096 &&
+  !/[\x00-\x1f\x7f]/.test(value);
+const natural = value => Number.isSafeInteger(value) && value >= 0;
+const ids = value => value === null || (Array.isArray(value) && value.length <= 1024 &&
+  value.every(text) && new Set(value).size === value.length);
+const connections = value => keysOnly(value, ["mcp", "plugins"]) &&
+  Object.hasOwn(value, "mcp") && Object.hasOwn(value, "plugins") && ids(value.mcp) && ids(value.plugins);
+const model = value => value === null || (keysOnly(value, ["id", "provider"]) &&
+  text(value.id) && (value.provider === null || text(value.provider)));
+const validFields = fields => keysOnly(fields, defaultFields) && Object.entries(fields).every(([key, value]) =>
+  key === "model" ? model(value) : key === "reasoning" ? value === null || text(value) :
+    key === "autopilot" ? [null, true, false].includes(value) : connections(value));
+function validRecord(record) {
+  if (!keysOnly(record, ["schema", "revision", "apps", "workspaces"]) ||
+      record.schema !== 1 || !natural(record.revision) ||
+      !Array.isArray(record.apps) || !Array.isArray(record.workspaces)) return false;
+  for (const [entries, workspace] of [[record.apps, false], [record.workspaces, true]]) {
+    const seen = new Set();
+    for (const entry of entries) {
+      if (!keysOnly(entry, ["machine", "preset", "fields", "revisions", ...(workspace
+        ? ["workspace", "rememberModel", "modelSeed", "connectionSeed", "modelOrder", "connectionOrder", "receipts"] : [])]) ||
+          !(entry.machine === null || text(entry.machine)) || !text(entry.preset) ||
+          (workspace && !text(entry.workspace)) || !validFields(entry.fields) ||
+          !keysOnly(entry.revisions, Object.keys(revisions())) ||
+          !Object.keys(revisions()).every(key => natural(entry.revisions[key]) && entry.revisions[key] <= record.revision))
+        return false;
+      const key = JSON.stringify([entry.machine, entry.preset, workspace ? entry.workspace : null]);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      if (entry.rememberModel !== undefined && typeof entry.rememberModel !== "boolean") return false;
+      for (const key of ["modelOrder", "connectionOrder"])
+        if (entry[key] !== undefined && !natural(entry[key])) return false;
+      if (entry.modelSeed && (!keysOnly(entry.modelSeed, ["defaults", "intent"]) ||
+          !natural(entry.modelSeed.defaults) || !keysOnly(entry.modelSeed.intent, modelFields) ||
+          !model(entry.modelSeed.intent.model) ||
+          !(entry.modelSeed.intent.reasoning === null || text(entry.modelSeed.intent.reasoning)))) return false;
+      if (entry.connectionSeed && (!keysOnly(entry.connectionSeed, ["defaults", "intent"]) ||
+          !natural(entry.connectionSeed.defaults) || !connections(entry.connectionSeed.intent))) return false;
+      if (entry.receipts !== undefined && (!Array.isArray(entry.receipts) || entry.receipts.length > 64 ||
+          !entry.receipts.every(receipt => keysOnly(receipt, ["attemptId", "tabId", "order"]) &&
+            text(receipt.attemptId) && text(receipt.tabId) && natural(receipt.order)))) return false;
+    }
+  }
+  return true;
+}
 export const profileFailure = (code, field = "defaults") => ({ ok: false, code, field,
   message: code === "write-failed" ? "Setup could not be saved." : "Refresh setup before saving.",
   remedy: "Refresh setup." });
@@ -18,8 +65,7 @@ export function createLaunchProfileStore(host) {
     const record = host.shared(launchProfileKey);
     if (record == null) return { status: "missing", record: empty() };
     if (Number.isSafeInteger(record.schema) && record.schema > 1) return { status: "newer" };
-    if (record.schema !== 1 || !Number.isSafeInteger(record.revision) || record.revision < 0 ||
-        !Array.isArray(record.apps) || !Array.isArray(record.workspaces))
+    if (!validRecord(record))
       return { status: "malformed" };
     return { status: "ready", record: copy(record) };
   }
