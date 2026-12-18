@@ -1325,6 +1325,268 @@ test("native mod clones keep every workspace overlay in the personal copy withou
   assert.equal(store.get(workspaceKey(space)).hidden, true);
 });
 
+test("runtime title: an enrolled Copilot chat displays only its first subsequent useful title without renaming", async () => {
+  const calls = [], store = new Map();
+  const space = { id: "s", machine: null, active: true, tabs: [] };
+  const origin = { pane: "p", tab: "new", terminal: "t", title: "Copilot", program: { key: "copilot" } };
+  const live = { address: "t", state: "live", pid: 41, argv: ["copilot"], title: "Copilot", program: { key: "copilot" } };
+  const agent = { address: "t", pane: "p", tab: "new", space: "s", title: "Copilot", program: { key: "copilot" } };
+  const ui = mount(null, [space], calls, store, {
+    launchProfiles: titleProfileFixture(), chatTitles: true,
+    knownAgents: async () => [{ key: "copilot", installed: true }],
+    panes: () => space.tabs.length ? [origin] : [],
+    terminals: () => space.tabs.length ? [live] : [], agents: () => space.tabs.length ? [agent] : [],
+  });
+  ui.click("new-chat"); await ui.settle();
+  await ui.click("chat-submit"); await ui.settle();
+  const token = calls[0][1].name;
+  const tab = { id: "new", named: true, name: token, index: 1, panes: 1 };
+  space.tabs.push(tab);
+  await ui.settle(); await ui.settle();
+  assert.deepEqual(calls.at(-1), ["tab.rename", { id: "new", name: "" }]);
+  tab.named = false; tab.name = "";
+  await ui.settle();
+  assert.ok(ui.text.includes("Chat 1"));
+  origin.title = live.title = agent.title = "Repair fictional parser";
+  await ui.settle();
+  assert.ok(ui.text.includes("Repair fictional parser"));
+  origin.title = live.title = agent.title = "Later intent must not replace it";
+  await ui.settle();
+  assert.ok(ui.text.includes("Repair fictional parser"));
+  assert.ok(!ui.text.includes("Later intent must not replace it"));
+  assert.equal(calls.filter(([cmd]) => cmd === "tab.rename").length, 1, "only launcher token cleanup");
+});
+
+function titleProfileFixture() {
+  return { ...profileFixture(), prepareProfileLaunch: async context => ({ ok: true, value: {
+    schemaVersion: 1, argv: ["copilot"], snapshot: { context, agentKey: "copilot" },
+  } }) };
+}
+
+async function titleFixture(options = {}) {
+  const calls = [], store = options.store ?? new Map();
+  const space = { id: "s", machine: null, active: true, tabs: [] };
+  const all = [space];
+  const pane = { pane: "p", tab: "new", terminal: "t", title: "Copilot", program: { key: "copilot" } };
+  const terminal = { address: "t", state: "live", pid: 41, argv: ["copilot"], title: "Copilot", program: { key: "copilot" } };
+  const agent = { address: "t", pane: "p", tab: "new", space: "s", title: "Copilot", program: { key: "copilot" } };
+  const host = {
+    launchProfiles: titleProfileFixture(), chatTitles: true,
+    knownAgents: async () => [{ key: "copilot", installed: true }],
+    panes: () => space.tabs.length ? [pane] : [],
+    terminals: () => options.existingOrigin || space.tabs.length ? [terminal] : [],
+    agents: () => space.tabs.length ? [agent] : [],
+    ...options.host,
+  };
+  const open = props => mount(props, all, calls, store, host);
+  const ui = open();
+  ui.click("new-chat"); await ui.settle();
+  if (options.title) ui.input(0, options.title);
+  await ui.click("chat-submit"); await ui.settle();
+  const tab = { id: "new", named: true, name: calls[0][1].name, index: 1, panes: 1 };
+  space.tabs.push(tab);
+  options.beforeBind?.({ pane, terminal, agent, tab, space });
+  await ui.settle(); await ui.settle();
+  tab.named = !!options.title; tab.name = options.title ?? "";
+  await ui.settle();
+  return { ui, open, space, all, tab, pane, terminal, agent, calls, store, host,
+    title(value) { pane.title = terminal.title = agent.title = value; } };
+}
+
+test("runtime title: initial cached, generic, correlation and inconsistent observations retain fallback", async () => {
+  const f = await titleFixture({ beforeBind({ pane, terminal, agent }) {
+    pane.title = terminal.title = agent.title = "An old cached intent";
+  } });
+  assert.ok(f.ui.text.includes("Chat 1"));
+  for (const title of ["Copilot", "Copilot CLI", "GitHub Copilot", "Working...", "Idle", "t",
+    "Chat pending fictional-marker", "Workspace fictional-abcdefgh",
+    "/fictional/project", "C:\\fictional\\project", "bad\u0007title", "x".repeat(513), ""]) {
+    f.title(title); await f.ui.settle();
+    assert.ok(f.ui.text.includes("Chat 1"), JSON.stringify(title));
+  }
+  f.title("An old cached intent"); await f.ui.settle();
+  assert.ok(f.ui.text.includes("Chat 1"));
+  f.terminal.title = "Not yet consistently published";
+  f.agent.seq = 900;
+  await f.ui.settle();
+  assert.ok(f.ui.text.includes("Chat 1"), "agent status seq is not a title revision");
+  f.title("A verified subsequent intent"); await f.ui.settle();
+  assert.ok(f.ui.text.includes("A verified subsequent intent"));
+});
+
+test("runtime title: generic SSH and host labels stay neutral while real intent mentioning a host remains eligible", async () => {
+  const f = await titleFixture();
+  for (const title of ["me@build-box", "me@build-box:~/repo", "ssh build-box",
+    "ssh://me@build-box", "build-box:/fictional/repo", "build-box.example.test", "192.0.2.10"]) {
+    f.title(title); await f.ui.settle();
+    assert.ok(f.ui.text.includes("Chat 1"), title);
+  }
+  f.title("Repair user@host parsing in SSH connections"); await f.ui.settle();
+  assert.ok(f.ui.text.includes("Repair user@host parsing in SSH connections"));
+  assert.equal(f.calls.filter(([cmd]) => cmd === "tab.rename").length, 1, "only launcher cleanup");
+});
+
+test("runtime title: saved receipts restore conservatively without enrolling completed launches or overwriting unknown records", async () => {
+  const f = await titleFixture();
+  f.title("Saved fictional intent"); await f.ui.settle();
+  assert.ok(f.open().text.includes("Saved fictional intent"));
+  const key = [...f.store.keys()].find(k => k.startsWith("erik-conversations.chat-title."));
+  const saved = structuredClone(f.store.get(key));
+  for (const change of [{ schemaVersion: 2 }, { workspaceId: "another" }, { machine: "remote" },
+    { tab: "another" }, { pid: 42 }, { terminal: "another" }, { pane: "another" },
+    { title: ["not a string"] }, { initialTitle: null }, { manual: "no" }]) {
+    f.store.set(key, { ...saved, ...change });
+    const before = structuredClone([...f.store]);
+    const restored = f.open(); await restored.settle();
+    assert.ok(restored.text.includes("Chat 1"), JSON.stringify(change));
+    assert.deepEqual([...f.store], before, "unknown or invalid receipts are never repaired");
+  }
+  f.store.delete(key);
+  const completed = f.open();
+  f.title("Completed launch is not an origin receipt"); await completed.settle();
+  assert.ok(completed.text.includes("Chat 1"));
+  assert.ok(!f.store.has(key), "completed launcher bookkeeping cannot reconstruct an origin");
+  const pending = await titleFixture();
+  pending.title("Changed while the module was closed");
+  const restored = pending.open();
+  assert.ok(restored.text.includes("Chat 1"), "reload snapshot is a new baseline, not a title event");
+  pending.title("A subsequent post-reload intent"); await restored.settle();
+  assert.ok(restored.text.includes("A subsequent post-reload intent"));
+});
+
+test("runtime title: only the unique originating process can arm adoption, and replacement sessions retire it", async () => {
+  for (const kind of ["missing", "split", "mod", "wrong-space", "wrong-address", "unsupported", "missing-pid", "foreground", "malformed-argv"]) {
+    let candidates = [];
+    const f = await titleFixture({
+      host: { panes: () => candidates },
+      beforeBind({ pane, terminal, agent }) {
+        candidates = kind === "missing" ? [] : kind === "split" ? [pane, { ...pane, pane: "other", terminal: "other" }] : [pane];
+        if (kind === "mod") pane.terminal = null;
+        if (kind === "wrong-space") agent.space = "another";
+        if (kind === "wrong-address") agent.address = "another";
+        if (kind === "unsupported") terminal.program = { key: "shell" };
+        if (kind === "missing-pid") delete terminal.pid;
+        if (kind === "foreground") terminal.foreground = { pid: 99, argv: ["copilot"] };
+        if (kind === "malformed-argv") terminal.argv = [{}];
+      },
+    });
+    candidates = [f.pane]; f.pane.terminal = f.agent.address = "t"; f.agent.space = "s";
+    f.terminal.program = { key: "copilot" }; f.terminal.pid = 41; f.terminal.argv = ["copilot"]; delete f.terminal.foreground;
+    f.title("A late title cannot reconstruct an origin"); await f.ui.settle();
+    assert.ok(f.ui.text.includes("Chat 1"), kind);
+    assert.ok(![...f.store.keys()].some(k => k.startsWith("erik-conversations.chat-title.")), kind);
+  }
+  const f = await titleFixture();
+  f.terminal.pid = 42;
+  f.title("Replacement process title"); await f.ui.settle();
+  assert.ok(f.ui.text.includes("Chat 1"));
+  f.terminal.pid = 41;
+  f.title("Old PID appearing again cannot regain eligibility"); await f.ui.settle();
+  assert.ok(f.ui.text.includes("Chat 1"));
+  assert.ok(f.open().text.includes("Chat 1"), "retirement survives reload");
+});
+
+test("runtime title: metadata returning after an origin gap establishes a fresh baseline rather than a stale event", async () => {
+  const f = await titleFixture();
+  f.pane.tab = "unrelated";
+  f.title("Title from an unverified interval"); await f.ui.settle();
+  f.pane.tab = "new"; await f.ui.settle();
+  assert.ok(f.ui.text.includes("Chat 1"));
+  f.title("A new verified transition"); await f.ui.settle();
+  assert.ok(f.ui.text.includes("A new verified transition"));
+});
+
+test("runtime title: a replacement observed after a metadata or machine gap permanently retires the verified origin", async () => {
+  for (const gap of ["source", "machine", "workspace"]) for (const cached of [false, true]) {
+    let layout = "ready";
+    const f = await titleFixture({ host: { machines: () => [{ name: null, layout }] } });
+    if (cached) { f.title("Original cached intent"); await f.ui.settle(); }
+    if (gap === "source") f.pane.tab = "unrelated";
+    else if (gap === "machine") layout = "unavailable";
+    else f.all.splice(0);
+    await f.ui.settle();
+    f.pane.tab = "new"; layout = "ready";
+    if (gap === "workspace") f.all.push(f.space);
+    f.terminal.pid = 42; f.title("Replacement intent"); await f.ui.settle();
+    f.terminal.pid = 41; f.title("Original PID returns"); await f.ui.settle();
+    f.title("A later intent must not revive the origin"); await f.ui.settle();
+    assert.ok(f.ui.text.includes("Chat 1"), `${gap}, cached=${cached}`);
+    assert.ok(f.open().text.includes("Chat 1"), "retirement survives reload");
+    assert.equal(f.calls.filter(([cmd]) => cmd === "tab.rename").length, 1, "only launcher cleanup");
+  }
+});
+
+test("runtime title: a terminal already present before dispatch is not a new chat's originating session", async () => {
+  const f = await titleFixture({ existingOrigin: true });
+  f.title("Preexisting terminal's next intent"); await f.ui.settle();
+  assert.ok(f.ui.text.includes("Chat 1"));
+  assert.ok(![...f.store.keys()].some(k => k.startsWith("erik-conversations.chat-title.")));
+});
+
+test("runtime title: native manual ownership wins even at the cached text and is never reclaimed", async () => {
+  const f = await titleFixture();
+  f.title("Fictional intent"); await f.ui.settle();
+  f.tab.named = true; f.tab.name = "Fictional intent";
+  f.title("Queued new intent"); await f.ui.settle();
+  assert.ok(f.ui.text.includes("Fictional intent"));
+  f.tab.named = false; f.tab.name = "";
+  await f.ui.settle();
+  assert.ok(f.ui.text.includes("Chat 1"), "clearing a manual name must not restore automatic ownership");
+  assert.ok(!f.open().text.includes("Fictional intent"));
+  const named = await titleFixture({ title: "Copilot" });
+  named.title("Unrequested automatic title"); await named.ui.settle();
+  assert.ok(named.ui.text.includes("Copilot"));
+  assert.ok(!named.ui.text.includes("Unrequested automatic title"));
+  assert.equal(named.calls.filter(([cmd]) => cmd === "tab.rename").length, 1);
+});
+
+test("runtime title: enrollment does not depend on profile remembrance and a later launch retains earlier caches", async () => {
+  const adapter = titleProfileFixture();
+  adapter.recordSuccessfulProfileLaunch = async () => { throw new Error("fictional remember failure"); };
+  const f = await titleFixture({ host: { launchProfiles: adapter } });
+  assert.ok([...f.store.values()].some(value => value.status === "remember-failed"));
+  f.title("Earlier chat's stable intent"); await f.ui.settle();
+  f.ui.click("new-chat"); f.ui.click("new-chat"); await f.ui.settle();
+  await f.ui.click("chat-submit"); await f.ui.settle();
+  const token = f.calls.filter(([cmd]) => cmd === "tab.new").at(-1)[1].name;
+  f.space.tabs.push({ id: "second", named: true, name: token, index: 2, panes: 1 });
+  await f.ui.settle(); await f.ui.settle();
+  const restored = f.open();
+  assert.ok(restored.text.includes("Earlier chat's stable intent"));
+  assert.equal(f.calls.filter(([cmd]) => cmd === "tab.new").length, 2);
+  assert.equal(f.calls.filter(([cmd]) => cmd === "tab.rename").length, 2, "only two launcher token cleanups");
+});
+
+test("runtime title: rows and folded summaries share native manual precedence and cached display", async () => {
+  const f = await titleFixture();
+  f.title("Fictional grouped intent"); await f.ui.settle();
+  f.ui.click("new-group");
+  f.open(f.calls.pop().props).submit("Fictional group");
+  f.open().right("chat-new");
+  f.open(f.calls.pop().props).click("target-0");
+  f.open().click("fold-0");
+  assert.ok(f.open().text.includes("Fictional grouped intent"));
+  f.tab.named = true; f.tab.name = "My grouped manual name";
+  assert.ok(f.open().text.includes("My grouped manual name"));
+  assert.ok(!f.open().text.includes("Fictional grouped intent"));
+});
+
+test("runtime title: production remains dormant without explicit title and profile composition", async () => {
+  const disabled = await titleFixture({ host: { chatTitles: false } });
+  disabled.title("Disabled title"); await disabled.ui.settle();
+  assert.ok(disabled.ui.text.includes("Chat 1"));
+  assert.ok(![...disabled.store.keys()].some(k => k.startsWith("erik-conversations.chat-title.")));
+  const f = await titleFixture();
+  f.title("Cached but inactive"); await f.ui.settle();
+  f.host.launchProfiles = null;
+  const before = structuredClone([...f.store]);
+  const production = f.open();
+  assert.ok(production.text.includes("Chat 1"));
+  assert.deepEqual([...f.store], before);
+  production.click("new-chat"); await production.settle();
+  assert.ok(production.has("shell"), "the actual legacy launcher remains functional");
+});
+
 function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "erik-conversations", transform = source => source) {
   const events = new Map();
   const handles = new Map();
@@ -1407,7 +1669,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   };
   const moduleExports = overrides.moduleExports ?? {};
   if (mod === "erik-conversations" && !overrides.moduleExports) {
-    for (const file of ["workspace-actions.js", "chat-settings.js", "chat-launcher.js"]) {
+    for (const file of ["workspace-actions.js", "chat-settings.js", "chat-launcher.js", "chat-titles.js"]) {
       const module = read(`mods/erik-conversations/${file}`);
       const names = [...module.matchAll(/^export (?:async )?(?:const|function|class) (\w+)/gm)].map(m => m[1]);
       const src = module.replace(/^import .*;$/gm, "").replace(/^export /gm, "") + `\nreturn { ${names.join(", ")} };`;
@@ -1419,6 +1681,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
       openAdvancedSettings: overrides.openAdvancedSettings,
       settingsBinding: overrides.settingsBinding,
     });
+    if (overrides.chatTitles) host.configureChatTitles(true);
   }
   Object.assign(host, moduleExports);
   const src = transform(read(`mods/${mod}/main.js`)).replace(/^import .*;$/gm, "").replace("export default class", "return class");
