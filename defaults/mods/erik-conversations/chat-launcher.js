@@ -60,6 +60,7 @@ const copy = value => JSON.parse(JSON.stringify(value));
 const ready = context => machines().some(m => m.name === context.machine && m.layout === "ready");
 const launchKey = context => `erik-conversations.chat-launch.v1.${JSON.stringify([context.machine, context.workspaceId])}`;
 const saving = new Set();
+const launchProofs = new Map();
 function terminalBaseline() {
   const ids = [...new Set([...terminals().map(t => t.address), ...panes().map(p => p.terminal).filter(Boolean)])];
   return ids.length <= 512 && ids.every(id => typeof id === "string" && id.length > 0 && id.length <= 512) ? ids : null;
@@ -95,7 +96,7 @@ export function chatLaunchTitle(space, tab) {
 }
 
 export function reconcileChatLaunches(cx) {
-  if (!profileAdapter) return;
+  if (!profileAdapter && !launchProofs.size) return;
   for (const space of spaces()) {
     const context = { machine: space.machine ?? null, workspaceId: space.id };
     if (!ready(context)) continue;
@@ -123,19 +124,20 @@ export function reconcileChatLaunches(cx) {
       continue;
     }
     const identity = JSON.stringify([context.machine, context.workspaceId, tab.id, launch.token]);
-    if (!profileAdapter || saving.has(identity)) continue;
+    const proof = launchProofs.get(launch.token), adapter = proof?.adapter ?? profileAdapter;
+    if (!adapter || saving.has(identity)) continue;
     saving.add(identity);
     cx.spawn(async cx => {
       try {
-        const result = await profileAdapter.recordSuccessfulProfileLaunch(context, {
-          launchId: identity, snapshot: copy(launch.snapshot),
+        const result = await adapter.recordSuccessfulProfileLaunch(context, {
+          launchId: identity, snapshot: proof?.snapshot ?? copy(launch.snapshot),
         });
         if (!result.ok) throw new Error(result.errors.map(e => e.message).join("\n"));
         setShared(launchKey(context), { ...launch, status: "completed" });
       } catch (error) {
         setShared(launchKey(context), { ...launch, status: "remember-failed",
           error: `Chat created; profile remembrance failed: ${error.message ?? error}. Do not launch again.` });
-      } finally { saving.delete(identity); cx.notify(); }
+      } finally { saving.delete(identity); launchProofs.delete(launch.token); cx.notify(); }
     });
   }
 }
@@ -252,7 +254,6 @@ export class ChatLauncher {
           if (prepared.schemaVersion !== 1 || !Array.isArray(prepared.argv) || !prepared.argv.length ||
               !prepared.argv.every(arg => typeof arg === "string") || !prepared.snapshot)
             throw new Error("Profile adapter returned an invalid prepared launch.");
-          prepared = copy(prepared);
         }
         const requested = this.captured.folder;
         if ("folder" in requested) await validateWorkspaceFolder(requested.folder, this.context.machine);
@@ -270,6 +271,7 @@ export class ChatLauncher {
           snapshot: prepared?.snapshot ?? null, before: target.tabs.map(t => t.id),
         };
         setShared(launchKey(this.context), this.launch);
+        if (prepared) launchProofs.set(this.launch.token, { adapter: this.adapter, snapshot: prepared.snapshot });
         this.state = "dispatched";
         run("tab.new", { space: this.context.workspaceId, ...(prepared ? { argv: prepared.argv } : {}),
           ...folder,
