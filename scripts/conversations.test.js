@@ -1057,6 +1057,34 @@ test("runtime title: initial cached, generic, correlation and inconsistent obser
   assert.ok(f.ui.text.includes("A verified subsequent intent"));
 });
 
+test("runtime title: saved receipts restore conservatively without enrolling completed launches or overwriting unknown records", async () => {
+  const f = await titleFixture();
+  f.title("Saved fictional intent"); await f.ui.settle();
+  assert.ok(f.open().text.includes("Saved fictional intent"));
+  const key = [...f.store.keys()].find(k => k.startsWith("erik-conversations.chat-title."));
+  const saved = structuredClone(f.store.get(key));
+  for (const change of [{ schemaVersion: 2 }, { workspaceId: "another" }, { machine: "remote" },
+    { tab: "another" }, { pid: 42 }, { terminal: "another" }, { pane: "another" },
+    { title: ["not a string"] }, { initialTitle: null }, { manual: "no" }]) {
+    f.store.set(key, { ...saved, ...change });
+    const before = structuredClone([...f.store]);
+    const restored = f.open(); await restored.settle();
+    assert.ok(restored.text.includes("Chat 1"), JSON.stringify(change));
+    assert.deepEqual([...f.store], before, "unknown or invalid receipts are never repaired");
+  }
+  f.store.delete(key);
+  const completed = f.open();
+  f.title("Completed launch is not an origin receipt"); await completed.settle();
+  assert.ok(completed.text.includes("Chat 1"));
+  assert.ok(!f.store.has(key), "completed launcher bookkeeping cannot reconstruct an origin");
+  const pending = await titleFixture();
+  pending.title("Changed while the module was closed");
+  const restored = pending.open();
+  assert.ok(restored.text.includes("Chat 1"), "reload snapshot is a new baseline, not a title event");
+  pending.title("A subsequent post-reload intent"); await restored.settle();
+  assert.ok(restored.text.includes("A subsequent post-reload intent"));
+});
+
 test("runtime title: native manual ownership wins even at the cached text and is never reclaimed", async () => {
   const f = await titleFixture();
   f.title("Fictional intent"); await f.ui.settle();

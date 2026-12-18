@@ -38,6 +38,18 @@ function usefulTitle(value, source) {
   return title;
 }
 
+function savedReceipt(space, tab) {
+  const value = shared(titleKey(space, tab));
+  const id = v => typeof v === "string" && v.length > 0 && v.length <= 512;
+  if (value?.schemaVersion !== 1 || value.machine !== (space.machine ?? null) ||
+      value.workspaceId !== space.id || value.tab !== tab.id || !id(value.token) ||
+      !value.token.startsWith("Chat pending ") || !id(value.pane) || !id(value.terminal) ||
+      !Number.isSafeInteger(value.pid) || value.pid <= 0 || typeof value.manual !== "boolean" ||
+      typeof value.initialTitle !== "string" || value.initialTitle.length > 512 ||
+      (value.title !== null && (typeof value.title !== "string" || usefulTitle(value.title, value) !== value.title))) return null;
+  return value;
+}
+
 registerChatLaunchObserver(launch => {
   if (!active() || launch.title !== "" || launch.agentKey !== "copilot") return;
   const space = spaces().find(s => s.id === launch.workspaceId && (s.machine ?? null) === launch.machine);
@@ -56,8 +68,8 @@ export function reconcileChatTitles() {
   for (const space of spaces()) {
     if (!ready(space)) continue;
     for (const tab of space.tabs) {
-      const key = titleKey(space, tab), receipt = shared(key), source = origin(space, tab);
-      if (receipt?.schemaVersion !== 1 || receipt.manual) continue;
+      const key = titleKey(space, tab), receipt = savedReceipt(space, tab), source = origin(space, tab);
+      if (!receipt || receipt.manual) continue;
       if (tab.named && tab.name !== receipt.token) {
         setShared(key, { ...receipt, manual: true });
         observations.delete(key);
@@ -81,8 +93,8 @@ export function chatDisplayTitle(space, tab) {
   if (pending !== null) return pending;
   if (tab.named) return tab.name;
   if (!active() || !ready(space)) return fallback;
-  const receipt = shared(titleKey(space, tab)), source = origin(space, tab);
-  return receipt?.schemaVersion === 1 && !receipt.manual && source &&
+  const receipt = savedReceipt(space, tab), source = origin(space, tab);
+  return receipt && !receipt.manual && source &&
     source.pane === receipt.pane && source.terminal === receipt.terminal && source.pid === receipt.pid ?
     receipt.title ?? fallback : fallback;
 }
