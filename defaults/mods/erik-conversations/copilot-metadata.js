@@ -116,8 +116,11 @@ function metadataMain() {
         return lines.slice(i, j).join("\n");
       };
       const mode = section("--mode");
+      const reasoningValues = /\[possible values:\s*([^\]]+)\]/.exec(section("--reasoning-effort"))?.[1]
+        .split(",").map(value => value.trim()) ?? [];
       return { identity, revision, flags: { model: !!section("--model"),
-        reasoning: !!section("--reasoning-effort"), mode: mode.includes("interactive") && mode.includes("autopilot") } };
+        reasoning: reasoningValues.length > 0, mode: mode.includes("interactive") && mode.includes("autopilot") },
+        reasoningValues };
     }
     if (request.operation !== "catalog") throw Error("operation");
     const models = (await catalog(runtime)).map(model => ({

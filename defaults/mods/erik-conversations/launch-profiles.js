@@ -75,10 +75,13 @@ export function createLaunchProfileService(host) {
     if ((draft.model !== null && hasFlag(argv, ["--model"])) ||
         (draft.reasoning !== null && hasFlag(argv, ["--reasoning-effort"])) ||
         (draft.autopilot !== null && hasFlag(argv, ["--mode", "--autopilot", "--plan"])) ||
-        (argv.includes("--") && Object.values(draft).some(value => value !== null)))
+        (Object.values(draft).some(value => value !== null) && (argv.includes("--") ||
+          hasFlag(argv, ["--prompt", "-p", "--interactive", "-i", "--resume", "-r", "--continue",
+            "--connect", "--acp", "--headless", "--stdio", "--decision"]))))
       return failure("preset-conflict", "agent", "Preset already sets this option.", "Use inherited settings.");
     if ((draft.model !== null && !runtime.flags.model) ||
         (draft.reasoning !== null && !runtime.flags.reasoning) ||
+        (draft.reasoning !== null && runtime.reasoningValues && !runtime.reasoningValues.includes(draft.reasoning)) ||
         (draft.autopilot !== null && !runtime.flags.mode))
       return failure("unsupported", "agent", "Override unavailable.", "Use inherited settings.");
     if (draft.model !== null) {
