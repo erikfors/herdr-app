@@ -224,6 +224,129 @@ test("changing agents refreshes the captured profile and cannot launch a stale e
   assert.deepEqual(calls, []);
 });
 
+test("removed source, removed target and disconnected machine never retarget a checked launch", async () => {
+  for (const change of ["source", "workspace", "machine"]) {
+    const calls = [], remembered = [], store = new Map();
+    const space = { id: "s", active: true, machine: "remote", folder: "/project",
+      tabs: [{ id: "source", active: true }] };
+    const all = [space];
+    let release, layout = "ready";
+    const adapter = profileFixture(remembered);
+    adapter.prepareProfileLaunch = async () => {
+      await new Promise(resolve => { release = resolve; });
+      return { ok: true, value: { schemaVersion: 1, argv: ["my-copilot"], snapshot: { agentKey: "copilot" } } };
+    };
+    const ui = mount(null, all, calls, store, {
+      launchProfiles: adapter, knownAgents: async () => [{ key: "copilot", installed: true }],
+      machines: () => [{ name: "remote", layout }],
+    });
+    ui.click("new-chat"); await ui.settle();
+    const pending = ui.click("chat-submit");
+    if (change === "source") space.tabs.length = 0;
+    if (change === "workspace") all.length = 0;
+    if (change === "machine") layout = "unavailable";
+    release(); await pending; await ui.settle();
+    assert.deepEqual(calls, [], change);
+    assert.deepEqual(remembered, [], change);
+    assert.equal(store.size, 0, change);
+  }
+});
+
+test("an invalid one-chat folder never falls back or writes profile or launch state", async () => {
+  const calls = [], remembered = [], checked = [], store = new Map();
+  const ui = mount(null, [{ id: "s", active: true, machine: "remote", folder: "/project", tabs: [] }], calls, store, {
+    launchProfiles: profileFixture(remembered), knownAgents: async () => [{ key: "copilot", installed: true }],
+    machines: () => [{ name: "remote", layout: "ready" }],
+    exec: async (cmd, argv, options) => { checked.push([argv.at(-1), options.on]); return { code: 1 }; },
+  });
+  ui.click("new-chat"); await ui.settle(); ui.click("chat-details"); await ui.settle();
+  ui.input(1, "/missing");
+  await ui.click("chat-submit"); await ui.settle();
+  assert.deepEqual(checked, [["/missing", "remote"]]);
+  assert.ok(ui.text.includes("Folder unavailable on this machine. Check the path and access."));
+  assert.deepEqual(calls, []);
+  assert.deepEqual(remembered, []);
+  assert.equal(store.size, 0);
+});
+
+test("remember failure reports the settings error without retrying launch or using a mutated profile snapshot", async () => {
+  const calls = [], received = [], store = new Map(), snapshot = { agentKey: "copilot", model: "fixture-model" };
+  const space = { id: "s", active: true, machine: null, folder: "/project", tabs: [] };
+  const adapter = profileFixture();
+  adapter.prepareProfileLaunch = async () => ({ ok: true,
+    value: { schemaVersion: 1, argv: ["my-copilot"], snapshot } });
+  adapter.recordSuccessfulProfileLaunch = (_context, launch) => {
+    received.push(launch);
+    return { ok: false, errors: [{ code: "storage-invalid", message: "Fictional store unavailable" }] };
+  };
+  const host = { launchProfiles: adapter, knownAgents: async () => [{ key: "copilot", installed: true }] };
+  const ui = mount(null, [space], calls, store, host);
+  ui.click("new-chat"); await ui.settle(); await ui.click("chat-submit");
+  snapshot.model = "changed-after-dispatch";
+  space.tabs.push({ id: "native", name: calls[0][1].name, named: true });
+  await ui.settle(); await ui.settle(); await ui.settle();
+  assert.equal(received.length, 1);
+  assert.equal(received[0].snapshot.model, "fixture-model");
+  assert.ok(ui.text.some(text => text.includes("setup was not remembered: Fictional store unavailable")));
+  await ui.click("chat-submit");
+  const reloaded = mount(null, [space], calls, store, host);
+  await reloaded.settle();
+  assert.equal(received.length, 1);
+  assert.equal(calls.filter(([cmd]) => cmd === "tab.new").length, 1);
+});
+
+test("a draft Remember change is staged and blocked pending contract, with no writes on cancel", async () => {
+  const calls = [], remembered = [], store = new Map();
+  const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, store, {
+    launchProfiles: profileFixture(remembered), knownAgents: async () => [{ key: "copilot", installed: true }],
+  });
+  ui.click("new-chat"); await ui.settle();
+  ui.click("chat-remember"); await ui.settle();
+  assert.ok(ui.text.includes("Remember my last setup: Off"));
+  await ui.click("chat-submit"); await ui.settle();
+  assert.ok(ui.text.some(text => text.includes("Remember preference changes await the profile contract")));
+  ui.click("chat-cancel");
+  assert.deepEqual(calls, []);
+  assert.deepEqual(remembered, []);
+  assert.equal(store.size, 0);
+});
+
+test("uncertain native dispatch stays pending across reopen and reconciles late without automatic retry", async () => {
+  const calls = [], remembered = [], store = new Map();
+  const space = { id: "s", active: true, machine: null, tabs: [] };
+  const host = { launchProfiles: profileFixture(remembered),
+    knownAgents: async () => [{ key: "copilot", installed: true }],
+    run: (...args) => { calls.push(args); if (args[0] === "tab.new") throw new Error("Uncertain dispatch"); return null; },
+  };
+  const ui = mount(null, [space], calls, store, host);
+  ui.click("new-chat"); await ui.settle(); await ui.click("chat-submit"); await ui.settle();
+  await ui.click("chat-submit");
+  const reloaded = mount(null, [space], calls, store, host);
+  reloaded.click("new-chat"); await reloaded.settle(); await reloaded.click("chat-submit");
+  assert.equal(calls.length, 1);
+  assert.deepEqual(remembered, []);
+  space.tabs.push({ id: "native", named: true, name: calls[0][1].name });
+  await reloaded.settle(); await reloaded.settle();
+  assert.equal(remembered.length, 1);
+  assert.equal(calls.filter(([cmd]) => cmd === "tab.new").length, 1);
+});
+
+test("native correlation is not shown as a manual chat title while rename confirmation is pending", async () => {
+  const calls = [], space = { id: "s", active: true, machine: null, tabs: [] };
+  const ui = mount(null, [space], calls, new Map(), {
+    launchProfiles: profileFixture(), knownAgents: async () => [{ key: "copilot", installed: true }],
+  });
+  ui.click("new-chat"); await ui.settle(); await ui.click("chat-submit");
+  const token = calls[0][1].name;
+  space.tabs.push({ id: "native", named: true, name: token, index: 1 });
+  await ui.settle(); await ui.settle();
+  assert.ok(ui.text.includes("Chat 1"));
+  assert.ok(!ui.text.includes(token));
+  space.tabs[0].name = "User's later title";
+  await ui.settle();
+  assert.ok(ui.text.includes("User's later title"));
+});
+
 test("target-machine choices remain visible while the real profile adapter is gated", async () => {
   const calls = [], space = { id: "remote/a", machine: "remote", active: true, tabs: [] };
   const ui = mount(null, [space], calls, new Map(), {

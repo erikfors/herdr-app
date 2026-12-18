@@ -76,8 +76,28 @@ makes future launches start at that machine's home. These controls never send
 Existing workspaces retain native folder-following behavior until a root is
 explicitly saved.
 
-**+ New chat** offers Bob,
-Clanker or a terminal. Right-click a chat with a child count to expand or
+**+ New chat** opens a compact setup pane with an optional title and captured
+workspace, machine and effective folder. **More options** exposes a temporary
+folder, target-machine presets (including Bob/Copilot and Clanker/Hermes when
+reported), and Terminal. Cancel before dispatch creates nothing. A launch targets
+the original workspace even after focus moves; it does not select over newer focus.
+An unresolved dispatch is not retried automatically, including after reload.
+Unnamed chats return to the neutral native label; automatic titles are a later slice.
+
+The shared profile adapter is **not connected yet**. Agent launch remains visibly
+gated rather than guessing argv, defaults, provenance or runtime settings. The
+`configureChatLauncher(adapter)` boundary consumes the agreed v0 fixture contract;
+its checks prove pane behavior, not real runtime support. Remember starts with the
+adapter's preference (On by default); edits are staged in memory and block submission
+until its persistence/reset contract is finalized. A remembering failure after
+confirmed native creation reports the settings error without starting another chat.
+Direct agent shortcuts remain separate and unchanged.
+
+The inline rendering is provisional and separable from the launcher/controller;
+the profile lane's experience comparison has not selected a final presentation.
+Source publication does not install or activate it in a personal setup.
+
+Right-click a chat with a child count to expand or
 collapse it. Select an indented subagent to peek at its terminal
 or focus its pane. Only live children reported by core appear here, not
 private tasks internal to a CLI. **+ Tab** creates a colored group by name.
