@@ -202,30 +202,6 @@ test("moving to another pane during checks preserves the newer native focus", as
   assert.equal(calls[0][1].focus, false);
 });
 
-test("changing agents refreshes the captured profile and cannot launch a stale effective choice", async () => {
-  const calls = [], descriptions = [];
-  const adapter = profileFixture();
-  adapter.describeLaunchProfile = async (context, options) => {
-    descriptions.push([context, options]);
-    return options.agentKey === "hermes" ? { ok: false, errors: [{ code: "unsupported-session-override",
-      message: "Selected setup is not supported by Hermes." }] } :
-      { ok: true, value: { schemaVersion: 1, effective: { agentKey: "copilot" }, rememberLastSetup: true } };
-  };
-  const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, new Map(), {
-    launchProfiles: adapter, knownAgents: async () => [
-      { key: "copilot", installed: true }, { key: "hermes", installed: true },
-    ],
-  });
-  ui.click("new-chat"); await ui.settle();
-  ui.click("chat-details"); await ui.settle();
-  await ui.click("hermes"); await ui.settle();
-  assert.equal(descriptions.length, 2);
-  assert.deepEqual(descriptions[1], [{ machine: null, workspaceId: "s" }, { agentKey: "hermes" }]);
-  assert.ok(ui.text.includes("Selected setup is not supported by Hermes."));
-  await ui.click("chat-submit");
-  assert.deepEqual(calls, []);
-});
-
 test("removed source, removed target and disconnected machine never retarget a checked launch", async () => {
   for (const change of ["source", "workspace", "machine"]) {
     const calls = [], remembered = [], store = new Map();
@@ -252,23 +228,6 @@ test("removed source, removed target and disconnected machine never retarget a c
     assert.deepEqual(remembered, [], change);
     assert.equal(store.size, 0, change);
   }
-});
-
-test("an invalid one-chat folder never falls back or writes profile or launch state", async () => {
-  const calls = [], remembered = [], checked = [], store = new Map();
-  const ui = mount(null, [{ id: "s", active: true, machine: "remote", folder: "/project", tabs: [] }], calls, store, {
-    launchProfiles: profileFixture(remembered), knownAgents: async () => [{ key: "copilot", installed: true }],
-    machines: () => [{ name: "remote", layout: "ready" }],
-    exec: async (cmd, argv, options) => { checked.push([argv.at(-1), options.on]); return { code: 1 }; },
-  });
-  ui.click("new-chat"); await ui.settle(); ui.click("chat-details"); await ui.settle();
-  ui.input(1, "/missing");
-  await ui.click("chat-submit"); await ui.settle();
-  assert.deepEqual(checked, [["/missing", "remote"]]);
-  assert.ok(ui.text.includes("Folder unavailable on this machine. Check the path and access."));
-  assert.deepEqual(calls, []);
-  assert.deepEqual(remembered, []);
-  assert.equal(store.size, 0);
 });
 
 test("a disappearing inherited folder keeps native follow and home-fallback intent instead of mandatory explicit validation", async () => {
@@ -320,7 +279,7 @@ test("draft inherited-context drift gates creation rather than silently retarget
   assert.equal(store.size, 0);
 });
 
-test("ambiguous inherited pane folders are displayed as unavailable and gated, not labeled as machine home", async () => {
+test("ambiguous inherited pane folders stay internal and block unsafe submission without adding setup controls", async () => {
   const calls = [], store = new Map(), space = { id: "s", active: true, machine: null,
     tabs: [{ id: "source", active: true }] };
   const ui = mount(null, [space], calls, store, {
@@ -329,8 +288,10 @@ test("ambiguous inherited pane folders are displayed as unavailable and gated, n
       { tab: "source", pane: "two", cwd: "/second", focused: false }],
   });
   ui.click("new-chat"); await ui.settle();
-  assert.ok(ui.text.includes("Effective folder: Unavailable — inherited source pane is ambiguous"));
+  assert.ok(!ui.text.some(text => /Effective folder|Folder for this chat/i.test(text)));
+  assert.equal(ui.inputCount, 1);
   await ui.click("chat-submit"); await ui.settle();
+  assert.ok(ui.text.includes("Inherited launch folder changed or cannot be verified. Reopen New chat; no chat was started."));
   assert.deepEqual(calls, []);
   assert.equal(store.size, 0);
 });

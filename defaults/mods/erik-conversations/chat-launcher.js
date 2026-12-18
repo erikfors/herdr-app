@@ -1,6 +1,6 @@
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { spaces, panes, machines, knownAgents, run, theme, shared, setShared, focused } from "herdr";
-import { workspaceLaunchFolder, workspaceRoot, validateWorkspaceFolder } from "./workspace-actions.js";
+import { workspaceLaunchFolder, validateWorkspaceFolder } from "./workspace-actions.js";
 
 let profileAdapter = null;
 
@@ -27,8 +27,7 @@ export function captureChatLaunchContext(space) {
   });
 }
 
-export function chatLaunchFolderArgs(captured, target, override = "") {
-  if (override) return { folder: override };
+export function chatLaunchFolderArgs(captured, target) {
   if ("folder" in captured.folder) return { ...captured.folder };
   if (captured.inheritedFolder === null || inheritedFolder(target) !== captured.inheritedFolder)
     throw new Error("Inherited launch folder changed or cannot be verified. Reopen New chat; no chat was started.");
@@ -128,19 +127,12 @@ export class ChatLauncher {
     this.source = this.captured.source;
     this.workspaceName = space.name ?? space.id;
     this.adapter = profileAdapter;
-    const resolved = this.captured.folder;
-    this.folder = "folder" in resolved ? resolved.folder : this.captured.inheritedFolder ?? "";
-    const root = workspaceLaunchFolder(space, null);
-    this.folderLabel = "folder" in resolved && resolved.folder !== root.folder ? "Chat override" :
-      !("folder" in root) ? "Legacy workspace inheritance" :
-      workspaceRoot(space) ? "Workspace root (or matching chat override)" : "Unassigned root — machine home fallback";
     this.title = InputState.new({ value: "", placeholder: "Optional chat title" });
-    this.path = InputState.new({ value: "", placeholder: "Inherit captured folder" });
     this.agentKey = "copilot";
     this.remember = true;
     this.state = "loading";
     this.choices = [];
-    for (const input of [this.title, this.path]) input.on("submit", (_e, cx) => this.submit(cx));
+    this.title.on("submit", (_e, cx) => this.submit(cx));
     cx.spawn(async cx => {
       try {
         this.choices = await knownAgents({ on: this.context.machine });
@@ -164,7 +156,6 @@ export class ChatLauncher {
   close() {
     this.closed = true;
     this.title.release();
-    this.path.release();
   }
 
   target() {
@@ -176,30 +167,11 @@ export class ChatLauncher {
     return space;
   }
 
-  chooseAgent(key, cx) {
-    if (this.closed || this.state !== "editing") return;
-    this.agentKey = key;
-    this.error = null;
-    if (key === "shell" || !this.adapter) { cx.notify(); return; }
-    this.description = null;
-    this.state = "loading";
-    return cx.spawn(async cx => {
-      try {
-        this.choices = await knownAgents({ on: this.context.machine });
-        const description = profileDescription(await this.adapter.describeLaunchProfile(this.context, { agentKey: key }));
-        if (description.effective.agentKey !== key) throw new Error("Profile adapter changed the selected agent. Review setup again.");
-        this.description = description;
-      } catch (error) { this.error = String(error.message ?? error); }
-      this.state = "editing";
-      if (!this.closed) cx.notify();
-    });
-  }
-
   submit(cx) {
     if (this.closed || this.state !== "editing") return;
     this.state = "validating";
     this.error = null;
-    const title = this.title.value().trim(), folderOverride = this.path.value().trim();
+    const title = this.title.value().trim();
     const key = this.agentKey, remember = this.remember;
     return cx.spawn(async cx => {
       try {
@@ -222,14 +194,14 @@ export class ChatLauncher {
             throw new Error("Profile adapter returned an invalid prepared launch.");
           prepared = copy(prepared);
         }
-        const requested = folderOverride ? { folder: folderOverride } : this.captured.folder;
+        const requested = this.captured.folder;
         if ("folder" in requested) await validateWorkspaceFolder(requested.folder, this.context.machine);
         if (this.closed) return;
         const target = this.target();
         const outstanding = pendingLaunch(this.context);
         if (outstanding && ["pending", "created"].includes(outstanding.status))
           throw new Error("Creation pending — do not retry. Native confirmation required.");
-        const folder = chatLaunchFolderArgs(this.captured, target, folderOverride);
+        const folder = chatLaunchFolderArgs(this.captured, target);
         const focus = chatLaunchFocus(this.captured, target);
         this.launch = {
           schemaVersion: 1, status: "pending",
@@ -261,28 +233,14 @@ export class ChatLauncher {
 
   render(cx) {
     const t = theme();
-    const unavailableFolder = !("folder" in this.captured.folder) && this.captured.inheritedFolder === null;
+    const agent = this.choices.find(choice => choice.key === this.agentKey);
     const form = v_flex().flex_none().p(10).gap(7).rounded(8).bg(t.background)
-      .child(`New chat in ${this.workspaceName}`)
-      .child(`Machine: ${this.context.machine ?? "Local"}`)
-      .child(`${this.folderLabel}`)
-      .child(`Effective folder: ${unavailableFolder ? "Unavailable — inherited source pane is ambiguous" : this.folder || "Machine home fallback"}`)
       .child("Title (optional)")
       .child(Input.new(this.title).h(32))
-      .child(`Profile: ${this.agentKey}`)
-      .child(button("chat-details", this.expanded ? "Less" : "More options", () => {
-        this.expanded = !this.expanded; cx.notify();
-      }));
-    if (this.expanded) {
-      form.child("Folder for this chat").child(Input.new(this.path).id("chat-folder").h(32));
-      if (this.description) form.child(`Saved defaults: ${JSON.stringify(this.description.savedDefaults ?? {})}`)
-        .child(`Remembered draft seed: ${JSON.stringify(this.description.rememberedSelection ?? null)}`)
-        .child(`Profile provenance (v0 preview): ${JSON.stringify(this.description.provenance ?? {})}`);
-      for (const agent of this.choices) form.child(button(agent.key, `${agent.name ??
-        ({ copilot: "Bob / Copilot", hermes: "Clanker / Hermes" }[agent.key] ?? agent.key)}${agent.installed ? "" : " (unavailable)"}`,
-        () => this.chooseAgent(agent.key, cx)));
-      form.child(button("shell", "Terminal", () => this.chooseAgent("shell", cx)));
-    }
+      .child(h_flex().items_center().justify_between().gap(8)
+        .tooltip(`Machine: ${this.context.machine ?? "Local"}`)
+        .child(`Agent: ${agent?.name ?? this.agentKey}`)
+        .child(`Project: ${this.workspaceName}`));
     if (!this.adapter) form.child("Profile integration pending. Agent launch unavailable.");
     if (this.agentKey === "shell") form.child("Terminal setup remembering awaits the profile contract.");
     if (this.error) form.child(this.error);
