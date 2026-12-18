@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
-import { spaces, panes, machines, knownAgents, run, theme, home } from "herdr";
+import { spaces, panes, machines, knownAgents, run, theme } from "herdr";
 import { workspaceLaunchFolder, workspaceRoot, validateWorkspaceFolder } from "./workspace-actions.js";
 
 let profileAdapter = null;
@@ -14,6 +14,9 @@ function button(id, label, action) {
     .hover(s => s.bg(t.hover)).on_click(action).child(label);
 }
 
+const copy = value => JSON.parse(JSON.stringify(value));
+const ready = context => machines().some(m => m.name === context.machine && m.layout === "ready");
+
 export class ChatLauncher {
   constructor(space, cx) {
     this.context = { machine: space.machine ?? null, workspaceId: space.id };
@@ -24,14 +27,17 @@ export class ChatLauncher {
     this.folder = "folder" in resolved ? resolved.folder :
       panes().find(p => p.tab === this.source && p.focused)?.cwd ||
       panes().find(p => p.tab === this.source)?.cwd || space.folder || "";
-    this.folderLabel = "folder" in resolved && resolved.folder !== workspaceRoot(space)
-      ? "Chat override or unassigned-root fallback" : "Workspace inheritance";
+    const root = workspaceLaunchFolder(space, null);
+    this.folderLabel = "folder" in resolved && resolved.folder !== root.folder ? "Chat override" :
+      !("folder" in root) ? "Legacy workspace inheritance" :
+      workspaceRoot(space) ? "Workspace root" : "Unassigned root — machine home fallback";
     this.title = InputState.new({ value: "", placeholder: "Optional chat title" });
     this.path = InputState.new({ value: this.folder, placeholder: "Inherit captured folder" });
     this.agentKey = "copilot";
     this.remember = true;
     this.state = "loading";
     this.choices = [];
+    for (const input of [this.title, this.path]) input.on("submit", (_e, cx) => this.submit(cx));
     cx.spawn(async cx => {
       try {
         this.choices = await knownAgents({ on: this.context.machine });
@@ -57,6 +63,82 @@ export class ChatLauncher {
     this.path.release();
   }
 
+  target() {
+    const space = spaces().find(s => s.id === this.context.workspaceId &&
+      (s.machine ?? null) === this.context.machine);
+    if (!space || !ready(this.context)) throw new Error("Target workspace or machine unavailable.");
+    if (this.source && !space.tabs.some(t => t.id === this.source))
+      throw new Error("Source chat no longer exists. Reopen New chat from the intended workspace.");
+    return space;
+  }
+
+  submit(cx) {
+    if (this.closed || this.state !== "editing") return;
+    this.state = "validating";
+    this.error = null;
+    const title = this.title.value().trim(), folder = this.path.value().trim();
+    const key = this.agentKey, remember = this.remember;
+    return cx.spawn(async cx => {
+      try {
+        this.target();
+        if (this.description && remember !== this.description.rememberLastSetup)
+          throw new Error("Remember preference changes await the profile contract. Restore the inherited choice to launch.");
+        let prepared = null;
+        if (key !== "shell") {
+          if (!this.adapter || !this.description) throw new Error("Profile integration pending. Agent launch unavailable.");
+          const result = await this.adapter.prepareProfileLaunch(this.context, { agentKey: key });
+          if (!result.ok) throw new Error(result.errors.map(e => e.message).join("\n"));
+          prepared = result.value;
+          if (prepared.schemaVersion !== 1 || !Array.isArray(prepared.argv) || !prepared.argv.length ||
+              !prepared.argv.every(arg => typeof arg === "string") || !prepared.snapshot)
+            throw new Error("Profile adapter returned an invalid prepared launch.");
+          prepared = copy(prepared);
+        }
+        await validateWorkspaceFolder(folder, this.context.machine);
+        if (this.closed) return;
+        const target = this.target();
+        const source = target.tabs.find(t => t.id === this.source);
+        const focus = target.active === true && (this.source === null || source?.active === true);
+        this.launch = {
+          token: `Chat pending ${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
+          title, snapshot: prepared?.snapshot, before: new Set(target.tabs.map(t => t.id)),
+        };
+        this.state = "dispatched";
+        run("tab.new", { space: this.context.workspaceId, ...(prepared ? { argv: prepared.argv } : {}),
+          ...(folder ? { folder } : this.folder === "" ? { folder: "" } : {}),
+          name: this.launch.token, focus });
+      } catch (error) {
+        this.error = String(error.message ?? error);
+        // A thrown dispatch may still have reached the native host.
+        if (this.state !== "dispatched") this.state = "editing";
+      }
+      if (!this.closed) cx.notify();
+    });
+  }
+
+  reconcile(cx) {
+    if (this.state !== "dispatched" || !ready(this.context)) return;
+    const space = spaces().find(s => s.id === this.context.workspaceId && (s.machine ?? null) === this.context.machine);
+    const matches = space?.tabs.filter(t => !this.launch.before.has(t.id) && t.named && t.name === this.launch.token) ?? [];
+    if (matches.length !== 1) return;
+    const tab = matches[0];
+    this.state = "created";
+    run("tab.rename", { id: tab.id, name: this.launch.title });
+    if (!this.launch.snapshot) return;
+    cx.spawn(async cx => {
+      try {
+        const result = await this.adapter.recordSuccessfulProfileLaunch(this.context, {
+          launchId: JSON.stringify([this.context.machine, this.context.workspaceId, tab.id, this.launch.token]),
+          snapshot: this.launch.snapshot,
+        });
+        if (!result.ok) throw new Error(result.errors.map(e => e.message).join("\n"));
+      } catch (error) {
+        this.error = `Chat created; setup was not remembered: ${error.message ?? error}. Do not launch again.`;
+      }
+      if (!this.closed) cx.notify();
+    });
+  }
+
   render(cx) {
     const t = theme();
     const form = v_flex().flex_none().p(10).gap(7).rounded(8).bg(t.background)
@@ -78,9 +160,15 @@ export class ChatLauncher {
     }
     if (!this.adapter) form.child("Profile integration pending. Agent launch unavailable.");
     if (this.error) form.child(this.error);
-    return form.child(`Remember my last setup: ${this.remember ? "On" : "Off"}`)
+    return form.child(button("chat-remember", `Remember my last setup: ${this.remember ? "On" : "Off"}`, () => {
+      if (this.state !== "editing") return;
+      this.remember = !this.remember; cx.notify();
+    }))
       .child("Remember changes pending profile contract")
-      .child(this.state === "loading" ? "Checking setup..." : "Review setup")
+      .child(this.state === "loading" ? "Checking setup..." : this.state === "validating" ? "Validating..." :
+        this.state === "dispatched" ? "Creation pending — do not retry. Native confirmation required." :
+        this.state === "created" ? "Chat created" : "Review setup")
+      .child(button("chat-submit", "Start chat", () => this.submit(cx)))
       .child(button("chat-cancel", "Cancel", () => { this.close(); cx.notify(); }));
   }
 }

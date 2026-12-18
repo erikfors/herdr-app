@@ -430,6 +430,7 @@ export default class Conversations extends View {
   }
 
   render(cx) {
+    this.chatLauncher?.reconcile(cx);
     if (this.workspacePanel) return this.workspacePanel.render(cx);
     reconcileWorkspaceLaunches();
     const t = colors(), all = spaces(), p = props();
