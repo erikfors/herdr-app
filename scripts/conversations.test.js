@@ -322,16 +322,27 @@ test("remember failure reports the settings error without retrying launch or usi
   assert.equal(calls.filter(([cmd]) => cmd === "tab.new").length, 1);
 });
 
-test("a draft Remember change is staged and blocked pending contract, with no writes on cancel", async () => {
+test("model-only Remember defaults on independently of the obsolete whole-profile preference and stages without writes", async () => {
   const calls = [], remembered = [], store = new Map();
+  const adapter = profileFixture(remembered), describe = adapter.describeLaunchProfile;
+  adapter.describeLaunchProfile = async (...args) => {
+    const result = await describe(...args);
+    result.value.rememberLastSetup = false;
+    return result;
+  };
   const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, store, {
-    launchProfiles: profileFixture(remembered), knownAgents: async () => [{ key: "copilot", installed: true }],
+    launchProfiles: adapter, knownAgents: async () => [{ key: "copilot", installed: true }],
   });
   ui.click("new-chat"); await ui.settle();
-  ui.click("chat-remember"); await ui.settle();
-  assert.ok(ui.text.includes("Remember my last setup: Off"));
+  assert.ok(ui.text.includes("Remember model: On"));
+  assert.ok(ui.text.includes("Model: unavailable — account catalog pending"));
+  assert.ok(ui.text.includes("Reasoning: unavailable — model capabilities pending"));
+  assert.ok(ui.tips.some(tip => /dependent reasoning.*Connections remember independently/.test(tip)));
+  assert.ok(!ui.has("chat-remember"));
+  ui.click("chat-remember-model"); await ui.settle();
+  assert.ok(ui.text.includes("Remember model: Off"));
   await ui.click("chat-submit"); await ui.settle();
-  assert.ok(ui.text.some(text => text.includes("Remember preference changes await the profile contract")));
+  assert.ok(ui.text.some(text => text.includes("Model-only Remember changes await the revised profile contract")));
   ui.click("chat-cancel");
   assert.deepEqual(calls, []);
   assert.deepEqual(remembered, []);
