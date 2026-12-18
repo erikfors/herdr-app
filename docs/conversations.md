@@ -140,6 +140,14 @@ The summary counts selected intent and detected entries, flags partial unknowns,
 and discloses all detected names/statuses on hover, focus and accessibility labels.
 Plugins remain informational; known blocked/required MCP restrictions stay locked.
 Failed or incomplete metadata never becomes an empty or healthy catalog.
+Advanced uses the source action permissions for per-chat MCP enable/disable
+requests and the help-proven builtin-disable capability. Each choice's `intent`
+is a detached canonical ID-only connection intent; the presentation binding
+receives it as `edits.connections`, independently of Remember model. Choice
+inheritance removes only that row's override; “Inherit runtime connections”
+stages canonical null for the whole connection selection. Conflicting builtin
+requests, ambiguous identities and source-reported preset conflicts remain
+unavailable; final preparation validation still belongs to the producer.
 Project-default saving stays unavailable until #33 supplies the writer contract.
 No service import, native binding, persistence operation or production activation
 is added by this projection; its current tests use only canonical fictional inputs.

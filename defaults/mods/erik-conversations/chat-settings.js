@@ -199,11 +199,23 @@ export class ChatSettingsEditor {
       this.connectionsOpen = !this.connectionsOpen; cx.notify();
     }, cx, enabled));
     for (const [kind, category] of Object.entries(view?.connections ?? {})) {
-      if (category.state !== "ready") form.child(`${kind}: ${category.message ?? category.state}`);
+      if (category.message || category.state !== "ready") form.child(`${kind}: ${category.message ?? category.state}`);
+      if (this.connectionsOpen && category.inheritSupported)
+        form.child(settingsButton("advanced-connections-inherit", "Inherit runtime connections", cx =>
+          change("connections", null, cx), cx, enabled));
+      if (this.connectionsOpen && category.builtins)
+        form.child(settingsChoice(this, "advanced-builtins", "Built-in MCPs", category.builtins,
+          category.builtins.value, (value, cx) =>
+            change("connections", category.builtins.options.find(option => option.id === value).intent, cx), cx));
       for (const item of category.items ?? []) {
         if (item.message || item.editable !== true && item.status)
           form.child(`${item.name}: ${item.message ?? item.status}`);
         if (!this.connectionsOpen) continue;
+        if (item.options) {
+          form.child(settingsChoice(this, `advanced-${kind}-${item.id}`, `${item.name} · ${item.source}`, item,
+            item.value, (value, cx) => change("connections", item.options.find(option => option.id === value).intent, cx), cx));
+          continue;
+        }
         const selected = draft.edits.connections?.[kind]?.[item.id] ?? item.selected;
         form.child(settingsButton(`advanced-${kind}-${item.id}`,
           `${item.name} · ${item.source ?? "unknown source"} · ${selected == null ? "unknown" : selected ? "selected" : "not selected"}${item.status ? ` · ${item.status}` : ""}`,

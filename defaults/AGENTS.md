@@ -221,7 +221,9 @@ uses the binding's selected fields. Model fields are opt-in for that save.
 paths/argv. Its caller keeps the original description and service identity outside
 the view DTO. Connection entries/counts now follow the canonical #34 contract:
 opaque-ID requests are not policy clearance or health; plugins are informational
-and blocked/required MCP restrictions stay locked. Native binding, launch and
+and blocked/required MCP restrictions stay locked. Advanced stages per-chat MCP
+requests without changing global configuration or depending on Remember model.
+Native binding, launch and
 persistence remain disconnected; project-default saves await the writer contract.
 Autopilot belongs only in Advanced and needs a supported engine seam.
 Runtime chat titles are a separate, inactive draft: eligible newly bound Copilot

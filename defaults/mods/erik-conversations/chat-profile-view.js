@@ -4,29 +4,76 @@
 const modelKey = model => model === null ? null : JSON.stringify([model.id, model.provider]);
 const inherited = () => ({ id: null, label: "Inherit runtime", intent: null, disabled: false });
 
-function connectionView(kind, capability, intent) {
+function connectionIntent(intent, kind, id, value) {
+  const next = {
+    mcp: { enabled: [...(intent?.mcp.enabled ?? [])], disabled: [...(intent?.mcp.disabled ?? [])] },
+    builtins: intent?.builtins ?? null,
+    plugins: { enabled: [...(intent?.plugins.enabled ?? [])], disabled: [...(intent?.plugins.disabled ?? [])] },
+  };
+  if (kind === "builtins") next.builtins = value;
+  else {
+    for (const mode of ["enabled", "disabled"]) next[kind][mode] = next[kind][mode].filter(other => other !== id);
+    if (value !== null) next[kind][value].push(id);
+  }
+  return next;
+}
+
+function connectionView(kind, capability, intent, runtime, conflict) {
   const label = kind === "mcp" ? "MCP" : "Plugin";
   const known = ["ready", "empty"].includes(capability.status) && Array.isArray(capability.entries);
   if (known) {
-    const items = capability.entries.map(row => {
+    const items = capability.entries.map((row, index) => {
       const value = intent?.[kind]?.enabled.includes(row.id) ? "enabled" :
         intent?.[kind]?.disabled.includes(row.id) ? "disabled" : null;
       const selected = value === "enabled" ? true : value === "disabled" ||
         kind === "mcp" && row.source === "builtin" && intent?.builtins === "disabled" ? false : row.enabled;
       const restricted = ["blocked", "required"].includes(row.restriction);
+      const ambiguous = capability.entries.some((other, otherIndex) => otherIndex !== index &&
+        (other.id === row.id || other.name.toLowerCase() === row.name.toLowerCase()));
+      const locked = !runtime.installed ? "Preset unavailable." : conflict ??
+        (restricted ? `Policy ${row.restriction}; session changes locked.` :
+          row.control !== "launch-only" || row.availability !== "detected" ? "Session controls unsupported." :
+          ambiguous ? "Ambiguous connection identity." : null);
+      const options = kind === "mcp" ? [
+        { id: null, label: "Inherit runtime", intent: connectionIntent(intent, kind, row.id, null), disabled: restricted },
+        ...[["enabled", "enable"], ["disabled", "disable"]].map(([value, action]) => {
+          const message = locked ?? (row.actions?.[action] !== true ? "Session action unavailable." :
+            value === "enabled" && row.source === "builtin" && intent?.builtins === "disabled"
+              ? "Conflicts with the per-chat builtin disable request." : null);
+          return { id: value, label: `Request ${action}`, intent: connectionIntent(intent, kind, row.id, value),
+            disabled: message !== null, message: message ??
+              (row.restriction === "unknown" ? "policy unverified; health unknown" : "not a health check") };
+        }),
+      ] : undefined;
       return {
         id: row.id, name: row.name, source: row.source, restriction: row.restriction,
         connectivity: row.connectivity, configured: row.enabled, selected, value,
-        editable: kind === "mcp" && row.control === "launch-only" && !restricted &&
-          (row.actions?.enable === true || row.actions?.disable === true),
-        status: value === null ? `Inherited · configured ${selected === null ? "unknown" : selected ? "on" : "off"}` :
+        options, editable: options?.some(option => !option.disabled) ?? false,
+        status: value === null ? kind === "mcp" && row.source === "builtin" && intent?.builtins === "disabled"
+          ? "Disabled by per-chat builtin request"
+          : `Inherited · configured ${row.enabled === null ? "unknown" : row.enabled ? "on" : "off"}` :
           `${value === "enabled" ? "Enable" : "Disable"} requested · policy ${row.restriction === "unknown" ? "unverified" : row.restriction}`,
         message: restricted ? `Policy ${row.restriction}; session changes locked.` :
           kind === "plugins" ? "Plugin session controls unsupported." : null,
       };
     });
     const unverified = items.some(item => item.value !== null && item.restriction === "unknown");
+    const builtinMessage = !runtime.installed ? "Preset unavailable." : conflict ??
+      (!runtime.flags.builtinDisable ? "Builtin session control unsupported." :
+        capability.entries.some(row => row.source === "builtin" && row.restriction === "required")
+          ? "Policy requires a builtin connection." :
+          capability.entries.some(row => row.source === "builtin" && intent?.mcp.enabled.includes(row.id))
+            ? "Conflicts with a builtin enable request." : null);
     return { state: "ready", source: capability.source, scope: capability.scope, items,
+      inheritSupported: kind === "mcp",
+      builtins: kind === "mcp" ? {
+        state: "ready", value: intent?.builtins ?? null,
+        options: [
+          { id: null, label: "Inherit runtime", intent: connectionIntent(intent, "builtins", null, null), disabled: false },
+          { id: "disabled", label: "Request disable", intent: connectionIntent(intent, "builtins", null, "disabled"),
+            disabled: builtinMessage !== null, message: builtinMessage },
+        ],
+      } : undefined,
       counts: {
         detected: capability.counts?.detected ?? null,
         configuredEnabled: capability.counts?.configuredEnabled ?? null,
@@ -49,6 +96,7 @@ function connectionView(kind, capability, intent) {
 export function projectChatProfile(description, staged = {}) {
   const { target, runtime, capabilities, state, provenance } = description;
   const draft = staged.draft ?? description.draft;
+  const connectionConflict = description.issues.find(issue => issue.field === "connections" && issue.code === "preset-conflict")?.message;
   const models = capabilities.models.models;
   const counts = new Map();
   for (const model of models) counts.set(model.id, (counts.get(model.id) ?? 0) + 1);
@@ -104,8 +152,8 @@ export function projectChatProfile(description, staged = {}) {
       message: capabilities.autopilot.status !== "ready" ? `Autopilot ${capabilities.autopilot.status}.` : null },
     rememberModel: staged.rememberModel ?? state.rememberModel,
     connections: {
-      mcp: connectionView("mcp", capabilities.mcp, draft.connections),
-      plugins: connectionView("plugins", capabilities.plugins, draft.connections),
+      mcp: connectionView("mcp", capabilities.mcp, draft.connections, runtime, connectionConflict),
+      plugins: connectionView("plugins", capabilities.plugins, draft.connections, runtime, connectionConflict),
     },
     defaults: { state: "unavailable", message: "Project defaults integration pending." },
     warnings: [...description.issues.map(issue => `${issue.field}: ${issue.message}`),
