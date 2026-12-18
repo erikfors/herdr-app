@@ -76,8 +76,249 @@ makes future launches start at that machine's home. These controls never send
 Existing workspaces retain native folder-following behavior until a root is
 explicitly saved.
 
-**+ New chat** offers Bob,
-Clanker or a terminal. Right-click a chat with a child count to expand or
+**+ New chat** retains its working Bob/Copilot, Clanker/Hermes and Terminal choices
+while no profile adapter is connected. It snapshots the source workspace/folder
+when opened and does not steal focus after asynchronous agent checks. This legacy
+route creates ordinary native tabs without draft names or launch-state writes.
+Inherited folder arguments remain omitted, preserving native follow/home fallback
+even if the captured path disappears. Explicit roots/overrides remain explicit.
+If the native inherited context has changed or cannot be verified (for example,
+an inactive split with different pane folders), creation is safely gated: reopen
+New chat from the intended context. It never silently pins a different path.
+
+The **draft setup pane**, separately accessible through an explicitly configured
+profile adapter (currently fixtures only), follows the
+[current owner requirements](https://github.com/erikfors/herdr-app/issues/15#issuecomment-7826068480):
+optional title first, then a read-only agent/project row with the existing project
+on the right. Setup has **no working-folder fields or controls**; captured workspace
+inheritance remains internal and existing path management stays outside setup.
+Cancel before dispatch creates nothing. A launch targets
+the original workspace even after focus moves; it does not select over newer focus.
+An unresolved dispatch is not retried automatically, including after reload.
+Unnamed chats return to the neutral native label unless the separately gated
+display-title policy below is explicitly composed.
+
+The shared profile adapter is **not connected yet**. The production legacy launcher
+remains active; the draft setup does not replace it or reconcile dormant draft
+bookkeeping. Within the draft, agent launch requires the adapter rather than
+guessing argv, defaults, provenance or runtime settings. The existing v0 lifecycle
+fixtures prove controller behavior only, not the revised profile contract.
+
+The merged producer source at `1ddc7cd21f58038b618455e64cb0c922ebc38de8`
+is imported without connecting dispatch. It supplies all five profile operations,
+independent model/connection memory and stable source-pane capture; the historical
+global-focus capture and missing #33/#34 implementation gates are resolved.
+Its reviewed repair includes `profile-helpers.js`; keep the complete same-directory
+JavaScript graph when staging fixtures. Relative-executable and alternate-config
+catalog behavior follow `docs/launch-profiles.md`, not a consumer-side resolver.
+Actual binding still needs an agreed inherited-versus-explicit native folder
+policy: prepared `native.folder` is currently explicit, which disables native
+follow/home fallback for inherited directories. The consumer must neither discard
+that prepared argument without agreement nor turn inheritance into a pinned path.
+Queued correlation-name cleanup also needs a safe consumer resolution: checking a
+snapshot name before enqueueing `tab.rename` is not atomic with a manual rename.
+No new resolver, core API, permission bypass or partial production binding is added.
+The conditional native-input proposal is on
+[#15](https://github.com/erikfors/herdr-app/issues/15#issuecomment-7828718984);
+it has no maintainer approval yet and is separate from the shared validation freeze.
+
+The source-only `settingsBinding` option on `configureChatLauncher` supplies a
+UI projection, not a second profile contract. `describe(captured, edits)` returns
+presentation fields (`value`, `label`, `state`, `options`), connection categories
+(`state`, `items`, `message`) and visible warnings. Each connection item describes
+its selected intent, source, status, editability and restriction message.
+`saveProjectDefaults(captured, edits, fields)` handles an explicit save and returns
+the agreed success/error envelope. **No production mapping is installed.** The
+projection never discovers models, builds argv or writes profile state itself.
+Its configured renderer blocks launch until real adapter integration is complete.
+The older v0 lifecycle fixture path remains separate.
+
+`createChatProfileBinding(service)` in `chat-profile-binding.js` is the opt-in
+canonical v1 bridge, not another engine, editor or store. It has no native imports
+or dispatch. Each open draft/editor privately retains its original service
+description; stale, failed, superseded and closed owners cannot authorize new
+preparations or saves. The initial request omits preset so saved Agent selection
+can seed it. Model UI keys map through supplied option intents, never parsed IDs;
+explicit null reasoning, Autopilot and connection inheritance remain null.
+
+The bridge's `describe(captured, edits, owner?)` supplies the existing projection.
+`prepareLaunch(captured, edits, owner?)` returns the producer's original prepared
+value unchanged, including Terminal's omitted native argv and unresolved native
+folder policy. One synchronous allocator shared by bridge instances stays above
+both persisted `nextOrder` and the last process allocation per machine/project/preset.
+The caller retains that prepared snapshot with its creating bridge in RAM.
+`recordSuccessfulProfileLaunch` delegates unchanged to that service; only the
+native owner can supply verified creation. Reconstructed/reloaded proof is rejected.
+This bridge does not dispatch, replay or persist a launch snapshot.
+
+`saveProjectDefaults(captured, edits, groups, owner?)` saves only selected supported
+groups through the canonical writer; model/reasoning remain opt-in.
+`setRememberLastSetup(captured, boolean, owner?)` is an explicit immediate preference
+operation, not a checkbox callback. Main-form Remember remains staged until verified
+success. Canonical field/message/remedy errors remain actionable.
+The optional owner arguments are UI-only, not a producer schema or retention API.
+Tagged UI drafts seed saved Remember=false only after an accepted refresh and do
+not replace an existing staged choice. The single editor obtains its own accepted
+description before writes; Apply refreshes the parent instead of treating a cloned
+view as authority. `defaults.fields` is rechecked at save time; an empty list denies
+saves, while an absent list retains legacy fixture behavior.
+
+`chat-profile-view.js` is the one pure v1 presentation projection:
+`projectChatProfile(description, { draft?, rememberModel? })`. It consumes the
+canonical contract at producer `a2d33bd0a1ec72d584093f95efcdea1a30f6ce6b`
+(`docs/launch-profiles.md` there), not a v0 fixture schema. Optional `draft` is a
+complete staged v1 intent; the projection does not resolve saved layers or merge
+profile defaults. Model choice IDs are UI-only serialized identity pairs;
+each option's `intent` is the corresponding canonical `{id, provider}` or null.
+The eventual binding must map selections through those source options, retain
+the original producer description with its service instance separately, and
+never pass a cloned view DTO to preparation. Native folder, executable and argv
+are excluded from the returned view.
+
+All source-provided model/effort choices remain visible, with restricted,
+ambiguous or runtime-unsupported choices unavailable for selection. Null means
+runtime inheritance; unknown effort metadata is not an empty supported list.
+Discovery failures and stale selections remain visible rather than silently
+substituting a model. These are display affordances, not replacement validation:
+the producer alone decides whether an actual prepared launch is valid.
+Connection categories consume #34's safe entries, opaque IDs and supplied counts.
+Configured state and staged enable/disable requests are distinct from policy
+clearance and connectivity: unknown policy stays unknown, and health stays null.
+The summary counts selected intent and detected entries, flags partial unknowns,
+and discloses all detected names/statuses on hover, focus and accessibility labels.
+Plugins remain informational; known blocked/required MCP restrictions stay locked.
+Failed or incomplete metadata never becomes an empty or healthy catalog.
+Advanced uses the source action permissions for per-chat MCP enable/disable
+requests and the help-proven builtin-disable capability. Each choice's `intent`
+is a detached canonical ID-only connection intent; the presentation binding
+receives it as `edits.connections`, independently of Remember model. Choice
+inheritance removes only that row's override; “Inherit runtime connections”
+stages canonical null for the whole connection selection. Conflicting builtin
+requests, ambiguous identities and source-reported preset conflicts remain
+unavailable; final preparation validation still belongs to the producer.
+Unavailable selected IDs remain explicit, labeled unavailable placeholders rather
+than invented discoveries. Inherit-only row choices and the global null reset stay
+reachable through Advanced even after failed/unsupported discovery; resetting
+does not claim the catalog recovered. Model/reasoning inheritance likewise remains
+selectable with unavailable metadata. Nothing is cleared merely by opening setup.
+Project-default saving stays unavailable until the real #33 writer binding is connected.
+No service import, native binding, persistence operation or production activation
+is added by this projection; its current tests use only canonical fictional inputs.
+
+The compact title-first renderer uses current theme tokens and supplied model/
+reasoning options. **Remember model** stages model/reasoning intent only.
+MCP/plugin summaries count selected intent, not live health; unknown discovery
+stays unknown. Names are available on hover, keyboard focus and accessibility labels.
+
+`chat-settings.js` owns the one reusable separate **Advanced settings** dialog.
+Its in-memory handoff is tied to the originating draft; it is not a shared-state
+store. It edits installed agents, existing projects, supported Autopilot and
+editable connection intent. Selecting a project explicitly recaptures native
+source/folder context through the existing launcher; moving focus never does.
+Apply replaces only that chat draft. Cancel/close discards unsaved edits.
+Save project defaults explicitly identifies saved field groups; model/reasoning
+is unchecked initially. A successful save is not undone by a later Cancel.
+Actual validation, revision fences, remembered categories and durable saves remain
+the sole producer's responsibility; fixture callbacks do not prove them.
+The legacy `openAdvancedSettings` hook remains available to the old v0 fixture path.
+
+A2's structure, actual-theme styling and compact controls are accepted. Optional
+details stay hidden while discovery/restriction/error messages remain visible.
+Native visual layout, focus traversal and light/dark proof remain outstanding.
+Source publication does not install or activate this UI in a personal setup.
+Draft inheritance uses the same captured-context guard and native omission semantics
+as the legacy route. Only explicit saved workspace/chat paths undergo mandatory path validation;
+an inherited directory disappearing is left to native safe home fallback.
+
+The launcher owns only additive `erik-conversations.chat-launch.v1.*` shared-state
+records, scoped by machine/workspace and then correlated native tab identity.
+They retain only attempt/correlation/native identities, requested title and status,
+never raw profile snapshots, argv, executable or launch folder. The original service
+and exact prepared snapshot remain in RAM for that attempt's success operation.
+Recognized older draft records drop raw snapshots without treating them as proof.
+After a proof-losing reload, only adequate native correlation can confirm creation:
+both model and connection remembrance are skipped, staged preferences are not applied,
+and Chats shows a warning. Reload never reprepares or automatically retries a launch.
+Feature persistence and order validation belong to #33; no snapshot is manufactured.
+Unknown records are preserved and block new attempts rather than being overwritten.
+A temporary native name is correlation,
+not manual title ownership; after a unique match it becomes the requested title
+or the neutral native label. Manual names observed afterwards are preserved.
+Correlation cleanup checks the observed native name; the display-only title policy
+adds no atomic rename guarantee.
+Profile keys remain exclusively owned by the profile adapter.
+
+The mount suite uses fictional in-memory shared-state fixtures. Native `check`
+only proves initial module loading/rendering; it does not prove asynchronous native
+creation, file save/close/reopen, adapter idempotence or real runtime support.
+Before rollout, isolated external-home store-path-guard/reopen evidence and native
+two-workspace lifecycle proof remain required. No production store was inspected.
+Rollback removes only launcher-owned keys after backing them up outside Git;
+it leaves profile/workspace/direct keys, native tabs and unrelated/newer data intact.
+
+### Draft runtime title policy (inactive)
+
+`chat-titles.js` is opt-in through `configureChatTitles(true)` **and** an explicitly
+connected launch-profile adapter. Neither is installed in production composition.
+It is a mod-internal seam, not a shared API or a runtime setting. Keep it inactive
+until the selected runtime's propagation and the storage checks below are verified.
+
+Enrollment occurs only at the launcher's unique new-tab token match, before its
+normal token cleanup and independently of profile remembrance. An empty requested
+name and captured Copilot selection are required. At that instant there must be
+exactly one terminal pane, one matching workspace/tab/pane/address agent report,
+and one live raw terminal. All three must identify Copilot. The direct terminal
+argv must identify `copilot` or `github-copilot` (including Windows `.exe`) and
+provide a positive process PID; a different foreground process is unsupported.
+The terminal must be absent from the bounded pre-dispatch terminal/pane snapshot.
+Snapshots exceeding 512 identities disable title enrollment, not native creation.
+Wrappers, missing process metadata, late-arriving origins and ambiguous splits
+retain fallback. Completed launcher records never reconstruct a missing origin.
+
+The enrollment title is a baseline, not a candidate. Only a **later** consistently
+published title from that same origin/process can fill the cache. Generic program/
+status strings, terminal addresses, paths, user@host/SSH/host labels, correlation markers, control characters
+and overlong text are ineligible. A generic-string filter alone supplies no
+provenance. Once adopted, the title stays stable. Native `tab.named` always wins,
+even when the manual name equals the cached title; observing it retires automatic
+ownership, including after clearing that manual name. The title policy issues no
+`tab.rename`, focus, launch, profile or runtime-setting command. The launcher's one
+correlation-name cleanup remains separate.
+
+Each bounded receipt/cache lives at
+`erik-conversations.chat-title.v1.[machine,workspaceId,tabId]` in the existing local
+resolved shared store, separate from profile/workspace keys. It retains only
+identity/provenance, the initial title, an optional 160-character display title,
+and manual/retirement flags, never argv or terminal text. Later launches do not
+replace earlier chats' records. Restoration validates the full scope and current
+original pane/address/PID; uncertain or unknown/newer records remain untouched.
+An empty restored receipt arms from a fresh baseline rather than adopting the
+reload snapshot. Metadata gaps similarly require a new baseline, while retaining
+this mount's prior origin verification across missing sources, disconnected
+machines and temporarily absent workspaces. An observed different origin/process
+retires that receipt even after a gap; uncertain cold-restore metadata alone
+still leaves it untouched. Process identity
+is not an authenticated conversation ID: a missed restart/PID reuse cannot be
+proved away by these existing snapshots, so runtime continuity remains a native
+verification gate, not a fixture claim.
+
+Copilot CLI 1.0.128's build documentation describes `updateTerminalTitle` as updating
+the terminal title with current intent (default On; `COPILOT_DISABLE_TERMINAL_TITLE`
+can disable it). This grounds the conservative policy, not proof
+that a selected installed build delivers it through Herdr. The real-mod mount
+tests use fictional events. Native `check` proves module loading/initial rendering
+only. Actual selected-Copilot propagation, visual adoption/manual ownership and
+save/close/reopen remain distinct acceptance gates.
+
+Before any file-backed verification, resolve a fictional home outside Git through
+the real `src\mods.rs::app_dir` path and run Brain's
+`scripts\Assert-StorePath.ps1 -Path <absolute-shared-path>` **before opening it**. Reject checkout-local paths
+even when ignored. Back up feature-owned records outside Git; rollback removes or
+restores only known schema-1 `erik-conversations.chat-title.v1.*` records, preserving
+unknown/newer records, profile/workspace keys and every native name/session.
+No live store, account, agent or GUI probe is authorized by this source.
+
+Right-click a chat with a child count to expand or
 collapse it. Select an indented subagent to peek at its terminal
 or focus its pane. Only live children reported by core appear here, not
 private tasks internal to a CLI. **+ Tab** creates a colored group by name.

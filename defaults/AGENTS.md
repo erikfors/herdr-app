@@ -202,8 +202,42 @@ Blank overrides inherit; a blank workspace root uses that machine's home.
 The live folder is separate: saving never changes a running session's working
 directory, loaded instructions or tools. Existing spaces keep native folder
 following until a default is explicitly saved.
-Use + New chat for Bob, Clanker or a terminal. Bob and Clanker open the space machine's installed Copilot and Hermes
-presets in new tabs, with normal shell permissions. Names do not imply session recovery.
+Use + New chat for the existing Bob/Copilot, Clanker/Hermes and Terminal choices.
+The profile setup pane remains a separate draft until its adapter is explicitly
+connected; ordinary creation does not write draft launch bookkeeping. New chat
+captures its source workspace/folder and preserves newer focus during agent checks.
+Inherited folders retain native home fallback; explicit folders never silently
+fall back. If inherited context changes or cannot be verified, reopen New chat
+rather than retargeting it. See `docs/conversations.md` in the source checkout for
+the draft setup and its integration/verification gates.
+The draft is title-first with read-only agent/project context and no folder controls.
+Remember model includes its dependent reasoning only; connections remember
+independently through the profile engine. A source-only UI projection renders
+supplied model/reasoning choices and connection counts/names, with names also
+available on keyboard focus. Its separate Advanced dialog edits the draft;
+Apply is temporary, Cancel discards edits, and an explicit project-default save
+uses the binding's selected fields. Model fields are opt-in for that save.
+`chat-profile-view.js` projects canonical v1 descriptions without retaining runtime
+paths/argv. Its caller keeps the original description and service identity outside
+the view DTO. Connection entries/counts now follow the canonical #34 contract:
+opaque-ID requests are not policy clearance or health; plugins are informational
+and blocked/required MCP restrictions stay locked. Advanced stages per-chat MCP
+requests without changing global configuration or depending on Remember model.
+Unavailable selections stay visible; explicit runtime-inheritance reset remains
+available when discovery fails, without silently clearing intent.
+Native UI binding remains disconnected; project-default saves require the real
+writer binding. Autopilot belongs only in Advanced and stays gated until that
+integration.
+An opt-in canonical UI bridge keeps original descriptions with their service
+outside copied views, seeds saved Remember preferences and restricts project
+saves to selected supported groups. Its shared ordering and prepare/record
+delegation are source-only; production/native dispatch remains disconnected.
+Runtime chat titles are a separate, inactive draft: eligible newly bound Copilot
+chats can cache their first subsequent useful intent title for display only.
+Native manual names always win; fallback remains neutral when origin or freshness
+is uncertain. This never automatically renames a native tab. Production activation,
+real Copilot propagation and file-backed reopen proof remain separate gates; see
+the title-policy section of `docs/conversations.md` in the source checkout.
 Launch-profile consumers use `mods/erik-conversations/profile-service.js` for
 read-only description and immutable argv preparation; dispatch remains native.
 Model metadata uses the target's installed Copilot SDK catalog protocol and
@@ -230,6 +264,10 @@ Plugin switches remain unsupported without isolated-launch proof.
 Additional MCP configuration augments configuration, never acts as an allowlist.
 Agents selects the workspace's direct tab by ID or launches it on first use.
 Pending launches are matched on workspace updates, including after reload.
+Draft launch proof (the original service and prepared snapshot) stays in RAM;
+raw snapshots, argv, executables and launch folders are never saved in its ledger.
+If reload loses that proof, confirmed creation skips both model and connection
+remembrance, applies no staged preferences and shows a warning; it never reprepares.
 An unresolved launch or missing saved tab never triggers an automatic retry.
 Saved chat means no matching live program is confirmed. Start fresh requires
 confirmation and opens a separate session without closing the old tab.
@@ -252,6 +290,8 @@ binding, never its title or current focus. Configured MCP/plugin metadata is
 not current-session effective state or connectivity: both remain unknown.
 Live changes and plugin actions are unavailable. Future-launch drafts are
 transient validation only: not saved, applied, or retained for the next launch.
+The inactive setup/editor binding is not a captured-chat launch handoff;
+combining its source with the menu does not connect or consume these drafts.
 Select an available request, then Validate; click it again to inherit. Closing
 discards the draft, including validated requests, without scheduling a launch.
 Missing identity or disconnected/stale targets require reopening the menu.
