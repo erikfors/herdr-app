@@ -229,6 +229,45 @@ test("canonical controller preserves saved and staged Remember false while nativ
   assert.deepEqual(calls, []);
 });
 
+test("canonical Retry recovers the saved preference and clears only discovery errors without losing staged false", async () => {
+  const f = canonicalProfileFixture();
+  const description = (await f.service.describeLaunchProfile({ machine: null, workspace: "s" })).value;
+  await f.service.setRememberLastSetup({ description, rememberModel: false,
+    expectedRevisions: description.state.revisions });
+  const bridge = createChatProfileBinding(f.service), calls = [], writes = f.writes;
+  const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, f.store, {
+    launchProfiles: bridge, settingsBinding: bridge,
+    knownAgents: async () => [{ key: "copilot", installed: true }],
+  });
+  f.failTarget(true);
+  ui.click("new-chat"); await ui.flush();
+  ui.input(0, "Keep the recovered draft");
+  assert.ok(ui.text.some(text => /Fictional target unavailable/.test(text)));
+  f.failTarget(false);
+  ui.click("chat-settings-retry"); await ui.flush();
+  assert.ok(ui.text.includes("☐ Remember model"));
+  assert.ok(!ui.text.some(text => /Fictional target unavailable/.test(text)));
+  assert.equal(ui.inputValue(0), "Keep the recovered draft");
+
+  ui.click("chat-remember-model"); await ui.flush();
+  ui.click("chat-remember-model"); await ui.flush();
+  const current = (await f.service.describeLaunchProfile({ machine: null, workspace: "s" })).value;
+  await f.service.setRememberLastSetup({ description: current, rememberModel: true,
+    expectedRevisions: current.state.revisions });
+  const explicitWrites = f.writes;
+  f.failTarget(true);
+  ui.click("chat-model"); await ui.flush();
+  ui.click("chat-model-option-1"); await ui.flush();
+  assert.ok(ui.text.some(text => /Fictional target unavailable/.test(text)));
+  f.failTarget(false);
+  ui.click("chat-settings-retry"); await ui.flush();
+  assert.ok(ui.text.includes("☐ Remember model"), "explicit false survives a newer saved true");
+  assert.ok(!ui.text.some(text => /Fictional target unavailable/.test(text)));
+  assert.equal(f.writes, explicitWrites);
+  assert.equal(explicitWrites, writes + 1);
+  assert.deepEqual(calls, []);
+});
+
 test("canonical editor owns accepted refreshes and filters changed or empty writable groups", async () => {
   const f = canonicalProfileFixture(), bridge = createChatProfileBinding(f.service), owners = new Set(), calls = [];
   const binding = { ...bridge, describe: (...args) => { owners.add(args[2]); return bridge.describe(...args); } };
