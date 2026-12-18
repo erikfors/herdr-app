@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 const read = path => readFileSync(new URL("../defaults/" + path, import.meta.url), "utf8");
 
 test("a core-reset address reuse between menu capture and confirmation never stops the replacement", async () => {
-  const roots = [{ terminal: "t1", machine: "", created_ms: 1 }];
+  const roots = [{ address: "t1", parent: null, created_ms: 1 }];
   const row = { address: "t1", parent: null, created_ms: 2, state: "live", status: { state: "working" } };
   const lifecycle = [];
   const calls = [], store = new Map();
@@ -44,7 +44,7 @@ for (const action of ["force", "close"]) test(`mounted menu ${action} cancellati
   const row = { address: "t1", parent: null, created_ms: 1, state: "live", status: { state: "working" } };
   const host = {
     panes: () => [{ pane: "p1", tab: "target", terminal: "t1" }],
-    terminals: () => [{ terminal: "t1", machine: "", created_ms: 1 }],
+    terminals: () => [{ address: "t1", parent: null, created_ms: 1 }],
     notify: () => {},
     exec: async (_bin, args) => {
       let value;

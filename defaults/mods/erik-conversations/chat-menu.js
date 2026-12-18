@@ -6,9 +6,8 @@ import { openTreeControl } from "./tree-panel.js";
 
 export function openChatMenu(mod, space, tab, at) {
   const roots = panes().filter(p => p.tab === tab.id && p.terminal).map(p => p.terminal);
-  const created = Object.fromEntries(terminals().filter(t => roots.includes(t.terminal)
-    && (t.machine ?? "") === (space.machine ?? "") && Number.isFinite(t.created_ms))
-    .map(t => [t.terminal, t.created_ms]));
+  const created = Object.fromEntries(terminals().filter(t => roots.includes(t.address ?? t.terminal)
+    && Number.isFinite(t.created_ms)).map(t => [t.address ?? t.terminal, t.created_ms]));
   return openOverlay({ mod, kind: "popup", width: 236, at,
     props: { chatMenu: { machine: space.machine ?? null, space: space.id, tab: tab.id,
       terminals: roots, ...(Object.keys(created).length ? { created } : {}) } } });
