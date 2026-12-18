@@ -2,6 +2,14 @@ import { createLaunchProfileService } from "./launch-profiles.js";
 import { createLaunchProfileStore, defaultFields, profileFailure } from "./launch-profile-storage.js";
 const identity = value => typeof value === "string" && value.length > 0 && value.length <= 4096 &&
   !/[\x00-\x1f\x7f]/.test(value);
+const copy = value => JSON.parse(JSON.stringify(value));
+const freeze = value => {
+  if (value && typeof value === "object") {
+    Object.values(value).forEach(freeze);
+    Object.freeze(value);
+  }
+  return value;
+};
 
 export function createStoredLaunchProfileService(host) {
   const store = createLaunchProfileStore(host);
@@ -11,7 +19,13 @@ export function createStoredLaunchProfileService(host) {
     ...(Object.hasOwn(description.draft, "connections") ? { connections: null } : {}) });
   let queue = Promise.resolve();
   const serialize = operation => request => {
-    const run = queue.then(() => operation(request)).catch(() => profileFailure("unavailable"));
+    let captured;
+    try {
+      captured = { ...request };
+      for (const key of ["fields", "reset", "expectedRevisions", "native"])
+        if (Object.hasOwn(captured, key)) captured[key] = copy(captured[key]);
+    } catch { return Promise.resolve(freeze(profileFailure("invalid-request"))); }
+    const run = queue.then(() => operation(captured)).catch(() => profileFailure("unavailable")).then(freeze);
     queue = run.then(() => undefined);
     return run;
   };
@@ -38,7 +52,7 @@ export function createStoredLaunchProfileService(host) {
     return store.save(description.target, scope, fields, reset, expectedRevisions);
   }
   async function prepareProfileLaunch(request) {
-    if (!identity(request?.attemptId)) return profileFailure("invalid-request", "attemptId");
+    if (!identity(request?.attemptId)) return freeze(profileFailure("invalid-request", "attemptId"));
     const result = await producer.prepareProfileLaunch(request);
     if (result.ok) snapshots.add(result.value.snapshot);
     return result;
@@ -60,9 +74,13 @@ export function createStoredLaunchProfileService(host) {
       return profileFailure("invalid-success", "native");
     return store.recordSuccess(snapshot, native);
   }
-  const describeLaunchProfile = request => producer.describeLaunchProfile({
-    ...request, preset: request?.preset ?? store.resolvePreset(request ?? {}),
-  });
+  const describeLaunchProfile = async request => {
+    try {
+      return await producer.describeLaunchProfile({
+        ...request, preset: request?.preset ?? store.resolvePreset(request ?? {}),
+      });
+    } catch { return freeze(profileFailure("unavailable")); }
+  };
   return { ...producer, describeLaunchProfile, prepareProfileLaunch, saveLaunchDefaults: serialize(saveLaunchDefaults),
     setRememberLastSetup: serialize(setRememberLastSetup),
     recordSuccessfulProfileLaunch: serialize(recordSuccessfulProfileLaunch) };
