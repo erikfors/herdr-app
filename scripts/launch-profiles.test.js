@@ -47,3 +47,25 @@ test("explicit model and effort are validated against the complete refreshed cat
   current = { ...many, models: [many.models[0]] };
   assert.equal((await prepare(chosen)).code, "model-unavailable");
 });
+
+test("prepare rejects stale targets, runtime changes and conflicting preset flags", async () => {
+  let now = structuredClone(target), installed = structuredClone(runtime);
+  const service = createLaunchProfileService(host({
+    captureTarget: () => structuredClone(now), readRuntime: async () => structuredClone(installed),
+  }));
+  const { value: description } = await service.describeLaunchProfile(target);
+  const prepare = draft => service.prepareProfileLaunch({ description, draft, attemptId: "a", order: 1 });
+  now.folder = "C:\\elsewhere";
+  assert.equal((await prepare(description.draft)).code, "stale-target");
+  now = structuredClone(target);
+  installed.identity = "replacement";
+  assert.equal((await prepare(description.draft)).code, "stale-runtime");
+  installed = { ...runtime, argv: ["copilot", "--mode=plan"] };
+  const changed = await service.describeLaunchProfile(target);
+  assert.equal((await service.prepareProfileLaunch({ description: changed.value,
+    draft: changed.value.draft, attemptId: "b", order: 2 })).code, "preset-conflict");
+  assert.deepEqual((await service.prepareProfileLaunch({ description: changed.value,
+    draft: { ...changed.value.draft, autopilot: null }, attemptId: "c", order: 3 })).value.argv,
+  ["copilot", "--mode=plan"]);
+});
+
