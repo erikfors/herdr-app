@@ -28,7 +28,7 @@ $oldHome = $env:HERDR_APP_HOME
 try {
     $env:HERDR_APP_HOME = [IO.Path]::Combine($ProfileRoot, 'app-home')
     $env:HERDR_PROFILE_PROOF_MODE = 'resolve'
-    $resolved = & cargo test --locked -p herdr-app launch_profile_shared_restart_proof -- --ignored --nocapture 2>&1
+    $resolved = & cargo test --locked -p herdr-app --bin herdr-app launch_profile_shared_restart_proof -- --ignored --nocapture 2>&1
     if ($LASTEXITCODE) { throw "Resolver proof failed: $resolved" }
     $match = [regex]::Match(($resolved -join "`n"), 'PROFILE_STORE_PATH=([^\r\n]+)')
     if (-not $match.Success) { throw 'Real app_dir did not report a store path.' }
@@ -44,13 +44,13 @@ try {
         Assert-OutsideGit $path
         if ($StorePathGuard) { & $StorePathGuard -Path $path }
         $env:HERDR_PROFILE_PROOF_MODE = $mode
-        & cargo test --locked -p herdr-app launch_profile_shared_restart_proof -- --ignored --nocapture
+        & cargo test --locked -p herdr-app --bin herdr-app launch_profile_shared_restart_proof -- --ignored --nocapture
         if ($LASTEXITCODE) { throw "Real shared writer failed ($mode)." }
     }
     Assert-OutsideGit $path
     if ($StorePathGuard) { & $StorePathGuard -Path $path }
     $env:HERDR_PROFILE_PROOF_MODE = 'read'
-    $reopened = & cargo test --locked -p herdr-app launch_profile_shared_restart_proof -- --ignored --nocapture 2>&1
+    $reopened = & cargo test --locked -p herdr-app --bin herdr-app launch_profile_shared_restart_proof -- --ignored --nocapture 2>&1
     if ($LASTEXITCODE) { throw "Fresh-process shared read failed: $reopened" }
     $actual = [regex]::Match(($reopened -join "`n"), 'PROFILE_PAYLOAD=([^\r\n]+)')
     if (-not $actual.Success) { throw 'Fresh-process reader did not report the payload.' }
