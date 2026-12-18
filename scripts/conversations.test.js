@@ -269,6 +269,21 @@ test("an invalid one-chat folder never falls back or writes profile or launch st
   assert.equal(store.size, 0);
 });
 
+test("a disappearing inherited folder keeps native follow and home-fallback intent instead of mandatory explicit validation", async () => {
+  const calls = [], checks = [];
+  const space = { id: "s", active: true, machine: null, folder: "/gone", tabs: [{ id: "source", active: true }] };
+  const ui = mount(null, [space], calls, new Map(), {
+    launchProfiles: profileFixture(), knownAgents: async () => [{ key: "copilot", installed: true }],
+    panes: () => [{ tab: "source", pane: "p", cwd: "/gone", focused: true }],
+    exec: async (...args) => { checks.push(args); return { code: 1 }; },
+  });
+  ui.click("new-chat"); await ui.settle();
+  await ui.click("chat-submit"); await ui.settle();
+  assert.equal(calls.filter(([cmd]) => cmd === "tab.new").length, 1);
+  assert.equal(Object.hasOwn(calls[0][1], "folder"), false);
+  assert.deepEqual(checks, []);
+});
+
 test("remember failure reports the settings error without retrying launch or using a mutated profile snapshot", async () => {
   const calls = [], received = [], store = new Map(), snapshot = { agentKey: "copilot", model: "fixture-model" };
   const space = { id: "s", active: true, machine: null, folder: "/project", tabs: [] };
