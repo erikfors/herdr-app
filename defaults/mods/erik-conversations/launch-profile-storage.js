@@ -8,7 +8,7 @@ const matches = (entry, target, workspace = false) => entry.machine === target.m
   entry.preset === target.preset && (!workspace || entry.workspace === target.workspace);
 const modelFields = ["model", "reasoning"];
 const connectionFields = ["connections"];
-export const defaultFields = [...modelFields, "autopilot", ...connectionFields];
+export const defaultFields = [...modelFields, "autopilot", ...connectionFields, "agent"];
 const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const keysOnly = (value, keys) => object(value) && Object.keys(value).every(key => keys.includes(key));
 const text = value => typeof value === "string" && value.length > 0 && value.length <= 4096 &&
@@ -22,13 +22,28 @@ const connections = value => value === null || (keysOnly(value, ["mcp", "builtin
   switches(value.mcp) && switches(value.plugins) && [null, "disabled"].includes(value.builtins));
 const model = value => value === null || (keysOnly(value, ["id", "provider"]) &&
   text(value.id) && (value.provider === null || text(value.provider)));
-const validFields = fields => keysOnly(fields, defaultFields) && Object.entries(fields).every(([key, value]) =>
+const validFields = fields => keysOnly(fields, defaultFields.filter(key => key !== "agent")) &&
+  Object.entries(fields).every(([key, value]) =>
   key === "model" ? model(value) : key === "reasoning" ? value === null || text(value) :
     key === "autopilot" ? [null, true, false].includes(value) : connections(value));
 function validRecord(record) {
-  if (!keysOnly(record, ["schema", "revision", "apps", "workspaces"]) ||
+  if (!keysOnly(record, ["schema", "revision", "apps", "workspaces", "agents"]) ||
       record.schema !== 1 || !natural(record.revision) ||
       !Array.isArray(record.apps) || !Array.isArray(record.workspaces)) return false;
+  if (record.agents !== undefined) {
+    if (!Array.isArray(record.agents)) return false;
+    const seen = new Set();
+    for (const entry of record.agents) {
+      if (!keysOnly(entry, ["machine", "workspace", "agent", "revision"]) ||
+          !(entry.machine === null || text(entry.machine)) ||
+          !(entry.workspace === null || text(entry.workspace)) ||
+          !(entry.agent === undefined || entry.agent === null || text(entry.agent)) ||
+          !natural(entry.revision) || entry.revision > record.revision) return false;
+      const key = JSON.stringify([entry.machine, entry.workspace]);
+      if (seen.has(key)) return false;
+      seen.add(key);
+    }
+  }
   for (const [entries, workspace] of [[record.apps, false], [record.workspaces, true]]) {
     const seen = new Set();
     for (const entry of entries) {
@@ -84,6 +99,9 @@ export function createLaunchProfileStore(host) {
       }
       for (const key of Object.keys(rev)) rev[key] = Math.max(rev[key], layer?.revisions?.[key] ?? 0);
     }
+    const selection = agentFor(record, target);
+    rev.intentDefaults = Math.max(rev.intentDefaults, selection.revision);
+    provenance.agent = selection.agent === target.preset ? selection.provenance : "draft";
     const remembered = { model: { status: "missing" }, connections: { status: "missing" } };
     if (workspace?.modelSeed && workspace.rememberModel !== false &&
         workspace.modelSeed.defaults === rev.modelDefaults) {
@@ -104,6 +122,20 @@ export function createLaunchProfileStore(host) {
     const { status, record } = load();
     return stateFor(record ?? empty(), target, status);
   }
+  function agentFor(record, target) {
+    let agent = "copilot", provenance = "default", revision = 0;
+    for (const workspace of [null, target.workspace]) {
+      const entry = (record.agents ?? []).find(item => item.machine === (target.machine ?? null) &&
+        item.workspace === workspace);
+      revision = Math.max(revision, entry?.revision ?? 0);
+      if (entry && Object.hasOwn(entry, "agent")) {
+        agent = entry.agent ?? "copilot";
+        provenance = workspace === null ? "app" : "workspace";
+      }
+    }
+    return { agent, provenance, revision };
+  }
+  function resolvePreset(target) { return agentFor(load().record ?? empty(), target).agent; }
   function defaultsAfter(target, scope, fields, reset) {
     const record = load().record ?? empty();
     const app = copy(record.apps.find(entry => matches(entry, target))?.fields ?? {});
@@ -140,8 +172,20 @@ export function createLaunchProfileStore(host) {
     return update(target, expected, record => {
       const entry = entryFor(record, target, scope);
       record.revision++;
-      for (const key of reset) delete entry.fields[key];
-      Object.assign(entry.fields, copy(fields));
+      for (const key of reset) if (key !== "agent") delete entry.fields[key];
+      for (const [key, value] of Object.entries(fields)) if (key !== "agent") entry.fields[key] = copy(value);
+      if (Object.hasOwn(fields, "agent") || reset.includes("agent")) {
+        record.agents ??= [];
+        const workspace = scope === "app" ? null : target.workspace;
+        let selector = record.agents.find(item => item.machine === target.machine && item.workspace === workspace);
+        if (!selector) {
+          selector = { machine: target.machine, workspace };
+          record.agents.push(selector);
+        }
+        selector.revision = record.revision;
+        if (Object.hasOwn(fields, "agent")) selector.agent = fields.agent;
+        else delete selector.agent;
+      }
       const changed = [...Object.keys(fields), ...reset];
       if (changed.some(key => modelFields.includes(key))) entry.revisions.modelDefaults = record.revision;
       if (changed.some(key => connectionFields.includes(key))) entry.revisions.connectionDefaults = record.revision;
@@ -197,5 +241,5 @@ export function createLaunchProfileStore(host) {
       return { status: "recorded", model, connections: connectionStatus };
     });
   }
-  return { readState, defaultsAfter, save, setRemember, recordSuccess };
+  return { readState, resolvePreset, defaultsAfter, save, setRemember, recordSuccess };
 }

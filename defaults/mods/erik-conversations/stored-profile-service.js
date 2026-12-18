@@ -22,6 +22,12 @@ export function createStoredLaunchProfileService(host) {
         reset.some(key => Object.hasOwn(fields, key)) || !expectedRevisions)
       return profileFailure("invalid-request");
     const draft = { ...inherited(description), ...fields };
+    if (Object.hasOwn(fields, "agent")) {
+      if (!(fields.agent === null || identity(fields.agent)) ||
+          (fields.agent ?? "copilot") !== description.target.preset)
+        return profileFailure("invalid-request", "agent");
+      delete draft.agent;
+    }
     if ([...Object.keys(fields), ...reset].some(key => ["model", "reasoning"].includes(key))) {
       const defaults = store.defaultsAfter(description.target, scope, fields, reset);
       draft.model = defaults.model ?? null;
@@ -54,7 +60,10 @@ export function createStoredLaunchProfileService(host) {
       return profileFailure("invalid-success", "native");
     return store.recordSuccess(snapshot, native);
   }
-  return { ...producer, prepareProfileLaunch, saveLaunchDefaults: serialize(saveLaunchDefaults),
+  const describeLaunchProfile = request => producer.describeLaunchProfile({
+    ...request, preset: request?.preset ?? store.resolvePreset(request ?? {}),
+  });
+  return { ...producer, describeLaunchProfile, prepareProfileLaunch, saveLaunchDefaults: serialize(saveLaunchDefaults),
     setRememberLastSetup: serialize(setRememberLastSetup),
     recordSuccessfulProfileLaunch: serialize(recordSuccessfulProfileLaunch) };
 }
