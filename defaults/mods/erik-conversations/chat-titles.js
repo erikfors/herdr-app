@@ -78,11 +78,11 @@ export function reconcileChatTitles() {
       }
       if (!source) continue;
       if (source.pane !== receipt.pane || source.terminal !== receipt.terminal || source.pid !== receipt.pid) {
-        setShared(key, { ...receipt, retired: true });
+        if (observations.has(key)) setShared(key, { ...receipt, retired: true });
         observations.delete(key);
         continue;
       }
-      if (receipt.title) continue;
+      if (receipt.title) { observations.set(key, source.title); continue; }
       const previous = observations.get(key);
       observations.set(key, source.title);
       const title = usefulTitle(source.title, source);
