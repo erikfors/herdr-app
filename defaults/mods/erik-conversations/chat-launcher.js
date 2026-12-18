@@ -6,7 +6,7 @@ import { describeLegacyChatProfile } from "./chat-profile-binding.js";
 import { formatProfileError } from "./profile-helpers.js";
 
 let profileAdapter = null;
-let nativeDispatch = false;
+let dispatchNativeProfiles = false;
 let advancedSettingsOpener = null;
 const launchObservers = new Set();
 
@@ -15,7 +15,7 @@ export function registerChatLaunchObserver(listener) { launchObservers.add(liste
 // The profile lane installs its implemented adapter here; no local substitute.
 export function configureChatLauncher(adapter, options = {}) {
   profileAdapter = adapter;
-  nativeDispatch = options.nativeDispatch === true;
+  dispatchNativeProfiles = options.nativeDispatch === true;
   advancedSettingsOpener = typeof options.openAdvancedSettings === "function" ? options.openAdvancedSettings : null;
   configureChatSettings(options.settingsBinding);
 }
@@ -216,7 +216,7 @@ export class ChatLauncher {
     this.source = this.captured.source;
     this.workspaceName = space.name ?? space.id;
     this.adapter = profileAdapter;
-    this.nativeDispatch = nativeDispatch;
+    this.nativeDispatch = dispatchNativeProfiles;
     this.advancedSettingsOpener = advancedSettingsOpener;
     this.title = InputState.new({ value: "", placeholder: "Optional chat title" });
     this.agentKey = "copilot";
