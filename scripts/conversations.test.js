@@ -349,6 +349,199 @@ test("model-only Remember defaults on independently of the obsolete whole-profil
   assert.equal(store.size, 0);
 });
 
+test("settings projection renders supplied model choices and compatible reasoning without writing or launching", async () => {
+  const calls = [], store = new Map(), edits = [];
+  const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, store, {
+    launchProfiles: profileFixture(),
+    settingsBinding: {
+      describe: async (_captured, draft) => {
+        edits.push(structuredClone(draft));
+        return {
+          model: { value: draft.model ?? "fictional-a", label: "Fictional A", state: "ready",
+            options: [{ id: "fictional-a", label: "Fictional A" }, { id: "fictional-b", label: "Fictional B" }] },
+          reasoning: { value: "standard", label: "Standard", state: "ready",
+            options: [{ id: "standard", label: "Standard" }] },
+          connections: { mcp: { state: "unknown", message: "Discovery unavailable" },
+            plugins: { state: "ready", items: [{ id: "p", name: "Fictional plugin", selected: true }] } },
+        };
+      },
+    },
+    knownAgents: async () => [{ key: "copilot", name: "Copilot", installed: true }],
+  });
+  ui.click("new-chat"); await ui.settle();
+  assert.ok(ui.text.includes("Model: Fictional A"));
+  ui.click("chat-model"); await ui.settle();
+  ui.click("chat-model-option-1"); await ui.settle();
+  assert.equal(edits.at(-1).model, "fictional-b");
+  assert.ok(ui.text.includes("MCPs: unknown"));
+  assert.ok(ui.text.includes("Plugins: 1 selected"));
+  assert.ok(ui.tips.some(t => t.includes("Fictional plugin")));
+  assert.ok(!ui.visibleText.includes("Fictional plugin"));
+  ui.focus("chat-summary-plugins"); await ui.settle();
+  assert.ok(ui.visibleText.includes("Fictional plugin"));
+  ui.click("chat-remember-model"); await ui.settle();
+  await ui.click("chat-submit"); await ui.settle();
+  assert.ok(ui.text.includes("Settings launch integration pending. No chat was started."));
+  assert.deepEqual(calls, []);
+  assert.equal(store.size, 0);
+});
+
+test("separate Advanced editor cancels draft edits but preserves a deliberate project-default save", async () => {
+  const calls = [], saves = [];
+  const space = { id: "s", active: true, machine: null, tabs: [] };
+  const ui = mount(null, [space], calls, new Map(), {
+    launchProfiles: profileFixture(),
+    settingsBinding: {
+      describe: async (_captured, edits) => ({
+        agent: { value: "copilot", label: "Copilot" },
+        autopilot: { supported: true, value: edits.autopilot ?? true },
+      }),
+      saveProjectDefaults: async (captured, edits, fields) => {
+        saves.push({ context: captured.context, edits, fields });
+        return { ok: true };
+      },
+    },
+    knownAgents: async () => [{ key: "copilot", name: "Copilot", installed: true }],
+  });
+  ui.click("new-chat"); await ui.settle();
+  ui.click("chat-advanced-settings");
+  assert.equal(calls.at(-1).kind, "dialog");
+  const editor = ui.openOverlay(); await editor.settle();
+  assert.ok(editor.text.includes("☑ Autopilot: On"));
+  editor.click("advanced-autopilot"); await editor.settle();
+  await editor.click("advanced-save"); await editor.settle();
+  assert.deepEqual(saves, [{
+    context: { machine: null, workspaceId: "s" },
+    edits: { rememberModel: true, autopilot: false },
+    fields: ["agent", "autopilot", "connections"],
+  }]);
+  editor.click("advanced-cancel"); await ui.settle();
+  ui.click("chat-advanced-settings");
+  const reopened = ui.openOverlay(); await reopened.settle();
+  assert.ok(reopened.text.includes("☑ Autopilot: On"));
+  reopened.click("advanced-cancel");
+  ui.click("chat-cancel");
+  assert.equal(saves.length, 1);
+  assert.ok(!calls.some(call => Array.isArray(call) && call[0] === "tab.new"));
+});
+
+test("Advanced project Apply recaptures only the explicit project and does not follow focus", async () => {
+  const calls = [], descriptions = [];
+  const a = { id: "a", name: "Alpha", machine: null, active: true, tabs: [{ id: "a-source", active: true }] };
+  const b = { id: "b", name: "Beta", machine: "remote", active: false, tabs: [{ id: "b-source", active: true }] };
+  const ui = mount(null, [a, b], calls, new Map(), {
+    launchProfiles: profileFixture(),
+    settingsBinding: { describe: async (captured, edits) => {
+      descriptions.push({ captured, edits: structuredClone(edits) });
+      return { agent: { value: edits.agent ?? "copilot", label: edits.agent ?? "Copilot" },
+        autopilot: { supported: true, value: true } };
+    } },
+    knownAgents: async ({ on }) => [{ key: on === "remote" ? "other" : "copilot", installed: true }],
+    machines: () => [{ name: null, layout: "ready" }, { name: "remote", layout: "ready" }],
+  });
+  ui.click("new-chat"); await ui.settle();
+  a.active = false; b.active = true; await ui.settle();
+  assert.ok(ui.text.includes("Project: Alpha"));
+  ui.click("chat-advanced-settings");
+  const editor = ui.openOverlay(); await editor.settle();
+  editor.click("advanced-project"); await editor.settle();
+  editor.click("advanced-project-option-1"); await editor.settle();
+  assert.deepEqual(descriptions.at(-1).captured.context, { machine: "remote", workspaceId: "b" });
+  assert.equal(descriptions.at(-1).captured.source, "b-source");
+  editor.click("advanced-agent"); await editor.settle();
+  assert.ok(editor.text.includes("Terminal"));
+  editor.click("advanced-agent-option-0"); await editor.settle();
+  editor.click("advanced-apply"); await ui.settle();
+  assert.ok(ui.text.includes("Project: Beta"));
+  assert.ok(ui.text.includes("Agent: other"));
+  assert.ok(!ui.text.some(text => /folder|directory/i.test(text)));
+  assert.ok(!calls.some(call => Array.isArray(call)));
+});
+
+test("unknown connection selections and unsupported controls remain warnings with optional details closed", async () => {
+  const calls = [];
+  const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, new Map(), {
+    launchProfiles: profileFixture(),
+    settingsBinding: { describe: async () => ({
+      model: { state: "discovery-failed" },
+      autopilot: { supported: false, message: "Autopilot unsupported for this engine." },
+      connections: { mcp: { state: "ready", items: [{ id: "u", name: "Undetermined MCP", selected: null }] },
+        plugins: { state: "ready", items: [{
+          id: "restricted", name: "Restricted plugin", selected: true, editable: false, status: "restart-required",
+        }] } },
+    }) },
+    knownAgents: async () => [{ key: "copilot", installed: true }],
+  });
+  ui.click("new-chat"); await ui.settle();
+  assert.ok(ui.text.includes("MCPs: unknown"));
+  assert.ok(ui.text.includes("Model: discovery-failed"));
+  ui.click("chat-advanced-settings");
+  const editor = ui.openOverlay(); await editor.settle();
+  assert.ok(editor.text.includes("Autopilot unsupported for this engine."));
+  assert.ok(editor.text.includes("Restricted plugin: restart-required"));
+  assert.ok(!editor.has("advanced-plugins-restricted"));
+});
+
+test("failed settings discovery keeps edits and offers a read-only retry without launching", async () => {
+  const calls = [];
+  let attempts = 0;
+  const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, new Map(), {
+    launchProfiles: profileFixture(),
+    settingsBinding: { describe: async () => {
+      if (++attempts === 1) throw new Error("Metadata unavailable. Retry discovery.");
+      return { model: { state: "ready", value: "fixture", label: "Recovered model",
+        options: [{ id: "fixture", label: "Recovered model" }] } };
+    } },
+    knownAgents: async () => [{ key: "copilot", installed: true }],
+  });
+  ui.click("new-chat"); await ui.settle();
+  ui.input(0, "Keep this title");
+  assert.ok(ui.text.includes("Metadata unavailable. Retry discovery."));
+  ui.click("chat-settings-retry"); await ui.settle();
+  assert.ok(ui.text.includes("Model: Recovered model"));
+  assert.equal(ui.inputValue(0), "Keep this title");
+  assert.deepEqual(calls, []);
+});
+
+test("Advanced Apply invalidates the owning setup snapshot without a forced parent render", async () => {
+  const calls = [];
+  const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, new Map(), {
+    launchProfiles: profileFixture(),
+    settingsBinding: { describe: async (_captured, edits) => ({
+      agent: { value: edits.agent ?? "copilot", label: edits.agent === "shell" ? "Terminal" : "Copilot" },
+    }) },
+    knownAgents: async () => [{ key: "copilot", name: "Copilot", installed: true }],
+  });
+  ui.click("new-chat"); await ui.flush();
+  assert.ok(ui.text.includes("Agent: Copilot"));
+  ui.click("chat-advanced-settings");
+  const editor = ui.openOverlay(); await editor.flush();
+  editor.click("advanced-agent"); await editor.flush();
+  editor.click("advanced-agent-option-1"); await editor.flush();
+  editor.click("advanced-apply"); await ui.flush();
+  assert.ok(ui.text.includes("Agent: Terminal"));
+});
+
+test("keyboard focus discloses connection names in the existing snapshot without a forced render", async () => {
+  const calls = [];
+  const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, new Map(), {
+    launchProfiles: profileFixture(),
+    settingsBinding: { describe: async () => ({
+      connections: { mcp: { state: "ready", items: [{ id: "f", name: "Focus-only MCP", selected: true }] } },
+    }) },
+    knownAgents: async () => [{ key: "copilot", installed: true }],
+  });
+  ui.click("new-chat"); await ui.flush();
+  assert.ok(!ui.visibleText.includes("Focus-only MCP"));
+  const renders = ui.renderCount;
+  ui.focus("chat-summary-mcp"); await ui.flush();
+  assert.ok(ui.visibleText.includes("Focus-only MCP"));
+  assert.equal(ui.renderCount, renders);
+  ui.focus("chat-summary-plugins"); await ui.flush();
+  assert.ok(!ui.visibleText.includes("Focus-only MCP"));
+  assert.equal(ui.renderCount, renders);
+});
+
 test("main setup keeps a connection summary with honest unavailable counts and hover names gate, not inline tools", async () => {
   const calls = [], remembered = [], store = new Map();
   const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, store, {
@@ -1242,26 +1435,65 @@ test("runtime title: production remains dormant without explicit title and profi
 
 function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "erik-conversations", transform = source => source) {
   const events = new Map();
+  const handles = new Map();
+  const overlayViews = overrides.overlayViews ?? new Map();
+  const runtimeHost = overrides.runtimeHost ?? {};
+  const nativeNodes = new WeakMap();
   const text = [], tips = [], inputs = [];
-  let view, stopped = 0;
+  let view, stopped = 0, dirty = false, snapshot, renderCount = 0;
   function element() {
-    let id;
+    let id, checked = false;
+    const node = { children: [], height: null, clips: false, focusHeight: undefined, handle: null };
     const el = new Proxy({}, { get: (_, key) => (...args) => {
       if (key === "id") id = args[0];
       if (key === "on_click") events.set(id, args[0]);
+      if (key === "checked") checked = args[0];
+      if (key === "on_change") events.set(id, (_event, cx) => args[0](!checked, cx));
       if (key === "on_mouse_down" && args[0] === "right") events.set(`right:${id}`, args[1]);
       if (key === "on_key_down") events.set(`key:${id}`, args[0]);
+      if (key === "track_focus") { handles.set(id, args[0]); node.handle = args[0]; }
+      if (key === "h") node.height = args[0];
+      if (key === "h_auto") node.height = null;
+      if (key === "overflow_hidden") node.clips = true;
+      if (key === "focus") {
+        const style = new Proxy({}, { get: (_, method) => (...values) => {
+          if (method === "h") node.focusHeight = values[0];
+          if (method === "h_auto") node.focusHeight = null;
+          return style;
+        } });
+        args[0](style);
+      }
       if (key === "tooltip") tips.push(args[0]);
       if (key === "child" && typeof args[0] === "string") text.push(args[0]);
+      if (key === "child") node.children.push(args[0]);
+      if (key === "children") node.children.push(...args[0]);
       if (key === "when" && args[0]) args[1](el);
       return el;
     } });
+    nativeNodes.set(el, node);
     return el;
+  }
+  // Evaluate the retained snapshot's supported height/focus clipping, not a
+  // script re-render. Native visual/layout proof remains a separate gate.
+  function materialized(value) {
+    if (typeof value === "string") return { text: [value], height: 16 };
+    const node = value && nativeNodes.get(value);
+    if (!node) return { text: [], height: 0 };
+    const height = node.handle?.is_focused() && node.focusHeight !== undefined ? node.focusHeight : node.height;
+    const limit = node.clips && typeof height === "number" ? height : Infinity;
+    const visible = [];
+    let used = 0;
+    for (const child of node.children) {
+      const content = materialized(child);
+      if (used + content.height <= limit) visible.push(...content.text);
+      used += content.height;
+    }
+    return { text: visible, height: typeof height === "number" ? height : used };
   }
   let submit;
   const host = {
-    openOverlay: options => calls.push(options), closeOverlay() { view?.close?.(); },
-    Input: { new: element }, InputState: { new: ({ value = "" } = {}) => {
+    openOverlay: options => calls.push(options), closeOverlay(id) { (overlayViews.get(id) ?? view)?.close?.(); },
+    Input: { new: (...args) => runtimeHost.element(...args) }, InputState: { new: ({ value = "" } = {}) => {
       const input = {
         focus() {}, release() {}, value: () => value, set_value: v => { value = v; },
         on(key, fn) { if (key === "submit") submit = fn; },
@@ -1269,7 +1501,9 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
       inputs.push(input);
       return input;
     } },
-    View: class {}, div: element, svg: element, v_flex: element, h_flex: element,
+    Checkbox: { new: id => runtimeHost.element().id(id) },
+    View: class {}, div: (...args) => runtimeHost.element(...args), svg: (...args) => runtimeHost.element(...args),
+    v_flex: (...args) => runtimeHost.element(...args), h_flex: (...args) => runtimeHost.element(...args),
     props: () => props, spaces: () => spaces, panes: () => [], focused: () => null,
     terminals: () => [], agents: () => [], knownAgents: async () => [],
     machines: () => [{ name: null, layout: "ready" }], theme: () => ({}),
@@ -1279,38 +1513,62 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     run: (...args) => { calls.push(args); return null; },
     ...overrides,
   };
-  if (mod === "erik-conversations") {
-    for (const file of ["workspace-actions.js", "chat-launcher.js", "chat-titles.js"]) {
+  const moduleExports = overrides.moduleExports ?? {};
+  if (mod === "erik-conversations" && !overrides.moduleExports) {
+    for (const file of ["workspace-actions.js", "chat-settings.js", "chat-launcher.js", "chat-titles.js"]) {
       const module = read(`mods/erik-conversations/${file}`);
       const names = [...module.matchAll(/^export (?:async )?(?:const|function|class) (\w+)/gm)].map(m => m[1]);
       const src = module.replace(/^import .*;$/gm, "").replace(/^export /gm, "") + `\nreturn { ${names.join(", ")} };`;
-      Object.assign(host, new Function(...Object.keys(host), src)(...Object.values(host)));
+      const exports = new Function(...Object.keys(host), src)(...Object.values(host));
+      Object.assign(host, exports);
+      Object.assign(moduleExports, exports);
     }
     if (overrides.launchProfiles) host.configureChatLauncher(overrides.launchProfiles, {
       openAdvancedSettings: overrides.openAdvancedSettings,
+      settingsBinding: overrides.settingsBinding,
     });
     if (overrides.chatTitles) host.configureChatTitles(true);
   }
+  Object.assign(host, moduleExports);
   const src = transform(read(`mods/${mod}/main.js`)).replace(/^import .*;$/gm, "").replace("export default class", "return class");
   const Mod = new Function(...Object.keys(host), src)(...Object.values(host));
   view = new Mod();
+  if (props?.overlay) overlayViews.set(props.overlay, view);
   const tasks = [], timers = [];
-  const cx = { notify() {}, stop_propagation() { stopped++; }, focus_handle: () => ({ focus() {} }),
+  let focusedHandle;
+  const cx = { notify() { dirty = true; }, stop_propagation() { stopped++; }, focus_handle: () => {
+    const handle = { focus() { focusedHandle = handle; }, is_focused: () => focusedHandle === handle };
+    return handle;
+  },
     timer: { every() {}, after(ms, fn) { timers.push(fn); } }, spawn(fn) {
     const task = fn(cx);
     tasks.push(task);
     return task;
   } };
+  runtimeHost.element = element;
   view.init?.(props, cx);
-  view.render(cx);
-  return { text, tips, get inputCount() { return inputs.length; }, get stopped() { return stopped; }, has: id => events.has(id), async settle() {
-    tips.length = 0;
+  snapshot = view.render(cx); ++renderCount;
+  dirty = false;
+  async function flush(force = false) {
     while (tasks.length) await Promise.all(tasks.splice(0));
     for (const fn of timers.splice(0)) fn(cx);
+    if (!force && !dirty) return;
+    dirty = false;
+    tips.length = 0;
     text.length = 0;
     events.clear();
-    view.render(cx);
+    runtimeHost.element = element;
+    snapshot = view.render(cx); ++renderCount;
+  }
+  return { text, tips, get visibleText() { return materialized(snapshot).text; }, get renderCount() { return renderCount; },
+  get inputCount() { return inputs.length; }, get stopped() { return stopped; }, has: id => events.has(id),
+  settle: () => flush(true), flush: () => flush(), openOverlay() {
+    const options = calls.at(-1);
+    return mount({ ...options.props, overlay: `overlay-${calls.length}` }, spaces, calls, store,
+      { ...overrides, moduleExports, overlayViews, runtimeHost }, mod);
   }, input(index, value) { inputs[index].set_value(value); },
+  inputValue(index) { return inputs[index].value(); },
+  focus(id) { assert.ok(handles.has(id), `missing focus target ${id}`); handles.get(id).focus(); },
   submit(name) { inputs[0].set_value(name); submit({}, cx); },
   right(id, event) { return this.click(`right:${id}`, event); }, click: (id, event = {}) => {
     assert.ok(events.has(id), `missing ${id}`);

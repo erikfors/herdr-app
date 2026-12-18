@@ -4,6 +4,7 @@ import { props, spaces, panes, machines, agents, terminals, theme, run, notify, 
 import { WorkspacePanel, workspaceHidden, workspaceRoot, workspaceLaunchFolder, reconcileWorkspaceLaunches, openWorkspacePanel, setWorkspaceHidden } from "./workspace-actions.js";
 import { ChatLauncher, reconcileChatLaunches, hasLaunchProfileAdapter, captureChatLaunchContext, chatLaunchFolderArgs, chatLaunchFocus } from "./chat-launcher.js";
 import { reconcileChatTitles, chatDisplayTitle } from "./chat-titles.js";
+import { ChatSettingsEditor } from "./chat-settings.js";
 
 const workspaceMod = { mod: "erik-conversations" };
 const colors = () => /** @type {Record<string, `#${string}`>} */ (theme());
@@ -313,6 +314,10 @@ export default class Conversations extends View {
   init(_props, cx) {
     this.expanded = new Set();
     const p = props();
+    if (p?.chatSettings) {
+      this.chatSettingsEditor = new ChatSettingsEditor(p, cx);
+      return;
+    }
     if (p?.workspaceAction) {
       this.workspacePanel = new WorkspacePanel(p, cx, workspaceMod.mod);
       return;
@@ -324,7 +329,7 @@ export default class Conversations extends View {
     }
   }
 
-  close() { this.workspacePanel?.close(); this.chatLauncher?.close(); }
+  close() { this.workspacePanel?.close(); this.chatLauncher?.close(); this.chatSettingsEditor?.close(); }
 
   availableShortcuts(space, cx) {
     return cx.spawn(async cx => {
@@ -436,6 +441,7 @@ export default class Conversations extends View {
   }
 
   render(cx) {
+    if (this.chatSettingsEditor) return this.chatSettingsEditor.render(cx);
     reconcileChatLaunches(cx);
     reconcileChatTitles();
     this.chatLauncher?.reconcile(cx);
