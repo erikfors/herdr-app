@@ -34,8 +34,15 @@ export function createLaunchProfileStore(host) {
       }
       for (const key of Object.keys(rev)) rev[key] = Math.max(rev[key], layer?.revisions?.[key] ?? 0);
     }
+    const remembered = { model: { status: "missing" }, connections: { status: "missing" } };
+    if (workspace?.modelSeed && workspace.rememberModel !== false &&
+        workspace.modelSeed.defaults === rev.modelDefaults) {
+      Object.assign(draft, copy(workspace.modelSeed.intent));
+      for (const key of modelFields) provenance[key] = "remembered";
+      remembered.model = { status: "ready" };
+    }
     return { status, revisions: rev, rememberModel: workspace?.rememberModel ?? true,
-      draft, provenance, remembered: { model: { status: "missing" }, connections: { status: "missing" } } };
+      draft, provenance, remembered };
   }
   function readState(target) {
     const { status, record } = load();
@@ -77,5 +84,27 @@ export function createLaunchProfileStore(host) {
       return { status: "saved" };
     });
   }
-  return { readState, save };
+  function setRemember(target, rememberModel, expected) {
+    return update(target, expected, record => {
+      const entry = entryFor(record, target, "workspace");
+      entry.rememberModel = rememberModel;
+      delete entry.modelSeed;
+      entry.revisions.modelPreference = ++record.revision;
+      return { status: "saved" };
+    });
+  }
+  function recordSuccess(snapshot, native) {
+    return update(snapshot.target, snapshot.revisions, record => {
+      const entry = entryFor(record, snapshot.target, "workspace");
+      entry.rememberModel = snapshot.rememberModel;
+      if (snapshot.rememberModel) {
+        entry.modelSeed = { defaults: snapshot.revisions.modelDefaults,
+          intent: { model: copy(snapshot.intent.model), reasoning: snapshot.intent.reasoning } };
+      } else {
+        delete entry.modelSeed;
+      }
+      return { status: "recorded", model: "recorded", connections: "unsupported" };
+    });
+  }
+  return { readState, save, setRemember, recordSuccess };
 }

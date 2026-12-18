@@ -4,6 +4,7 @@ import { createLaunchProfileStore, defaultFields, profileFailure } from "./launc
 export function createStoredLaunchProfileService(host) {
   const store = createLaunchProfileStore(host);
   const producer = createLaunchProfileService({ ...host, readState: store.readState });
+  const snapshots = new WeakSet();
   let queue = Promise.resolve();
   const serialize = operation => request => {
     const run = queue.then(() => operation(request)).catch(() => profileFailure("unavailable"));
@@ -21,5 +22,28 @@ export function createStoredLaunchProfileService(host) {
     if (!checked.ok) return checked;
     return store.save(description.target, scope, fields, reset, expectedRevisions);
   }
-  return { ...producer, saveLaunchDefaults: serialize(saveLaunchDefaults) };
+  async function prepareProfileLaunch(request) {
+    const result = await producer.prepareProfileLaunch(request);
+    if (result.ok) snapshots.add(result.value.snapshot);
+    return result;
+  }
+  async function setRememberLastSetup({ description, rememberModel, expectedRevisions }) {
+    if (!description || typeof rememberModel !== "boolean" || !expectedRevisions)
+      return profileFailure("invalid-request", "rememberModel");
+    const checked = await producer.prepareProfileLaunch({ description, draft: description.draft,
+      attemptId: "validate-preference", order: 1 });
+    if (!checked.ok) return checked;
+    return store.setRemember(description.target, rememberModel, expectedRevisions);
+  }
+  function recordSuccessfulProfileLaunch({ snapshot, native }) {
+    if (!snapshots.has(snapshot) || native?.source !== "native-reconciliation" ||
+        native.status !== "created" || native.attemptId !== snapshot.attemptId ||
+        native.machine !== snapshot.target.machine || native.workspace !== snapshot.target.workspace ||
+        typeof native.tabId !== "string" || !native.tabId)
+      return profileFailure("invalid-success", "native");
+    return store.recordSuccess(snapshot, native);
+  }
+  return { ...producer, prepareProfileLaunch, saveLaunchDefaults: serialize(saveLaunchDefaults),
+    setRememberLastSetup: serialize(setRememberLastSetup),
+    recordSuccessfulProfileLaunch: serialize(recordSuccessfulProfileLaunch) };
 }
