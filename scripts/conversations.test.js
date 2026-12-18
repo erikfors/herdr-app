@@ -174,6 +174,65 @@ test("v1 connection presentation separates requested opaque-ID intent from confi
   assert.deepEqual(calls, []);
 });
 
+test("v1 Advanced stages canonical per-chat requests while policy restrictions and plugins remain locked", async () => {
+  const description = v1ConnectionsDescription();
+  description.capabilities.mcp.entries.push(
+    { id: "opaque-blocked", name: "Blocked MCP", source: "user", enabled: false, restriction: "blocked",
+      availability: "detected", connectivity: "unknown", control: "launch-only", actions: { enable: false, disable: false } },
+    { id: "opaque-required", name: "Required MCP", source: "workspace", enabled: true, restriction: "required",
+      availability: "detected", connectivity: "unknown", control: "launch-only", actions: { enable: false, disable: false } });
+  description.capabilities.mcp.counts = { detected: 5, configuredEnabled: 2, configuredDisabled: 2, unknown: 1, healthy: null };
+  const before = structuredClone(description), edits = [], calls = [], store = new Map();
+  const ui = mount(null, [{ id: "work", machine: "fictional", active: true, tabs: [] }], calls, store, {
+    launchProfiles: profileFixture(),
+    settingsBinding: { describe: async (_captured, draft) => {
+      edits.push(structuredClone(draft));
+      return projectChatProfile(description, { rememberModel: draft.rememberModel,
+        draft: { ...description.draft, ...(Object.hasOwn(draft, "connections") ? { connections: draft.connections } : {}) } });
+    } },
+    knownAgents: async () => [{ key: "copilot", installed: true }],
+    machines: () => [{ name: "fictional", layout: "ready" }],
+  });
+  ui.click("new-chat"); await ui.flush();
+  ui.click("chat-remember-model");
+  ui.click("chat-advanced-settings");
+  const editor = ui.openOverlay(); await editor.flush();
+  assert.ok(editor.text.some(text => /Blocked MCP.*policy blocked/i.test(text)));
+  assert.ok(editor.text.some(text => /Required MCP.*policy required/i.test(text)));
+  editor.click("advanced-connections"); await editor.flush();
+  const unchanged = edits.length;
+  for (const id of ["advanced-mcp-opaque-blocked", "advanced-mcp-opaque-required", "advanced-plugins-opaque-addon"]) {
+    editor.click(id); await editor.flush();
+  }
+  assert.equal(edits.length, unchanged);
+  editor.click("advanced-mcp-opaque-disabled"); await editor.flush();
+  assert.ok(editor.text.some(text => /Request enable.*policy unverified/i.test(text)));
+  editor.click("advanced-mcp-opaque-disabled-option-1"); await editor.flush();
+  assert.deepEqual(edits.at(-1).connections, { mcp: { enabled: ["opaque-disabled"], disabled: [] },
+    builtins: null, plugins: { enabled: [], disabled: [] } });
+  assert.equal(edits.at(-1).rememberModel, false, "connection requests do not depend on Remember model");
+  editor.click("advanced-builtins"); await editor.flush();
+  editor.click("advanced-builtins-option-1"); await editor.flush();
+  assert.deepEqual(edits.at(-1).connections, { mcp: { enabled: ["opaque-disabled"], disabled: [] },
+    builtins: "disabled", plugins: { enabled: [], disabled: [] } });
+  const afterBuiltins = edits.length;
+  editor.click("advanced-mcp-opaque-builtin"); await editor.flush();
+  editor.click("advanced-mcp-opaque-builtin-option-1"); await editor.flush();
+  assert.equal(edits.length, afterBuiltins, "cannot request a builtin enable while disabling builtins");
+  editor.click("advanced-mcp-opaque-user"); await editor.flush();
+  editor.click("advanced-mcp-opaque-user-option-1"); await editor.flush();
+  assert.equal(edits.length, afterBuiltins, "already-enabled configured rows do not advertise enable");
+  editor.click("advanced-mcp-opaque-user-option-2"); await editor.flush();
+  assert.deepEqual(edits.at(-1).connections.mcp.disabled, ["opaque-user"]);
+  editor.click("advanced-apply"); await ui.flush();
+  assert.ok(ui.text.includes("MCPs: 2 selected · 5 detected"));
+  assert.ok(ui.text.some(text => /policy unverified/i.test(text)));
+  assert.deepEqual(description, before);
+  assert.ok(!JSON.stringify(edits).includes("Disabled MCP"));
+  assert.deepEqual(calls.filter(Array.isArray), []);
+  assert.equal(store.size, 0);
+});
+
 test("v1 presentation projects every supplied model and staged effort without exposing native context", () => {
   const description = v1ProfileDescription();
   const before = structuredClone(description);
