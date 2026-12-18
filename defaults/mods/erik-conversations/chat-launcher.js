@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
-import { spaces, panes, machines, knownAgents, run, theme } from "herdr";
+import { spaces, panes, machines, knownAgents, run, theme, shared, setShared } from "herdr";
 import { workspaceLaunchFolder, workspaceRoot, validateWorkspaceFolder } from "./workspace-actions.js";
 
 let profileAdapter = null;
@@ -16,6 +16,56 @@ function button(id, label, action) {
 
 const copy = value => JSON.parse(JSON.stringify(value));
 const ready = context => machines().some(m => m.name === context.machine && m.layout === "ready");
+const launchKey = context => `erik-conversations.chat-launch.v1.${JSON.stringify([context.machine, context.workspaceId])}`;
+const saving = new Set();
+function pendingLaunch(context) {
+  const value = shared(launchKey(context));
+  if (value == null) return null;
+  if (value.schemaVersion !== 1 || typeof value.token !== "string" || !value.token.startsWith("Chat pending ") ||
+      typeof value.title !== "string" || !Array.isArray(value.before) || !value.before.every(id => typeof id === "string") ||
+      !["pending", "created", "completed", "remember-failed"].includes(value.status) ||
+      (value.status !== "pending" && typeof value.tab !== "string"))
+    throw new Error("Unrecognized pending launch state. It was not overwritten; inspect it before starting another chat.");
+  return value;
+}
+
+export function reconcileChatLaunches(cx) {
+  for (const space of spaces()) {
+    const context = { machine: space.machine ?? null, workspaceId: space.id };
+    if (!ready(context)) continue;
+    let launch;
+    try { launch = pendingLaunch(context); } catch { continue; }
+    if (!launch || !["pending", "created"].includes(launch.status)) continue;
+    if (launch.status === "pending") {
+      const matches = space.tabs.filter(t => !launch.before.includes(t.id) && t.named && t.name === launch.token);
+      if (matches.length !== 1) continue;
+      launch = { ...launch, status: "created", tab: matches[0].id };
+      setShared(launchKey(context), launch);
+    }
+    const tab = space.tabs.find(t => t.id === launch.tab);
+    if (!tab) continue;
+    if (tab.named && tab.name === launch.token) run("tab.rename", { id: tab.id, name: launch.title });
+    if (!launch.snapshot) {
+      setShared(launchKey(context), { ...launch, status: "completed" });
+      continue;
+    }
+    const identity = JSON.stringify([context.machine, context.workspaceId, tab.id, launch.token]);
+    if (!profileAdapter || saving.has(identity)) continue;
+    saving.add(identity);
+    cx.spawn(async cx => {
+      try {
+        const result = await profileAdapter.recordSuccessfulProfileLaunch(context, {
+          launchId: identity, snapshot: copy(launch.snapshot),
+        });
+        if (!result.ok) throw new Error(result.errors.map(e => e.message).join("\n"));
+        setShared(launchKey(context), { ...launch, status: "completed" });
+      } catch (error) {
+        setShared(launchKey(context), { ...launch, status: "remember-failed",
+          error: `Chat created; setup was not remembered: ${error.message ?? error}. Do not launch again.` });
+      } finally { saving.delete(identity); cx.notify(); }
+    });
+  }
+}
 
 export class ChatLauncher {
   constructor(space, cx) {
@@ -49,7 +99,9 @@ export class ChatLauncher {
           this.agentKey = result.value.effective.agentKey;
           this.remember = result.value.rememberLastSetup;
         }
-        this.state = "editing";
+        const launch = pendingLaunch(this.context);
+        this.launch = launch;
+        this.state = launch && ["pending", "created"].includes(launch.status) ? "dispatched" : "editing";
       } catch (error) {
         this.error = String(error.message ?? error);
         this.state = "editing";
@@ -82,6 +134,9 @@ export class ChatLauncher {
     return cx.spawn(async cx => {
       try {
         this.target();
+        const pending = pendingLaunch(this.context);
+        if (pending && ["pending", "created"].includes(pending.status))
+          throw new Error("Creation pending — do not retry. Native confirmation required.");
         if (this.description && remember !== this.description.rememberLastSetup)
           throw new Error("Remember preference changes await the profile contract. Restore the inherited choice to launch.");
         let prepared = null;
@@ -103,9 +158,11 @@ export class ChatLauncher {
         const source = target.tabs.find(t => t.id === this.source);
         const focus = target.active === true && (this.source === null || source?.active === true);
         this.launch = {
+          schemaVersion: 1, status: "pending",
           token: `Chat pending ${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
-          title, snapshot: prepared?.snapshot, before: new Set(target.tabs.map(t => t.id)),
+          title, snapshot: prepared?.snapshot ?? null, before: target.tabs.map(t => t.id),
         };
+        setShared(launchKey(this.context), this.launch);
         this.state = "dispatched";
         run("tab.new", { space: this.context.workspaceId, ...(prepared ? { argv: prepared.argv } : {}),
           ...(folder || this.explicitFolder ? { folder } : {}),
@@ -120,26 +177,12 @@ export class ChatLauncher {
   }
 
   reconcile(cx) {
-    if (this.state !== "dispatched" || !ready(this.context)) return;
-    const space = spaces().find(s => s.id === this.context.workspaceId && (s.machine ?? null) === this.context.machine);
-    const matches = space?.tabs.filter(t => !this.launch.before.has(t.id) && t.named && t.name === this.launch.token) ?? [];
-    if (matches.length !== 1) return;
-    const tab = matches[0];
-    this.state = "created";
-    run("tab.rename", { id: tab.id, name: this.launch.title });
-    if (!this.launch.snapshot) return;
-    cx.spawn(async cx => {
-      try {
-        const result = await this.adapter.recordSuccessfulProfileLaunch(this.context, {
-          launchId: JSON.stringify([this.context.machine, this.context.workspaceId, tab.id, this.launch.token]),
-          snapshot: this.launch.snapshot,
-        });
-        if (!result.ok) throw new Error(result.errors.map(e => e.message).join("\n"));
-      } catch (error) {
-        this.error = `Chat created; setup was not remembered: ${error.message ?? error}. Do not launch again.`;
-      }
-      if (!this.closed) cx.notify();
-    });
+    if (this.state !== "dispatched") return;
+    const launch = pendingLaunch(this.context);
+    if (launch && ["completed", "remember-failed"].includes(launch.status)) {
+      this.state = "created";
+      this.error = launch.error ?? null;
+    }
   }
 
   render(cx) {
