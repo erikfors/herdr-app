@@ -1286,6 +1286,25 @@ test("Advanced Apply invalidates the owning setup snapshot without a forced pare
   assert.ok(ui.text.includes("Agent: Terminal"));
 });
 
+test("legacy setup actions use their current event context rather than a retained render context", async () => {
+  const calls = [], advanced = [];
+  const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, new Map(), {
+    launchProfiles: profileFixture(),
+    openAdvancedSettings: async context => { advanced.push(context); },
+    knownAgents: async () => [{ key: "copilot", installed: true }],
+  });
+  ui.click("new-chat"); await ui.flush();
+  ui.click("chat-remember-model"); await ui.flush();
+  assert.ok(ui.text.some(text => text.includes("Remember model: Off")));
+  ui.click("chat-advanced-settings"); await ui.flush();
+  assert.deepEqual(advanced, [{ machine: null, workspaceId: "s" }]);
+  ui.click("chat-submit"); await ui.flush();
+  assert.ok(ui.text.some(text => /Model-only Remember changes await/.test(text)));
+  ui.click("chat-cancel"); await ui.flush();
+  assert.ok(!ui.has("chat-submit"));
+  assert.deepEqual(calls, []);
+});
+
 test("keyboard focus discloses connection names in the existing snapshot without a forced render", async () => {
   const calls = [];
   const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, new Map(), {
@@ -2299,23 +2318,37 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   const Mod = new Function(...Object.keys(host), src)(...Object.values(host));
   view = new Mod();
   if (props?.overlay) overlayViews.set(props.overlay, view);
-  const tasks = [], timers = [];
+  const taskErrors = [], timers = [];
   let focusedHandle;
   const cx = { notify() { dirty = true; }, stop_propagation() { stopped++; }, focus_handle: () => {
     const handle = { focus() { focusedHandle = handle; }, is_focused: () => focusedHandle === handle };
     return handle;
   },
     timer: { every() {}, after(ms, fn) { timers.push(fn); } }, spawn(fn) {
-    const task = fn(cx);
-    tasks.push(task);
+    const task = Promise.resolve(fn(cx));
+    task.catch(error => { taskErrors.push(error); });
     return task;
   } };
+  function withContext(body) {
+    let active = true;
+    const frame = new Proxy(cx, { get(target, key) {
+      if (typeof target[key] !== "function") return target[key];
+      return (...args) => {
+        assert.ok(active, `stale event/render context: ${key}`);
+        return target[key](...args);
+      };
+    } });
+    try { return body(frame); }
+    finally { active = false; }
+  }
   runtimeHost.element = element;
   view.init?.(props, cx);
-  snapshot = view.render(cx); ++renderCount;
+  snapshot = withContext(cx => view.render(cx)); ++renderCount;
   dirty = false;
   async function flush(force = false) {
-    while (tasks.length) await Promise.all(tasks.splice(0));
+    // Drain runnable work, not tasks waiting for a future user event.
+    await new Promise(resolve => setImmediate(resolve));
+    if (taskErrors.length) throw taskErrors.shift();
     for (const fn of timers.splice(0)) fn(cx);
     if (!force && !dirty) return;
     dirty = false;
@@ -2323,7 +2356,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     text.length = 0;
     events.clear();
     runtimeHost.element = element;
-    snapshot = view.render(cx); ++renderCount;
+    snapshot = withContext(cx => view.render(cx)); ++renderCount;
   }
   return { text, tips, get visibleText() { return materialized(snapshot).text; }, get renderCount() { return renderCount; },
   get inputCount() { return inputs.length; }, get stopped() { return stopped; }, has: id => events.has(id),
@@ -2335,9 +2368,9 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   }, input(index, value) { inputs[index].set_value(value); },
   inputValue(index) { return inputs[index].value(); },
   focus(id) { assert.ok(handles.has(id), `missing focus target ${id}`); handles.get(id).focus(); },
-  submit(name) { inputs[0].set_value(name); submit({}, cx); },
+  submit(name) { inputs[0].set_value(name); withContext(cx => submit({}, cx)); },
   right(id, event) { return this.click(`right:${id}`, event); }, click: (id, event = {}) => {
     assert.ok(events.has(id), `missing ${id}`);
-    return events.get(id)(event, cx);
+    return withContext(cx => events.get(id)(event, cx));
   } };
 }
