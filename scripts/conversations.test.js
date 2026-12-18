@@ -309,7 +309,7 @@ for (const action of ["force", "close"]) test(`mounted menu ${action} cancellati
   assert.equal(space.tabs[0].active, true);
 });
 
-test("mounted menu Stop reaches visible-child descendants while preserving inactive unread/grouped chats", async () => {
+test("mounted menu Stop requires an explicit root and reaches visible-child descendants while preserving inactive unread/grouped chats", async () => {
   const calls = [], controls = [], store = new Map([["erik-conversations.v1.s",
     [{ id: 1, name: "Keep group", members: ["target"], folded: false, tint: 0 }]]]);
   const space = { id: "s", machine: null, active: true, tabs: [
@@ -318,9 +318,11 @@ test("mounted menu Stop reaches visible-child descendants while preserving inact
   const rows = [{ address: "t1", state: "live", status: { state: "idle" } },
     { address: "t2", parent: "t1", state: "live", status: { state: "idle" } },
     { address: "t3", parent: "t2", state: "live", status: { state: "idle" }, die_with_parent: false },
+    { address: "t4", state: "live", status: { state: "idle" } },
     { address: "t9", state: "live", status: { state: "idle" } }];
   const host = {
     panes: () => [{ pane: "p1", tab: "target", terminal: "t1" }, { pane: "p2", tab: "child", terminal: "t2" },
+      { pane: "p4", tab: "target", terminal: "t4" },
       { pane: "p9", tab: "current", terminal: "t9" }],
     terminals: () => rows.map(t => ({ ...t, status: t.status.state })),
     notify: notice => calls.push({ notice }),
@@ -340,12 +342,15 @@ test("mounted menu Stop reaches visible-child descendants while preserving inact
   open().right("chat-target");
   open(calls.pop().props).click("chat-action-unread");
   const original = structuredClone([...store]);
-  rows[1].status.state = rows[2].status.state = "working";
+  rows[1].status.state = rows[2].status.state = rows[3].status.state = "working";
   open().right("chat-target");
   const menu = open(calls.pop().props);
   menu.click("chat-action-stop");
   const panel = open(calls.pop().props);
   await panel.settle();
+  panel.click("tree-execute");
+  assert.deepEqual(controls, [], "independent roots cannot be chosen from incidental focus");
+  panel.click("tree-root-t1"); await panel.settle();
   assert.match(panel.text.join(" "), /t1.*3.*recursive/);
   panel.click("tree-execute");
   await panel.settle();
