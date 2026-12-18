@@ -46,6 +46,12 @@ function writableFields(description) {
 
 export function createChatProfileBinding(service) {
   const sessions = new WeakMap();
+  function current(captured, owner) {
+    const entry = sessions.get(owner);
+    if (!entry || entry.captured !== captured || owner.closed)
+      throw asError(failure("unavailable", "target", "Refresh an open setup before continuing."));
+    return entry;
+  }
   return {
     protocol: "launch-profile-v1",
     async describe(captured, edits = {}, owner = captured) {
@@ -75,16 +81,44 @@ export function createChatProfileBinding(service) {
       return view;
     },
     async prepareLaunch(captured, edits = {}, owner = captured) {
-      const entry = sessions.get(owner);
-      if (!entry || entry.captured !== captured)
-        return failure("unavailable", "target", "Refresh setup before preparing a launch.");
       try {
+        const entry = current(captured, owner);
         const draft = stagedDraft(entry, edits);
         const identity = allocate(entry.description);
         return service.prepareProfileLaunch({ description: entry.description, draft, ...identity,
           ...(owns(edits, "rememberModel") ? { rememberModel: edits.rememberModel } : {}) });
       } catch (error) {
         return error.result ?? failure("invalid-request", "draft", "Setup could not be prepared.");
+      }
+    },
+    async saveProjectDefaults(captured, edits, groups, owner = captured) {
+      try {
+        const entry = current(captured, owner), allowed = writableFields(entry.description);
+        if (!Array.isArray(groups) || !groups.length)
+          return failure("invalid-request", "fields", "Select a supported defaults group.");
+        const unsupported = groups.find(group => !allowed.includes(group));
+        if (unsupported) return failure("unsupported", unsupported, "This defaults group is unavailable.");
+        const selected = Object.fromEntries(Object.entries(edits).filter(([field]) =>
+          field === "agent" || groups.includes(field) || field === "reasoning" && groups.includes("model")));
+        const draft = stagedDraft(entry, selected), fields = {};
+        for (const group of groups) {
+          if (group === "agent") fields.agent = entry.description.target.preset;
+          else fields[group] = draft[group];
+          if (group === "model") fields.reasoning = draft.reasoning;
+        }
+        return service.saveLaunchDefaults({ description: entry.description, scope: "workspace", fields,
+          expectedRevisions: entry.description.state.revisions });
+      } catch (error) {
+        return error.result ?? failure("invalid-request", "fields", "Project defaults could not be saved.");
+      }
+    },
+    async setRememberLastSetup(captured, rememberModel, owner = captured) {
+      try {
+        const { description } = current(captured, owner);
+        return service.setRememberLastSetup({ description, rememberModel,
+          expectedRevisions: description.state.revisions });
+      } catch (error) {
+        return error.result ?? failure("invalid-request", "rememberModel", "Model preference could not be saved.");
       }
     },
     recordSuccessfulProfileLaunch: request => service.recordSuccessfulProfileLaunch(request),
