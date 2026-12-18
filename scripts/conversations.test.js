@@ -155,6 +155,31 @@ test("an unavailable selected agent fails honestly without preparing or substitu
   assert.deepEqual(remembered, []);
 });
 
+test("pending chat reload reconciles late identity once without relaunching or overwriting a manual rename", async () => {
+  const calls = [], remembered = [], store = new Map();
+  const space = { id: "s", active: true, machine: null, folder: "/project", tabs: [] };
+  const host = { launchProfiles: profileFixture(remembered),
+    knownAgents: async () => [{ key: "copilot", installed: true }] };
+  const ui = mount(null, [space], calls, store, host);
+  ui.click("new-chat"); await ui.settle();
+  await ui.click("chat-submit"); await ui.settle();
+  const token = calls[0][1].name;
+  const restored = mount(null, [space], calls, store, host);
+  restored.click("new-chat"); await restored.settle();
+  await restored.click("chat-submit");
+  assert.equal(calls.filter(([cmd]) => cmd === "tab.new").length, 1);
+  space.tabs.push({ id: "late-native", named: true, name: token });
+  await restored.settle();
+  space.tabs[0].name = "My manual rename";
+  await restored.settle();
+  const again = mount(null, [space], calls, store, host);
+  await again.settle();
+  assert.equal(remembered.length, 1);
+  assert.equal(calls.filter(([cmd]) => cmd === "tab.new").length, 1);
+  assert.equal(calls.filter(([cmd]) => cmd === "tab.rename").length, 1);
+  assert.deepEqual(calls.at(-1), ["tab.rename", { id: "late-native", name: "" }]);
+});
+
 test("target-machine choices remain visible while the real profile adapter is gated", async () => {
   const calls = [], space = { id: "remote/a", machine: "remote", active: true, tabs: [] };
   const ui = mount(null, [space], calls, new Map(), {
@@ -459,7 +484,8 @@ test("a folderless workspace binds its unassigned root after reload without anot
   assert.equal(calls.filter(c => c[0] === "space.new").length, 1);
   assert.equal(store.get("erik-conversations.workspace-launches").length, 0);
   const chats = mount(null, spaces, calls, store);
-  chats.click("new-chat"); await chats.settle(); chats.click("shell");
+  chats.click("new-chat"); await chats.settle(); chats.click("chat-details"); await chats.settle();
+  chats.click("shell"); await chats.click("chat-submit");
   assert.deepEqual(calls.at(-1), ["tab.new", { space: "new", folder: "/home/test" }]);
 });
 
