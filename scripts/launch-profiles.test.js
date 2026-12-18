@@ -129,3 +129,13 @@ test("profile flags never enter prompt/resume presets or an unsupported CLI effo
   assert.equal((await prepare({ model: { id: "fictional-a", provider: "fictional" },
     reasoning: "high", autopilot: false })).code, "unsupported");
 });
+
+test("customized native Copilot launches pin the inspected runtime without changing inherited presets", async () => {
+  const service = createLaunchProfileService(host({ readRuntime: async () => ({
+    ...runtime, source: "copilot-help", flags: { ...runtime.flags, noAutoUpdate: true },
+  }) }));
+  const { value: description } = await service.describeLaunchProfile(target);
+  const prepare = draft => service.prepareProfileLaunch({ description, draft, attemptId: "a", order: 1 });
+  assert.deepEqual((await prepare(description.draft)).value.argv, ["copilot", "--mode", "autopilot", "--no-auto-update"]);
+  assert.deepEqual((await prepare({ ...description.draft, autopilot: null })).value.argv, ["copilot"]);
+});
