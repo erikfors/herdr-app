@@ -2398,6 +2398,46 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "run scripts/check-launch-profile-store.ps1 with a fictional outside-Git profile"]
+    fn launch_profile_shared_restart_proof() {
+        let path = app_dir().join("shared.json");
+        assert!(path.is_absolute(), "the resolved store must be absolute");
+        for ancestor in path.ancestors() {
+            if let Ok(metadata) = std::fs::symlink_metadata(ancestor) {
+                assert!(!metadata.file_type().is_symlink(), "store links are not allowed");
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::MetadataExt;
+                    assert_eq!(metadata.file_attributes() & 0x400, 0, "store reparse points are not allowed");
+                }
+                assert!(!ancestor.join(".git").exists(), "store must be outside Git, including ignored paths");
+            }
+        }
+        if std::env::var("HERDR_PROFILE_PROOF_MODE").as_deref() == Ok("resolve") {
+            println!("PROFILE_STORE_PATH={}", path.display());
+            return;
+        }
+        assert_eq!(std::env::var_os("HERDR_PROFILE_VERIFIED_PATH").map(PathBuf::from), Some(path.clone()),
+            "run the store-path guard before opening the resolved file");
+        let expected: serde_json::Map<String, Value> =
+            serde_json::from_str(&std::env::var("HERDR_PROFILE_PROOF_PAYLOAD").unwrap()).unwrap();
+        if std::env::var("HERDR_PROFILE_PROOF_MODE").as_deref() == Ok("write") {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            for (key, value) in expected.clone() {
+                set_shared(key, value);
+            }
+            finish_shared();
+        } else {
+            for (key, value) in &expected {
+                assert_eq!(shared(key).as_ref(), Some(value), "reopened value for {key}");
+            }
+            let actual: serde_json::Map<String, Value> = with_shared(|store| store.values.clone());
+            assert_eq!(actual, expected);
+            println!("PROFILE_PAYLOAD={}", serde_json::to_string(&actual).unwrap());
+        }
+    }
+
+    #[test]
     fn corrupt_shared_file_is_kept_before_starting_empty() {
         let root = if cfg!(target_os = "linux") { crate::test_tmp() } else { std::env::temp_dir() };
         let dir = root.join(format!("herdr-shared-corrupt-{}", std::process::id()));
