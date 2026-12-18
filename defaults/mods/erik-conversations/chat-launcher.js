@@ -197,7 +197,11 @@ export class ChatLauncher {
       try {
         this.choices = await knownAgents({ on: this.context.machine });
         if (this.settings) await this.settings.refresh();
-        if (this.adapter) {
+        if (binding?.protocol === "launch-profile-v1") {
+          if (this.settings.error) throw new Error(this.settings.error);
+          this.agentKey = this.settings.view.agent.value;
+          this.rememberModel = this.settings.edits.rememberModel;
+        } else if (this.adapter) {
           this.description = profileDescription(await this.adapter.describeLaunchProfile(this.context, {}));
           this.agentKey = this.description.effective.agentKey;
         }

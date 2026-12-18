@@ -78,7 +78,7 @@ export class ChatSettingsDraft {
   constructor(captured, binding) {
     this.captured = captured;
     this.binding = binding;
-    this.edits = { rememberModel: true };
+    this.edits = binding.protocol === "launch-profile-v1" ? {} : { rememberModel: true };
     this.view = null;
     this.revision = 0;
   }
@@ -87,9 +87,11 @@ export class ChatSettingsDraft {
     this.loading = true;
     this.error = null;
     try {
-      const view = await this.binding.describe(this.captured, clone(this.edits));
+      const view = await this.binding.describe(this.captured, clone(this.edits), this);
       if (revision !== this.revision || this.closed) return;
       this.view = view;
+      if (this.binding.protocol === "launch-profile-v1" && !Object.hasOwn(this.edits, "rememberModel"))
+        this.edits.rememberModel = view.rememberModel;
     } catch (error) {
       if (revision === this.revision && !this.closed) {
         this.view = null;
