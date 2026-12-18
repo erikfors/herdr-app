@@ -557,11 +557,13 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     ...overrides,
   };
   if (mod === "erik-conversations") {
-    const module = read("mods/erik-conversations/workspace-actions.js");
-    const names = [...module.matchAll(/^export (?:async )?(?:const|function|class) (\w+)/gm)].map(m => m[1]);
-    const src = module.replace(/^import .*;$/gm, "").replace(/^export /gm, "") + `\nreturn { ${names.join(", ")} };`;
-    Object.assign(host, new Function(...Object.keys(host), src)(...Object.values(host)));
-    if (host.ChatLauncher && overrides.launchProfiles) host.configureChatLauncher(overrides.launchProfiles);
+    for (const file of ["workspace-actions.js", "chat-launcher.js"]) {
+      const module = read(`mods/erik-conversations/${file}`);
+      const names = [...module.matchAll(/^export (?:async )?(?:const|function|class) (\w+)/gm)].map(m => m[1]);
+      const src = module.replace(/^import .*;$/gm, "").replace(/^export /gm, "") + `\nreturn { ${names.join(", ")} };`;
+      Object.assign(host, new Function(...Object.keys(host), src)(...Object.values(host)));
+    }
+    if (overrides.launchProfiles) host.configureChatLauncher(overrides.launchProfiles);
   }
   const src = transform(read(`mods/${mod}/main.js`)).replace(/^import .*;$/gm, "").replace("export default class", "return class");
   const Mod = new Function(...Object.keys(host), src)(...Object.values(host));
