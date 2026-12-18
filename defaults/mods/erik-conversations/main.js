@@ -2,9 +2,9 @@ import { View, div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { props, spaces, panes, machines, agents, terminals, theme, run, notify, shared, setShared, openOverlay, closeOverlay, knownAgents, nextCommand } from "herdr";
 import { WorkspacePanel, workspaceHidden, workspaceRoot, workspaceLaunchFolder, reconcileWorkspaceLaunches, openWorkspacePanel, setWorkspaceHidden } from "./workspace-actions.js";
-import { ChatMenu, openChatMenu } from "./chat-menu.js";
+import { ChatMenu, openChatMenu, chatTarget } from "./chat-menu.js";
 import { ChatTreePanel, openTreeControl } from "./tree-panel.js";
-import { ChatMcpPanel } from "./chat-mcp.js";
+import { ChatMcpPanel, openChatMcp } from "./chat-mcp.js";
 import { isUnread, openUnreadChat, reconcileUnread } from "./unread.js";
 import { ChatLauncher, reconcileChatLaunches, hasLaunchProfileAdapter, captureChatLaunchContext, chatLaunchFolderArgs, chatLaunchFocus, openNewChat, newChatEntry, openNewChatLauncher } from "./chat-launcher.js";
 import { reconcileChatTitles, chatDisplayTitle } from "./chat-titles.js";
@@ -384,9 +384,9 @@ export default class Conversations extends View {
     const tab = space?.tabs.find(t => t.active);
     if (!tab) return;
     if (command === "chat-menu") return openChatMenu(workspaceMod.mod, space, tab, "pointer");
+    if (command === "mcp") return openChatMcp(workspaceMod.mod, chatTarget(space, tab));
     const action = { "close-chat": "close", "stop-chat": "stop", "force-stop-chat": "force" }[command];
-    if (action) return openTreeControl(workspaceMod.mod, action, { machine: space.machine ?? null, space: space.id,
-      tab: tab.id, terminals: panes().filter(p => p.tab === tab.id && p.terminal).map(p => p.terminal) });
+    if (action) return openTreeControl(workspaceMod.mod, action, chatTarget(space, tab));
   }
 
   newChat(space, cx) {

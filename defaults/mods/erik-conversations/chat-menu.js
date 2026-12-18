@@ -5,7 +5,8 @@ import { markUnread } from "./unread.js";
 import { openTreeControl } from "./tree-panel.js";
 import { captureChatProfile, chatProfileUnavailable, openChatMcp } from "./chat-mcp.js";
 
-export function openChatMenu(mod, space, tab, at) {
+// What the chat's actions act on, captured when they're offered.
+export function chatTarget(space, tab) {
   const roots = panes().filter(p => p.tab === tab.id && p.terminal).map(p => p.terminal);
   const created = Object.fromEntries(terminals().filter(t => roots.includes(t.address ?? t.terminal)
     && Number.isFinite(t.created_ms)).map(t => [t.address ?? t.terminal, t.created_ms]));
@@ -13,6 +14,11 @@ export function openChatMenu(mod, space, tab, at) {
     terminals: roots, ...(Object.keys(created).length ? { created } : {}) };
   const profile = captureChatProfile(target);
   if (profile) target.profile = profile;
+  return target;
+}
+
+export function openChatMenu(mod, space, tab, at) {
+  const target = chatTarget(space, tab);
   return openOverlay({ mod, kind: "popup", width: 236, at,
     props: { chatMenu: target } });
 }
