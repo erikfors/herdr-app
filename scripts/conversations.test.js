@@ -1037,6 +1037,26 @@ async function titleFixture(options = {}) {
     title(value) { pane.title = terminal.title = agent.title = value; } };
 }
 
+test("runtime title: initial cached, generic, correlation and inconsistent observations retain fallback", async () => {
+  const f = await titleFixture({ beforeBind({ pane, terminal, agent }) {
+    pane.title = terminal.title = agent.title = "An old cached intent";
+  } });
+  assert.ok(f.ui.text.includes("Chat 1"));
+  for (const title of ["Copilot", "Copilot CLI", "GitHub Copilot", "Working...", "Idle", "t",
+    "Chat pending fictional-marker", "/fictional/project", "C:\\fictional\\project", "bad\u0007title", "x".repeat(513), ""]) {
+    f.title(title); await f.ui.settle();
+    assert.ok(f.ui.text.includes("Chat 1"), JSON.stringify(title));
+  }
+  f.title("An old cached intent"); await f.ui.settle();
+  assert.ok(f.ui.text.includes("Chat 1"));
+  f.terminal.title = "Not yet consistently published";
+  f.agent.seq = 900;
+  await f.ui.settle();
+  assert.ok(f.ui.text.includes("Chat 1"), "agent status seq is not a title revision");
+  f.title("A verified subsequent intent"); await f.ui.settle();
+  assert.ok(f.ui.text.includes("A verified subsequent intent"));
+});
+
 test("runtime title: native manual ownership wins even at the cached text and is never reclaimed", async () => {
   const f = await titleFixture();
   f.title("Fictional intent"); await f.ui.settle();

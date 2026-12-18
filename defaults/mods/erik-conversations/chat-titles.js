@@ -29,6 +29,15 @@ function origin(space, tab) {
   return { pane: pane.pane, terminal: pane.terminal, pid: terminal.pid, title: terminal.title };
 }
 
+function usefulTitle(value, source) {
+  const title = value.trim();
+  if (!title || title.length > 160 || /[\u0000-\u001f\u007f-\u009f]/.test(value) ||
+      /^(?:[a-z]:[\\/]|[/\\~])/i.test(title) || title === source.terminal ||
+      /chat pending /i.test(title) ||
+      /^(?:(?:github[ -])?copilot(?: cli)?|working|thinking|idle|ready|loading|terminal|shell|chat)(?:\.{3}|…)?$/i.test(title)) return null;
+  return title;
+}
+
 registerChatLaunchObserver(launch => {
   if (!active() || launch.title !== "" || launch.agentKey !== "copilot") return;
   const space = spaces().find(s => s.id === launch.workspaceId && (s.machine ?? null) === launch.machine);
@@ -58,9 +67,10 @@ export function reconcileChatTitles() {
           source.pane !== receipt.pane || source.terminal !== receipt.terminal || source.pid !== receipt.pid) continue;
       const previous = observations.get(key);
       observations.set(key, source.title);
+      const title = usefulTitle(source.title, source);
       if (tab.named || previous === undefined || source.title === previous || source.title === receipt.initialTitle ||
-          !source.title.trim() || /^(copilot|github copilot|chat pending .*)$/i.test(source.title.trim())) continue;
-      setShared(key, { ...receipt, title: source.title.trim() });
+          title === null) continue;
+      setShared(key, { ...receipt, title });
     }
   }
 }
