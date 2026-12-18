@@ -96,6 +96,24 @@ Direct agent shortcuts remain separate and unchanged.
 The inline rendering is provisional and separable from the launcher/controller;
 the profile lane's experience comparison has not selected a final presentation.
 Source publication does not install or activate it in a personal setup.
+Expanded provenance is a read-only v0 contract preview, not a finalized profile editor.
+
+The launcher owns only additive `erik-conversations.chat-launch.v1.*` shared-state
+records, scoped by machine/workspace and then correlated native tab identity.
+They retain a non-secret prepared snapshot and pending/success/error status so
+reload never causes an automatic retry. Unknown records are preserved and block
+new attempts rather than being overwritten. A temporary native name is correlation,
+not manual title ownership; after a unique match it becomes the requested title
+or the neutral native label. Manual names observed afterwards are preserved.
+Profile keys remain exclusively owned by the profile adapter.
+
+The mount suite uses fictional in-memory shared-state fixtures. Native `check`
+only proves initial module loading/rendering; it does not prove asynchronous native
+creation, file save/close/reopen, adapter idempotence or real runtime support.
+Before rollout, isolated external-home store-path-guard/reopen evidence and native
+two-workspace lifecycle proof remain required. No production store was inspected.
+Rollback removes only launcher-owned keys after backing them up outside Git;
+it leaves profile/workspace/direct keys, native tabs and unrelated/newer data intact.
 
 Right-click a chat with a child count to expand or
 collapse it. Select an indented subagent to peek at its terminal

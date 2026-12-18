@@ -347,6 +347,23 @@ test("native correlation is not shown as a manual chat title while rename confir
   assert.ok(ui.text.includes("User's later title"));
 });
 
+test("overlapping setup copies cannot overwrite an unresolved launch after asynchronous checks", async () => {
+  const calls = [], store = new Map(), releases = [];
+  const space = { id: "s", active: true, machine: null, folder: "/project", tabs: [] };
+  const adapter = profileFixture();
+  adapter.prepareProfileLaunch = async () => {
+    await new Promise(resolve => releases.push(resolve));
+    return { ok: true, value: { schemaVersion: 1, argv: ["my-copilot"], snapshot: { agentKey: "copilot" } } };
+  };
+  const host = { launchProfiles: adapter, knownAgents: async () => [{ key: "copilot", installed: true }] };
+  const first = mount(null, [space], calls, store, host), second = mount(null, [space], calls, store, host);
+  first.click("new-chat"); second.click("new-chat"); await first.settle(); await second.settle();
+  const one = first.click("chat-submit"), two = second.click("chat-submit");
+  releases[0](); await one;
+  releases[1](); await two;
+  assert.equal(calls.filter(([cmd]) => cmd === "tab.new").length, 1);
+});
+
 test("target-machine choices remain visible while the real profile adapter is gated", async () => {
   const calls = [], space = { id: "remote/a", machine: "remote", active: true, tabs: [] };
   const ui = mount(null, [space], calls, new Map(), {

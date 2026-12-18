@@ -2,7 +2,7 @@ import { View, div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { props, spaces, panes, machines, agents, terminals, theme, run, notify, shared, setShared, openOverlay, closeOverlay, knownAgents } from "herdr";
 import { WorkspacePanel, workspaceHidden, workspaceRoot, workspaceLaunchFolder, reconcileWorkspaceLaunches, openWorkspacePanel, setWorkspaceHidden } from "./workspace-actions.js";
-import { ChatLauncher, reconcileChatLaunches } from "./chat-launcher.js";
+import { ChatLauncher, reconcileChatLaunches, chatLaunchTitle } from "./chat-launcher.js";
 
 const workspaceMod = { mod: "erik-conversations" };
 const colors = () => /** @type {Record<string, `#${string}`>} */ (theme());
@@ -269,7 +269,7 @@ function dialog(space, options) {
 
 function chat(space, tab, report, connection, expanded) {
   const t = colors(), helpers = report.helpers.get(tab.id) ?? [];
-  const title = tab.named ? tab.name : tab.panes > 1 ? `${tab.index}  ${tab.panes} panes` : `Chat ${tab.index}`;
+  const title = chatLaunchTitle(space, tab) ?? (tab.named ? tab.name : tab.panes > 1 ? `${tab.index}  ${tab.panes} panes` : `Chat ${tab.index}`);
   const state = displayState(report.state(tab), connection);
   const tone = { blocked: t.blocked, done: t.done, error: t.ansi1 }[state];
   const wash = tone ? mix(t.background, tone, 0.4) : t.selected;

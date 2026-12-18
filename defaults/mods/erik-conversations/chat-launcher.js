@@ -1,4 +1,3 @@
-import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { spaces, panes, machines, knownAgents, run, theme, shared, setShared, focused } from "herdr";
 import { workspaceLaunchFolder, workspaceRoot, validateWorkspaceFolder } from "./workspace-actions.js";
@@ -27,6 +26,15 @@ function pendingLaunch(context) {
       (value.status !== "pending" && typeof value.tab !== "string"))
     throw new Error("Unrecognized pending launch state. It was not overwritten; inspect it before starting another chat.");
   return value;
+}
+
+export function chatLaunchTitle(space, tab) {
+  try {
+    const launch = pendingLaunch({ machine: space.machine ?? null, workspaceId: space.id });
+    if (launch?.tab === tab.id && tab.named && tab.name === launch.token)
+      return launch.title || `Chat ${tab.index}`;
+  } catch { /* Unknown bookkeeping must not hide an existing manual title. */ }
+  return null;
 }
 
 export function reconcileChatLaunches(cx) {
@@ -69,7 +77,7 @@ export function reconcileChatLaunches(cx) {
 
 export class ChatLauncher {
   constructor(space, cx) {
-    this.context = { machine: space.machine ?? null, workspaceId: space.id };
+    this.context = Object.freeze({ machine: space.machine ?? null, workspaceId: space.id });
     this.source = space.tabs.find(t => t.active)?.id ?? null;
     const focus = focused();
     this.sourceFocus = focus && { ...focus };
@@ -83,7 +91,7 @@ export class ChatLauncher {
     const root = workspaceLaunchFolder(space, null);
     this.folderLabel = "folder" in resolved && resolved.folder !== root.folder ? "Chat override" :
       !("folder" in root) ? "Legacy workspace inheritance" :
-      workspaceRoot(space) ? "Workspace root" : "Unassigned root — machine home fallback";
+      workspaceRoot(space) ? "Workspace root (or matching chat override)" : "Unassigned root — machine home fallback";
     this.title = InputState.new({ value: "", placeholder: "Optional chat title" });
     this.path = InputState.new({ value: this.folder, placeholder: "Inherit captured folder" });
     this.agentKey = "copilot";
@@ -226,6 +234,9 @@ export class ChatLauncher {
       }));
     if (this.expanded) {
       form.child("Folder for this chat").child(Input.new(this.path).id("chat-folder").h(32));
+      if (this.description) form.child(`Saved defaults: ${JSON.stringify(this.description.savedDefaults ?? {})}`)
+        .child(`Remembered draft seed: ${JSON.stringify(this.description.rememberedSelection ?? null)}`)
+        .child(`Profile provenance (v0 preview): ${JSON.stringify(this.description.provenance ?? {})}`);
       for (const agent of this.choices) form.child(button(agent.key, `${agent.name ??
         ({ copilot: "Bob / Copilot", hermes: "Clanker / Hermes" }[agent.key] ?? agent.key)}${agent.installed ? "" : " (unavailable)"}`,
         () => this.chooseAgent(agent.key, cx)));
