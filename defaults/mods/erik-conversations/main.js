@@ -2,7 +2,7 @@ import { View, div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { props, spaces, panes, machines, agents, terminals, theme, run, notify, shared, setShared, openOverlay, closeOverlay, knownAgents } from "herdr";
 import { WorkspacePanel, workspaceHidden, workspaceRoot, workspaceLaunchFolder, reconcileWorkspaceLaunches, openWorkspacePanel, setWorkspaceHidden } from "./workspace-actions.js";
-import { ChatLauncher, reconcileChatLaunches, chatLaunchTitle } from "./chat-launcher.js";
+import { ChatLauncher, reconcileChatLaunches, chatLaunchTitle, hasLaunchProfileAdapter } from "./chat-launcher.js";
 
 const workspaceMod = { mod: "erik-conversations" };
 const colors = () => /** @type {Record<string, `#${string}`>} */ (theme());
@@ -486,13 +486,26 @@ export default class Conversations extends View {
     const list = column.id(`chats-${space.id}`).overflow_y_scrollbar()
       .child(div().px(7).py(6).font_semibold().truncate().child("Chats"))
       .child(h_flex().flex_none().gap(6)
-        .child(button("new-chat", this.chatLauncher && !this.chatLauncher.closed ? "Cancel" : "+ New chat", (_, cx) => {
-          if (this.chatLauncher && !this.chatLauncher.closed) this.chatLauncher.close();
+        .child(button("new-chat", (this.creating || this.chatLauncher && !this.chatLauncher.closed) ? "Cancel" : "+ New chat", (_, cx) => {
+          if (!hasLaunchProfileAdapter()) this.creating = this.creating ? null : space.id;
+          else if (this.chatLauncher && !this.chatLauncher.closed) this.chatLauncher.close();
           else this.chatLauncher = new ChatLauncher(space, cx);
           cx.notify();
         }).h(38).flex_1().justify_center().bg(t.solid).text_color(t.solid_foreground).font_semibold())
         .child(button("new-group", "+ Tab", () => dialog(space, {})).h(38)))
-      .when(Boolean(this.chatLauncher && !this.chatLauncher.closed), el => el.child(this.chatLauncher.render(cx)));
+      .when(Boolean(this.chatLauncher && !this.chatLauncher.closed), el => el.child(this.chatLauncher.render(cx)))
+      .when(this.creating === space.id, el => {
+        const choice = (key, label) => button(key, label, (_, cx) => {
+          if (!this.creating) return;
+          this.creating = null;
+          cx.notify();
+          if (key === "shell") return run("tab.new", { space: space.id, ...workspaceLaunchFolder(space) });
+          return launch(space, key, cx);
+        }).h(36);
+        return el.child(v_flex().flex_none().p(5).bg(t.background).rounded(8)
+          .children(Array.from(presets, ([key, preset]) => choice(key, `${preset.role} / ${preset.name}`)))
+          .child(choice("shell", "Terminal")));
+      });
     /** @type {Array<{id: string | number, name: string, members: string[], tint: number, folded: boolean, foldKey?: string}>} */
     const wrappers = [...groups];
     for (const [key, preset] of shortcuts(space)) {

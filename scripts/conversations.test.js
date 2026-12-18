@@ -688,8 +688,7 @@ test("a folderless workspace binds its unassigned root after reload without anot
   assert.equal(calls.filter(c => c[0] === "space.new").length, 1);
   assert.equal(store.get("erik-conversations.workspace-launches").length, 0);
   const chats = mount(null, spaces, calls, store);
-  chats.click("new-chat"); await chats.settle(); chats.click("chat-details"); await chats.settle();
-  chats.click("shell"); await chats.click("chat-submit");
+  chats.click("new-chat"); await chats.settle(); chats.click("shell");
   assert.equal(calls.at(-1)[0], "tab.new");
   assert.equal(calls.at(-1)[1].space, "new");
   assert.equal(calls.at(-1)[1].folder, "/home/test");
@@ -777,8 +776,7 @@ test("invalid or disconnected paths leave stored defaults unchanged, and clearin
   assert.deepEqual(store.get(workspaceKey(space)), { root: null, hidden: true });
   assert.equal(store.get(chatFolderKey(space, "t")), null);
   const chats = mount(null, [space], calls, store);
-  chats.click("new-chat"); await chats.settle(); chats.click("chat-details"); await chats.settle();
-  chats.click("shell"); await chats.click("chat-submit");
+  chats.click("new-chat"); await chats.settle(); chats.click("shell");
   assert.equal(calls.length, 1);
   assert.equal(calls[0][0], "tab.new");
   assert.equal(calls[0][1].space, "s");
@@ -810,8 +808,7 @@ test("malformed metadata is ignored and launch folders stay scoped to stable mac
   store.set(chatFolderKey(space, "t"), { folder: "/wrong" });
   store.set("erik-conversations.workspace-launches", [null, 3, { token: "Workspace bad", root: {}, machine: null }]);
   const ui = mount(null, [space], calls, store);
-  ui.click("new-chat"); await ui.settle(); ui.click("chat-details"); await ui.settle();
-  ui.click("shell"); await ui.click("chat-submit");
+  ui.click("new-chat"); await ui.settle(); ui.click("shell");
   const [command, launch] = calls.pop();
   assert.equal(command, "tab.new");
   assert.equal(launch.space, "s");

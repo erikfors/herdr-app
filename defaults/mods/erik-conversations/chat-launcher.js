@@ -6,6 +6,7 @@ let profileAdapter = null;
 
 // The profile lane installs its implemented adapter here; no local substitute.
 export function configureChatLauncher(adapter) { profileAdapter = adapter; }
+export function hasLaunchProfileAdapter() { return profileAdapter !== null; }
 
 function button(id, label, action) {
   const t = theme();
