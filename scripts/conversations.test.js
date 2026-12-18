@@ -86,11 +86,14 @@ function profileFixture(remembered = []) {
 
 function canonicalProfileFixture(workspace = "s") {
   const store = new Map(), prepared = [], verified = [];
-  let writes = 0;
+  let writes = 0, unavailable = false;
   const captured = { context: { machine: null, workspaceId: workspace }, source: null, name: "Fictional" };
   const host = {
-    captureTarget: request => ({ machine: null, workspace, sourceTab: null, sourcePane: null,
-      folder: "/fictional-transient", ...request }),
+    captureTarget: request => {
+      if (unavailable) throw new Error("Fictional target unavailable");
+      return { machine: null, workspace, sourceTab: null, sourcePane: null,
+        folder: "/fictional-transient", ...request };
+    },
     readRuntime: async target => ({ installed: true, identity: target.preset, revision: "fictional-1",
       argv: target.preset === "shell" ? [] : [`fictional-${target.preset}`],
       flags: target.preset === "copilot" ? {
@@ -116,7 +119,8 @@ function canonicalProfileFixture(workspace = "s") {
     if (result.ok) prepared.push(result.value);
     return result;
   } };
-  return { service, host, store, captured, prepared, verified, get writes() { return writes; } };
+  return { service, host, store, captured, prepared, verified, get writes() { return writes; },
+    failTarget: value => { unavailable = value; } };
 }
 
 test("canonical bridge inherits saved Agent and Remember false without writing or exposing launch context", async () => {
@@ -167,6 +171,40 @@ test("canonical bridge saves only selected defaults and preserves explicit prefe
   assert.ok(!Object.hasOwn(terminal.value.native, "argv"));
   assert.equal(terminal.value.native.folder, "/fictional-transient");
   assert.equal((await f.service.describeLaunchProfile({ machine: null, workspace: "s" })).value.target.preset, "shell");
+});
+
+test("canonical owner isolation rejects superseded failed closed and post-Apply stale descriptions", async () => {
+  const f = canonicalProfileFixture("bridge-owners"), parent = {}, child = {};
+  let delayed = false, release, entered;
+  const started = new Promise(resolve => { entered = resolve; });
+  const bridge = createChatProfileBinding({ ...f.service, describeLaunchProfile: async request => {
+    const result = await f.service.describeLaunchProfile(request);
+    if (delayed && request.preset === "shell") {
+      entered();
+      await new Promise(resolve => { release = resolve; });
+    }
+    return result;
+  } });
+  await bridge.describe(f.captured, {}, parent);
+  await bridge.describe(f.captured, { agent: "shell" }, child);
+  assert.equal((await bridge.prepareLaunch(f.captured, {}, parent)).value.snapshot.target.preset, "copilot");
+  assert.equal((await bridge.prepareLaunch(f.captured, { agent: "shell" }, parent)).code, "stale-target");
+  delayed = true;
+  const older = bridge.describe(f.captured, { agent: "shell" }, parent);
+  await started;
+  await bridge.describe(f.captured, {}, parent);
+  release();
+  await assert.rejects(older, /superseded|expired/i);
+  assert.equal((await bridge.prepareLaunch(f.captured, {}, parent)).value.snapshot.target.preset, "copilot");
+  f.failTarget(true);
+  await assert.rejects(bridge.describe(f.captured, {}, parent));
+  f.failTarget(false);
+  assert.equal((await bridge.prepareLaunch(f.captured, {}, parent)).ok, false);
+  await bridge.describe(f.captured, {}, parent);
+  parent.closed = true;
+  assert.equal((await bridge.saveProjectDefaults(f.captured, {}, ["agent"], parent)).ok, false);
+  assert.equal((await bridge.prepareLaunch(f.captured, {}, parent)).ok, false);
+  assert.equal(f.writes, 0);
 });
 
 test("canonical controller preserves saved and staged Remember false while native dispatch stays disconnected", async () => {
