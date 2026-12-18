@@ -89,6 +89,123 @@ test("mounted MCP draft validates through the real profile service without dispa
   assert.equal(space.tabs[1].active, true);
 });
 
+test("MCP controls reject stale captured terminals, rebinding and disconnect before service calls", async () => {
+  for (const change of ["recreated", "rebound", "offline", "connecting", "deleted", "different-machine"]) {
+    const calls = [], store = new Map(), space = { id: "s", machine: "fixture", active: true,
+      tabs: [{ id: "target", name: "Bob" }, { id: "focused", active: true }] };
+    const pane = { tab: "target", terminal: "fixture/t1", program: { key: "copilot" } };
+    const terminal = { address: "fixture/t1", created_ms: 1 };
+    let layout = "ready", invoked = false;
+    const host = { panes: () => [pane], terminals: () => [terminal],
+      machines: () => [{ name: "fixture", layout }],
+      createNativeLaunchProfileService: () => { invoked = true; assert.fail("Stale target reached service"); } };
+    const open = options => mount(options, [space], calls, store, host);
+    open().right("chat-target");
+    const menuOptions = calls.pop().props, captured = menuOptions.chatMenu;
+    const menu = open(menuOptions);
+    if (change === "recreated") terminal.created_ms = 2;
+    if (change === "rebound") pane.program.key = "hermes";
+    if (change === "offline") layout = "unavailable";
+    if (change === "connecting") layout = "loading";
+    if (change === "deleted") space.tabs = [];
+    if (change === "different-machine") space.machine = "replacement";
+    menu.click("chat-action-mcp");
+    assert.deepEqual(calls, [], change);
+    const panel = open({ chatMcp: captured });
+    await panel.settle();
+    assert.match(panel.text.join(" "), /unavailable|disconnected|connecting|changed/i, change);
+    assert.equal(invoked, false, change);
+    assert.equal(store.size, 0);
+  }
+});
+
+test("MCP does not guess Bob from a title or focused preset; exact configured shortcut binding is accepted", async () => {
+  const calls = [], requests = [], store = new Map(), space = { id: "s", machine: null, active: true,
+    tabs: [{ id: "target", name: "Bob" }, { id: "focused", active: true }] };
+  const host = { panes: () => [
+    { tab: "target", terminal: "t1", program: { key: "shell" } },
+    { tab: "focused", terminal: "t9", focused: true, program: { key: "copilot" } },
+  ], terminals: () => [{ address: "t1", created_ms: 1 }], createNativeLaunchProfileService: () => ({
+    async describeLaunchProfile(request) { requests.push(request); return { ok: false, code: "unavailable" }; },
+  }) };
+  const open = options => mount(options, [space], calls, store, host);
+  open().right("chat-target");
+  const unbound = open(calls.pop().props);
+  unbound.click("chat-action-mcp");
+  assert.deepEqual(calls, []);
+  assert.match(unbound.text.join(" "), /preset.*unavailable/i);
+  store.set('erik-conversations.direct.["s","hermes"]', { id: "target" });
+  open().right("chat-target");
+  open(calls.pop().props).click("chat-action-mcp");
+  const panel = open(calls.pop().props);
+  await panel.settle();
+  assert.equal(requests[0].preset, "hermes");
+  assert.match(panel.text.join(" "), /metadata unavailable/i);
+  assert.deepEqual([...store], [['erik-conversations.direct.["s","hermes"]', { id: "target" }]]);
+});
+
+test("MCP metadata failures stay unknown and unsupported requests cannot validate or mutate state", async () => {
+  for (const status of ["unknown", "failed", "unsupported"]) {
+    const calls = [], store = new Map(), space = { id: "s", machine: null, active: true,
+      tabs: [{ id: "target", status: "working" }] };
+    const target = { machine: null, space: "s", tab: "target", terminals: ["t1"], created: { t1: 1 },
+      profile: { preset: "copilot", keys: ["copilot"], bound: [] } };
+    const host = { panes: () => [{ tab: "target", terminal: "t1", program: { key: "copilot" } }],
+      terminals: () => [{ address: "t1", created_ms: 1 }], createNativeLaunchProfileService: () => ({
+        async describeLaunchProfile() { return { ok: true, value: { target: { machine: null,
+          workspace: "s", sourceTab: "target", preset: "copilot" }, runtime: { installed: true },
+          capabilities: { mcp: { status, scope: "inherited", entries: [{ id: "unknown",
+            name: "Fictional unknown", enabled: null, source: "unknown", control: "unsupported",
+            actions: { enable: false, disable: false } }] },
+          plugins: { status: "unsupported", scope: "inherited", entries: [] } } } }; },
+        prepareProfileLaunch() { assert.fail("Unsupported request reached preparation"); },
+      }) };
+    const panel = mount({ chatMcp: target }, [space], calls, store, host);
+    await panel.settle();
+    panel.click("mcp-enable-unknown"); panel.click("mcp-disable-unknown"); panel.click("mcp-validate");
+    await panel.settle();
+    assert.match(panel.text.join(" "), /Configured unknown.*current-session effective state: unknown/i);
+    assert.match(panel.text.join(" "), /unavailable.*runtime.*policy/i);
+    assert.deepEqual(calls, []);
+    assert.equal(store.size, 0);
+  }
+});
+
+test("MCP preparation rejects metadata revisions without claiming a pending or applied launch", async () => {
+  const calls = [], space = { id: "s", machine: null, active: true, tabs: [{ id: "target" }] };
+  let revision = "first";
+  const real = createLaunchProfileService({ captureTarget: request => ({ machine: null,
+    workspace: "s", sourceTab: "target", preset: "copilot", folder: "fictional-folder" }),
+  readRuntime: async () => ({ installed: true, identity: "fictional", source: "fixture",
+    argv: ["fictional-agent"], flags: { mcpDisable: true } }),
+  readCatalog: async () => ({ status: "unsupported", models: [] }),
+  readConnections: async () => ({ mcp: { status: "ready", scope: "launch", revision, entries: [
+    { id: "fixture", name: "Fictional MCP", enabled: true, source: "user", restriction: "allowed",
+      availability: "detected", control: "launch-only", actions: { enable: false, disable: true } },
+  ] }, plugins: { status: "unsupported", entries: [] } }) });
+  const host = { panes: () => [{ tab: "target", terminal: "t1", program: { key: "copilot" } }],
+    terminals: () => [{ address: "t1", created_ms: 1 }], createNativeLaunchProfileService: () => real };
+  const open = options => mount(options, [space], calls, new Map(), host);
+  open().right("chat-target"); open(calls.pop().props).click("chat-action-mcp");
+  const panel = open(calls.pop().props);
+  await panel.settle(); panel.click("mcp-disable-fixture");
+  revision = "changed"; panel.key("chat-mcp", "enter"); await panel.settle();
+  assert.match(panel.text.join(" "), /Validation failed.*metadata changed/i);
+  assert.doesNotMatch(panel.text.join(" "), /Validated transient/);
+  assert.deepEqual(calls, []);
+});
+
+test("MCP capture rejects ambiguous terminal incarnations instead of selecting the first match", () => {
+  const calls = [], space = { id: "s", machine: null, active: true, tabs: [{ id: "target" }] };
+  const host = { panes: () => [{ tab: "target", terminal: "t1", program: { key: "copilot" } }],
+    terminals: () => [{ address: "t1", created_ms: 1 }, { address: "t1", created_ms: 1 }] };
+  const open = options => mount(options, [space], calls, new Map(), host);
+  open().right("chat-target"); const menu = open(calls.pop().props);
+  menu.click("chat-action-mcp");
+  assert.deepEqual(calls, []);
+  assert.match(menu.text.join(" "), /identity unavailable/i);
+});
+
 test("a core-reset address reuse between menu capture and confirmation never stops the replacement", async () => {
   const roots = [{ address: "t1", parent: null, created_ms: 1 }];
   const row = { address: "t1", parent: null, created_ms: 2, state: "live", status: { state: "working" } };
