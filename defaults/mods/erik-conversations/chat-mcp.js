@@ -44,6 +44,9 @@ export class ChatMcpPanel {
   constructor(options, cx, service) {
     this.options = options;
     this.target = JSON.parse(JSON.stringify(options.chatMcp));
+    this.intent = new Map();
+    this.order = 0;
+    this.attemptId = `chat-mcp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     this.handle = cx.focus_handle();
     this.handle.focus();
     this.error = chatProfileUnavailable(this.target);
@@ -69,14 +72,61 @@ export class ChatMcpPanel {
 
   close() { this.closed = true; }
 
+  canSelect(row, mode) {
+    return !this.closed && !this.validating && !chatProfileUnavailable(this.target)
+      && this.description?.runtime.installed
+      && this.description.capabilities.mcp.status === "ready"
+      && row.control === "launch-only" && row.actions?.[mode] === true;
+  }
+
+  select(row, mode, cx) {
+    if (!this.canSelect(row, mode)) return;
+    if (this.intent.get(row.id) === mode) this.intent.delete(row.id);
+    else this.intent.set(row.id, mode);
+    this.validation = null;
+    cx.notify();
+  }
+
+  validate(cx) {
+    if (this.closed || this.validating || !this.description?.runtime.installed || !this.intent.size
+        || chatProfileUnavailable(this.target)) return;
+    const draft = { model: null, reasoning: null, autopilot: null, connections: {
+      mcp: { enabled: [], disabled: [] }, builtins: null, plugins: { enabled: [], disabled: [] },
+    } };
+    for (const [id, mode] of this.intent) draft.connections.mcp[mode === "enable" ? "enabled" : "disabled"].push(id);
+    this.validating = true;
+    this.validation = null;
+    cx.notify();
+    cx.spawn(async cx => {
+      try {
+        const result = await this.service.prepareProfileLaunch({ description: this.description, draft,
+          attemptId: this.attemptId, order: ++this.order });
+        if (this.closed) return;
+        this.validation = chatProfileUnavailable(this.target) ?? (result.ok
+          ? "Validated transient next-launch draft: not saved and not applied. Close discards it; no launch is scheduled."
+          : result.code === "stale-capabilities" || result.code.startsWith("stale-")
+            ? "Validation failed: target, runtime or metadata changed. Reopen the menu."
+            : "Validation failed: this request is unavailable or restricted. Use inheritance or reopen the menu.");
+      } catch {
+        if (!this.closed) this.validation = "Validation failed: profile service unavailable. Reopen the menu.";
+      } finally {
+        this.validating = false;
+        if (!this.closed) cx.notify();
+      }
+    });
+  }
+
   render(cx) {
     const t = theme(), description = this.description;
     const error = chatProfileUnavailable(this.target) ?? this.error;
     const panel = v_flex().id("chat-mcp").size_full().p(16).gap(10).overflow_y_scroll()
       .bg(t.popover).text_color(t.foreground).track_focus(this.handle)
       .on_key_down((e, cx) => {
-        if (e.key !== "escape" || this.closed) return;
-        closeOverlay(this.options.overlay); cx.stop_propagation();
+        if (this.closed) return;
+        if (e.key === "escape") closeOverlay(this.options.overlay);
+        else if (e.key === "enter") this.validate(cx);
+        else return;
+        cx.stop_propagation();
       })
       .child(div().child("MCP controls"))
       .child(div().child("Current-session effective state and connectivity: unknown. Live changes unavailable; no hot-change contract."))
@@ -89,9 +139,25 @@ export class ChatMcpPanel {
       for (const [category, label] of [["mcp", "MCP"], ["plugins", "Plugins"]]) {
         const metadata = description.capabilities[category];
         panel.child(div().child(`${label} configured metadata: ${metadata.status}; scope: ${metadata.scope}.`));
-        for (const row of metadata.entries) panel.child(div().child(
-          `${row.name}: Configured ${row.enabled === true ? "enabled" : row.enabled === false ? "disabled" : "unknown"}; current-session effective state: unknown; connectivity: unknown; source: ${row.source}.`));
+        for (const row of metadata.entries) {
+          panel.child(div().child(
+            `${row.name}: Configured ${row.enabled === true ? "enabled" : row.enabled === false ? "disabled" : "unknown"}; current-session effective state: unknown; connectivity: unknown; source: ${row.source}; policy: ${row.restriction ?? "unknown"}.`));
+          if (category === "mcp") {
+            panel.child(div().child(`Transient next-launch request: ${this.intent.get(row.id) ?? "inherit"}.`));
+            for (const mode of ["enable", "disable"]) {
+              const available = this.canSelect(row, mode);
+              panel.child(div().id(`mcp-${mode}-${row.id}`)
+                .text_color(available ? t.foreground : t.dim)
+                .when(available, el => el.cursor_pointer())
+                .on_click((_, cx) => this.select(row, mode, cx))
+                .child(`${mode === "enable" ? "Enable" : "Disable"} for transient next-launch validation${available ? "" : " — unavailable: runtime, configuration or policy does not permit this request"}`));
+            }
+          }
+        }
       }
+      panel.child(div().id("mcp-validate").on_click((_, cx) => this.validate(cx))
+        .child(this.validating ? "Validating transient draft…" : "Validate transient next-launch draft"));
+      if (this.validation) panel.child(div().child(this.validation));
     }
     return panel.child(div().id("mcp-cancel").cursor_pointer().on_click(() => {
       if (!this.closed) closeOverlay(this.options.overlay);
