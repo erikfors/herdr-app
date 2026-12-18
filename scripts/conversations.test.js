@@ -1116,6 +1116,16 @@ test("runtime title: only the unique originating process can arm adoption, and r
   assert.ok(f.open().text.includes("Chat 1"), "retirement survives reload");
 });
 
+test("runtime title: metadata returning after an origin gap establishes a fresh baseline rather than a stale event", async () => {
+  const f = await titleFixture();
+  f.pane.tab = "unrelated";
+  f.title("Title from an unverified interval"); await f.ui.settle();
+  f.pane.tab = "new"; await f.ui.settle();
+  assert.ok(f.ui.text.includes("Chat 1"));
+  f.title("A new verified transition"); await f.ui.settle();
+  assert.ok(f.ui.text.includes("A new verified transition"));
+});
+
 test("runtime title: native manual ownership wins even at the cached text and is never reclaimed", async () => {
   const f = await titleFixture();
   f.title("Fictional intent"); await f.ui.settle();
