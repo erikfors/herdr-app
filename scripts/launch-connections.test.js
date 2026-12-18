@@ -112,3 +112,77 @@ test("malformed plugin metadata cannot erase a successfully discovered MCP categ
   assert.equal(described.plugins.status, "failed");
   assert.deepEqual(described.plugins.entries, []);
 });
+
+test("policy, name ambiguity, built-ins and plugin isolation reject unsafe overrides without mutation commands", async () => {
+  let detected = connections();
+  let installed = structuredClone(runtime);
+  const service = createLaunchProfileService(host({
+    readConnections: async () => detected, readRuntime: async () => installed,
+  }));
+  const describe = async () => (await service.describeLaunchProfile(target)).value;
+  let description = await describe();
+  assert.equal((await prepare(service, description, intent(["opaque-user"]))).code, "policy-unverified");
+  detected.mcp.entries[0].restriction = "blocked";
+  description = await describe();
+  assert.equal((await prepare(service, description, intent([], ["opaque-user"]))).code, "managed-policy");
+  detected.mcp.entries[0].restriction = "allowed";
+  detected.mcp.entries.push(entry("other-origin", "USER-SERVER", "workspace", true, "allowed"));
+  description = await describe();
+  assert.equal((await prepare(service, description, intent(["opaque-user"]))).code, "ambiguous-connection");
+  detected = connections();
+  description = await describe();
+  const plugin = { ...intent(), plugins: { enabled: [], disabled: ["opaque-addon"] } };
+  assert.equal((await prepare(service, description, plugin)).code, "unsupported");
+  const builtin = { ...intent(), builtins: "disabled" };
+  assert.deepEqual((await prepare(service, description, builtin)).value.argv, ["copilot", "--disable-builtin-mcps"]);
+  detected.mcp.entries[2].restriction = "required";
+  description = await describe();
+  assert.equal((await prepare(service, description, builtin)).code, "managed-policy");
+  detected = connections();
+  detected.mcp.entries[2].restriction = "allowed";
+  description = await describe();
+  assert.equal((await prepare(service, description, { ...builtin,
+    mcp: { enabled: ["opaque-builtin"], disabled: [] } })).code, "incompatible");
+  installed = { ...runtime, flags: {} };
+  description = await describe();
+  assert.equal((await prepare(service, description, intent([], ["opaque-user"]))).code, "unsupported");
+});
+
+test("additional config stays additive and inherited; neither arbitrary configuration nor conflicting presets are synthesized", async () => {
+  const installed = { ...runtime, argv: ["copilot", "--additional-mcp-config", "@fictional.json"] };
+  const service = createLaunchProfileService(host({ readRuntime: async () => installed }));
+  const { value: description } = await service.describeLaunchProfile(target);
+  assert.deepEqual((await prepare(service, description, null)).value.argv, installed.argv);
+  assert.equal((await prepare(service, description, intent([], ["opaque-user"]))).code, "preset-conflict");
+  assert.equal((await prepare(service, description, { ...intent(), extra: "untrusted" })).code, "invalid-request");
+  assert.equal((await prepare(service, description, intent(["opaque-user"], ["opaque-user"]))).code, "invalid-request");
+  assert.deepEqual(installed.argv, ["copilot", "--additional-mcp-config", "@fictional.json"]);
+});
+
+test("changed metadata, agents and target context invalidate old connection choices rather than reinterpret IDs", async () => {
+  let found = connections(), context = structuredClone(target), installed = structuredClone(runtime);
+  const service = createLaunchProfileService(host({
+    captureTarget: () => context, readConnections: async () => found, readRuntime: async () => installed,
+  }));
+  const { value: description } = await service.describeLaunchProfile(target);
+  found.mcp.revision = "changed";
+  assert.equal((await prepare(service, description, intent([], ["opaque-user"]))).code, "stale-capabilities");
+  installed = { ...runtime, identity: "other-engine", flags: {} };
+  assert.equal((await prepare(service, description, intent([], ["opaque-user"]))).code, "stale-runtime");
+  context = { ...target, machine: "different" };
+  assert.equal((await prepare(service, description, intent([], ["opaque-user"]))).code, "stale-target");
+});
+
+test("empty, failed, unknown and unsupported connection categories never become disabled counts", async () => {
+  for (const status of ["empty", "failed", "unknown", "unsupported"]) {
+    const found = connections();
+    found.mcp = { ...found.mcp, status, entries: [] };
+    const service = createLaunchProfileService(host({ readConnections: async () => found }));
+    const { value: description } = await service.describeLaunchProfile(target);
+    assert.equal(description.capabilities.mcp.counts.configuredDisabled, status === "empty" ? 0 : null);
+    assert.equal(description.capabilities.mcp.counts.healthy, null);
+    assert.equal((await prepare(service, description, null)).ok, true);
+    assert.equal((await prepare(service, description, intent([], ["opaque-user"]))).code,
+      status === "empty" ? "connection-unavailable" : "discovery-failed");
+  }
+});
