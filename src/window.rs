@@ -7294,9 +7294,12 @@ mod tests {
         validate_chat_menu_fixture_home(&crate::mods::app_dir());
         let folder = crate::mods::mods_dir().join("chat-native");
         std::fs::create_dir_all(&folder).unwrap();
-        for name in ["workspace-actions.js", "unread.js", "tree-controls.js", "tree-panel.js", "chat-menu.js"] {
-            std::fs::copy(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("defaults/mods/erik-conversations").join(name), folder.join(name)).unwrap();
+        for (name, bytes) in crate::mods::DEFAULT_MODS {
+            let Some(name) = name.strip_prefix("erik-conversations/") else { continue };
+            if !name.ends_with(".js") { continue; }
+            let path = folder.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
         }
         let script = include_str!("../defaults/mods/erik-conversations/main.js")
             .replace("\"erik-conversations\"", "\"chat-native\"");

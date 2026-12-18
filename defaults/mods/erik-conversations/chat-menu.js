@@ -23,7 +23,7 @@ export class ChatMenu {
     this.target = options.chatMenu;
     this.mod = mod;
     this.report = report;
-    this.at = 0;
+    this.at = null;
     this.handle = cx.focus_handle();
     this.handle.focus();
   }
@@ -68,9 +68,9 @@ export class ChatMenu {
     ];
   }
 
-  choose(index) {
+  choose(id) {
     if (this.closed) return;
-    const item = this.items()[index];
+    const item = this.items().find(item => item.id === id);
     if (!item?.enabled) return;
     closeOverlay(this.options.overlay);
     item.action();
@@ -78,25 +78,26 @@ export class ChatMenu {
 
   render(cx) {
     const t = theme(), items = this.items();
-    if (!items[this.at]?.enabled) this.at = items.findIndex(item => item.enabled);
+    this.at ??= items.find(item => item.enabled)?.id;
     return v_flex().id("chat-menu").w_full().p(5).gap(2).bg(t.popover).text_size(12.8)
       .track_focus(this.handle).on_key_down((e, cx) => {
         if (this.closed) return;
         if (e.key === "escape") closeOverlay(this.options.overlay);
         else if (e.key === "down" || e.key === "up") {
-          const enabled = items.map((item, index) => item.enabled ? index : -1).filter(index => index >= 0);
+          const enabled = items.filter(item => item.enabled).map(item => item.id);
           const at = enabled.indexOf(this.at);
-          this.at = enabled.length ? enabled[(at + (e.key === "down" ? 1 : enabled.length - 1)) % enabled.length] : -1;
+          this.at = at < 0 ? (e.key === "down" ? enabled[0] : enabled.at(-1))
+            : enabled[(at + (e.key === "down" ? 1 : enabled.length - 1)) % enabled.length];
         } else if (e.key === "enter" || e.key === "space") this.choose(this.at);
         else return;
         cx.stop_propagation(); cx.notify();
       })
-      .children(items.map((item, index) => v_flex()
+      .children(items.map(item => v_flex()
         .child(h_flex().id(`chat-action-${item.id}`).h(32).px(9).items_center().rounded(5)
           .text_color(item.enabled ? t.foreground : t.dim)
-          .when(index === this.at && item.enabled, el => el.bg(t.selected))
+          .when(item.id === this.at && item.enabled, el => el.bg(t.selected))
           .when(item.enabled, el => el.cursor_pointer().hover(s => s.bg(t.hover)))
-          .on_click(() => this.choose(index)).child(item.label))
+          .on_click(() => this.choose(item.id)).child(item.label))
         .when(Boolean(item.reason), el => el.child(div().px(9).pb(5).text_size(11).text_color(t.dim).child(item.reason)))));
   }
 }

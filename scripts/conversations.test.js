@@ -503,6 +503,60 @@ test("chat menus capture the pointer and inactive chat without selecting or muta
   assert.deepEqual(calls, [["tab.rename", { id: "remote/target" }]]);
 });
 
+test("rendered Stop and Force stop keep their action when an idle chat starts working", async () => {
+  for (const action of ["stop", "force"]) for (const gesture of ["click", "enter", "space"]) {
+    for (const rerender of gesture === "click" ? [false] : [false, true]) {
+      const calls = [], space = { id: "s", machine: null, tabs: [{ id: "t", status: "idle" }] };
+      let status = "idle";
+      const host = { panes: () => [{ tab: "t", terminal: "root" }],
+        terminals: () => [{ address: "root", state: "live", status }] };
+      const menu = mount({ chatMenu: { machine: null, space: "s", tab: "t", terminals: ["root"] } },
+        [space], calls, new Map(), host);
+      assert.ok(menu.has("chat-action-unread"));
+      if (gesture !== "click") {
+        const steps = action === "stop" ? 4 : 5;
+        for (let i = 0; i < steps; i++) menu.key("chat-menu", "down");
+        await menu.settle();
+      }
+      status = space.tabs[0].status = "working";
+      if (rerender) await menu.settle();
+      if (gesture === "click") menu.click(`chat-action-${action}`);
+      else menu.key("chat-menu", gesture);
+      assert.equal(calls.length, 1, `${action}/${gesture}/${rerender}`);
+      assert.equal(calls[0].props.treeControl.action, action, `${action}/${gesture}/${rerender}`);
+    }
+  }
+});
+
+test("rendered menu actions reject removal and disabled targets without choosing another action", async () => {
+  for (const change of ["working", "offline", "deleted", "root-removed"]) {
+    for (const gesture of ["click", "enter", "space"]) for (const rerender of [false, true]) {
+      if (gesture === "click" && rerender) continue;
+      const calls = [], store = new Map(), tab = { id: "t", status: "idle" };
+      const space = { id: "s", machine: null, tabs: [tab] };
+      let status = "idle", layout = "ready", roots = [{ tab: "t", terminal: "root" }];
+      const host = { panes: () => roots, machines: () => [{ name: null, layout }],
+        terminals: () => [{ address: "root", state: "live", status }] };
+      const menu = mount({ chatMenu: { machine: null, space: "s", tab: "t", terminals: ["root"] } },
+        [space], calls, store, host);
+      const action = change === "working" ? "unread" : "stop";
+      if (gesture !== "click") {
+        for (let i = 0; i < (action === "unread" ? 3 : 4); i++) menu.key("chat-menu", "down");
+        await menu.settle();
+      }
+      if (change === "working") status = tab.status = "working";
+      if (change === "offline") layout = "unavailable";
+      if (change === "deleted") space.tabs = [];
+      if (change === "root-removed") roots = [];
+      if (rerender) await menu.settle();
+      if (gesture === "click") menu.click(`chat-action-${action}`);
+      else menu.key("chat-menu", gesture);
+      assert.deepEqual(calls, [], `${change}/${gesture}/${rerender}`);
+      assert.equal(store.size, 0, `${change}/${gesture}/${rerender}`);
+    }
+  }
+});
+
 test("chat menus skip disabled Rename, cancel safely and explain connecting or stale targets", async () => {
   const calls = [], space = { id: "s", machine: null, active: true, tabs: [{ id: "t" }] };
   let layout = "loading";
