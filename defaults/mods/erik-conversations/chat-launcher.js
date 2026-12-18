@@ -245,7 +245,11 @@ export class ChatLauncher {
         .child(button("chat-remember-model", `Remember model: ${this.rememberModel ? "On" : "Off"}`, () => {
           if (this.state !== "editing") return;
           this.rememberModel = !this.rememberModel; cx.notify();
-        }).tooltip("Remember this model and dependent reasoning only. Connections remember independently by default through the profile engine; revised persistence contract pending.")));
+        }).tooltip("Remember this model and dependent reasoning only. Connections remember independently by default through the profile engine; revised persistence contract pending.")))
+      .child(h_flex().items_center().gap(8)
+        .child("Connected MCPs: unavailable")
+        .child("Plugins: unavailable")
+        .tooltip("Connected names unavailable until the revised profile summary contract is finalized. Connections remember independently by default through the profile engine."));
     if (!this.adapter) form.child("Profile integration pending. Agent launch unavailable.");
     if (this.agentKey === "shell") form.child("Terminal setup remembering awaits the profile contract.");
     if (this.error) form.child(this.error);

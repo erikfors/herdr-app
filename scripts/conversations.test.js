@@ -365,6 +365,27 @@ test("main setup keeps a connection summary with honest unavailable counts and h
   assert.equal(store.size, 0);
 });
 
+test("Advanced settings delegates the captured context to one separate-editor hook or honestly reports it unavailable", async () => {
+  const calls = [], requests = [], store = new Map();
+  const a = { id: "a", active: true, machine: null, tabs: [] };
+  const b = { id: "b", active: false, machine: null, tabs: [] };
+  const host = { launchProfiles: profileFixture(), knownAgents: async () => [{ key: "copilot", installed: true }] };
+  const missing = mount(null, [a, b], calls, store, host);
+  missing.click("new-chat"); await missing.settle();
+  missing.click("chat-advanced-settings"); await missing.settle();
+  assert.ok(missing.text.includes("Advanced settings unavailable: the separate editor is not connected."));
+  assert.deepEqual(calls, []);
+  const connected = mount(null, [a, b], calls, store, { ...host,
+    openAdvancedSettings: context => { requests.push(context); return null; },
+  });
+  connected.click("new-chat"); await connected.settle();
+  a.active = false; b.active = true; await connected.settle();
+  connected.click("chat-advanced-settings"); await connected.settle();
+  assert.deepEqual(requests, [{ machine: null, workspaceId: "a" }]);
+  assert.deepEqual(calls, []);
+  assert.equal(store.size, 0);
+});
+
 test("uncertain native dispatch stays pending across reopen and reconciles late without automatic retry", async () => {
   const calls = [], remembered = [], store = new Map();
   const space = { id: "s", active: true, machine: null, tabs: [] };
@@ -1003,7 +1024,9 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
       const src = module.replace(/^import .*;$/gm, "").replace(/^export /gm, "") + `\nreturn { ${names.join(", ")} };`;
       Object.assign(host, new Function(...Object.keys(host), src)(...Object.values(host)));
     }
-    if (overrides.launchProfiles) host.configureChatLauncher(overrides.launchProfiles);
+    if (overrides.launchProfiles) host.configureChatLauncher(overrides.launchProfiles, {
+      openAdvancedSettings: overrides.openAdvancedSettings,
+    });
   }
   const src = transform(read(`mods/${mod}/main.js`)).replace(/^import .*;$/gm, "").replace("export default class", "return class");
   const Mod = new Function(...Object.keys(host), src)(...Object.values(host));
