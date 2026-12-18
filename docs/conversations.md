@@ -170,7 +170,7 @@ retain fallback. Completed launcher records never reconstruct a missing origin.
 
 The enrollment title is a baseline, not a candidate. Only a **later** consistently
 published title from that same origin/process can fill the cache. Generic program/
-status strings, terminal addresses, paths, correlation markers, control characters
+status strings, terminal addresses, paths, user@host/SSH/host labels, correlation markers, control characters
 and overlong text are ineligible. A generic-string filter alone supplies no
 provenance. Once adopted, the title stays stable. Native `tab.named` always wins,
 even when the manual name equals the cached title; observing it retires automatic

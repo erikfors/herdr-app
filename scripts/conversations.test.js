@@ -1067,6 +1067,18 @@ test("runtime title: initial cached, generic, correlation and inconsistent obser
   assert.ok(f.ui.text.includes("A verified subsequent intent"));
 });
 
+test("runtime title: generic SSH and host labels stay neutral while real intent mentioning a host remains eligible", async () => {
+  const f = await titleFixture();
+  for (const title of ["me@build-box", "me@build-box:~/repo", "ssh build-box",
+    "ssh://me@build-box", "build-box:/fictional/repo", "build-box.example.test", "192.0.2.10"]) {
+    f.title(title); await f.ui.settle();
+    assert.ok(f.ui.text.includes("Chat 1"), title);
+  }
+  f.title("Repair user@host parsing in SSH connections"); await f.ui.settle();
+  assert.ok(f.ui.text.includes("Repair user@host parsing in SSH connections"));
+  assert.equal(f.calls.filter(([cmd]) => cmd === "tab.rename").length, 1, "only launcher cleanup");
+});
+
 test("runtime title: saved receipts restore conservatively without enrolling completed launches or overwriting unknown records", async () => {
   const f = await titleFixture();
   f.title("Saved fictional intent"); await f.ui.settle();

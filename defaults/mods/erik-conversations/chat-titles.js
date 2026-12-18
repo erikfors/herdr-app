@@ -37,6 +37,9 @@ function usefulTitle(value, source) {
   const title = value.trim();
   if (!title || title.length > 160 || /[\u0000-\u001f\u007f-\u009f]/.test(value) ||
       /^(?:[a-z]:[\\/]|[/\\~])/i.test(title) || title === source.terminal ||
+      /^[^\s@]+@[^\s@]+$/.test(title) ||
+      /^(?:ssh(?:\s+|:\/\/)\S+|(?:[\w.-]+@)?[\w.-]+:[~\\/].*)$/i.test(title) ||
+      /^[\w-]+(?:\.[\w-]+)+\.?$/.test(title) ||
       /chat pending /i.test(title) || /^Workspace [a-z0-9]+-[a-z0-9]{8}$/i.test(title) ||
       /^(?:(?:github[ -])?copilot(?: cli)?|working|thinking|idle|ready|loading|terminal|shell|chat)(?:\.{3}|…)?$/i.test(title)) return null;
   return title;
