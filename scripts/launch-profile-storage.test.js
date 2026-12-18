@@ -89,3 +89,23 @@ test("only exact prepared native success remembers model, while staged off clear
   assert.ok(!JSON.stringify(f.values).includes("fictional-runtime"));
   assert.ok(!JSON.stringify(f.values).includes("never-persist-this"));
 });
+
+test("duplicate and late success cannot overwrite newer memory or a deliberate default", async () => {
+  const f = fixture();
+  const earlier = (await prepare(f, 1, { model: { id: "fictional-a", provider: null } })).value.snapshot;
+  const later = (await prepare(f, 2, { model: { id: "fictional-b", provider: null } })).value.snapshot;
+  const record = snapshot => f.service.recordSuccessfulProfileLaunch({ snapshot, native: created(snapshot) });
+  assert.equal((await record(later)).value.model, "recorded");
+  assert.equal((await record(earlier)).value.model, "out-of-order");
+  const writes = f.writes;
+  assert.equal((await record(later)).value.status, "duplicate");
+  assert.equal(f.writes, writes);
+  assert.equal((await describe(f)).value.draft.model.id, "fictional-b");
+  const pending = (await prepare(f, 3)).value.snapshot;
+  const { value: description } = await describe(f);
+  await f.service.saveLaunchDefaults({ description, scope: "workspace",
+    fields: { model: { id: "fictional-a", provider: null }, reasoning: "low" },
+    expectedRevisions: description.state.revisions });
+  assert.equal((await record(pending)).value.model, "stale");
+  assert.equal((await describe(f)).value.draft.model.id, "fictional-a");
+});
