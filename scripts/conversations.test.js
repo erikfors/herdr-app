@@ -121,6 +121,40 @@ test("chat setup dispatches once to its captured target and remembers only the e
   assert.ok(!calls.some(([cmd]) => cmd === "tab.select" || cmd === "space.select"));
 });
 
+test("dismissing setup during validation creates nothing and never records a successful launch", async () => {
+  const calls = [], remembered = [];
+  let release;
+  const adapter = profileFixture(remembered);
+  adapter.prepareProfileLaunch = async () => {
+    await new Promise(resolve => { release = resolve; });
+    return { ok: true, value: { schemaVersion: 1, argv: ["my-copilot"], snapshot: { agentKey: "copilot" } } };
+  };
+  const space = { id: "s", active: true, machine: null, folder: "/project", tabs: [] };
+  const ui = mount(null, [space], calls, new Map(), {
+    launchProfiles: adapter, knownAgents: async () => [{ key: "copilot", installed: true }],
+  });
+  ui.click("new-chat"); await ui.settle();
+  const pending = ui.click("chat-submit");
+  ui.click("chat-cancel");
+  release(); await pending; await ui.settle();
+  assert.deepEqual(calls, []);
+  assert.deepEqual(remembered, []);
+});
+
+test("an unavailable selected agent fails honestly without preparing or substituting a provider", async () => {
+  const calls = [], remembered = [];
+  const adapter = profileFixture(remembered);
+  adapter.prepareProfileLaunch = async () => { throw new Error("must not prepare unavailable agent"); };
+  const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, new Map(), {
+    launchProfiles: adapter, knownAgents: async () => [{ key: "copilot", installed: false }],
+  });
+  ui.click("new-chat"); await ui.settle();
+  await ui.click("chat-submit"); await ui.settle();
+  assert.ok(ui.text.includes("Selected agent is not installed on the target machine."));
+  assert.deepEqual(calls, []);
+  assert.deepEqual(remembered, []);
+});
+
 test("Bob uses the workspace machine's configured preset and unavailable Clanker never launches", async () => {
   const calls = [], space = { id: "remote/a", machine: "remote", active: true, tabs: [] };
   const ui = mount(null, [space], calls, new Map(), {
