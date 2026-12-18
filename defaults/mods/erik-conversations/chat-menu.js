@@ -1,0 +1,103 @@
+import { div } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { spaces, panes, machines, terminals, run, theme, openOverlay, closeOverlay } from "herdr";
+import { markUnread } from "./unread.js";
+import { openTreeControl } from "./tree-panel.js";
+import { captureChatProfile, chatProfileUnavailable, openChatMcp } from "./chat-mcp.js";
+
+export function openChatMenu(mod, space, tab, at) {
+  const roots = panes().filter(p => p.tab === tab.id && p.terminal).map(p => p.terminal);
+  const created = Object.fromEntries(terminals().filter(t => roots.includes(t.address ?? t.terminal)
+    && Number.isFinite(t.created_ms)).map(t => [t.address ?? t.terminal, t.created_ms]));
+  const target = { machine: space.machine ?? null, space: space.id, tab: tab.id,
+    terminals: roots, ...(Object.keys(created).length ? { created } : {}) };
+  const profile = captureChatProfile(target);
+  if (profile) target.profile = profile;
+  return openOverlay({ mod, kind: "popup", width: 236, at,
+    props: { chatMenu: target } });
+}
+
+export class ChatMenu {
+  constructor(options, cx, mod, report) {
+    this.options = options;
+    this.target = options.chatMenu;
+    this.mod = mod;
+    this.report = report;
+    this.at = null;
+    this.handle = cx.focus_handle();
+    this.handle.focus();
+  }
+
+  close() { this.closed = true; }
+
+  items() {
+    const target = this.target;
+    const space = spaces().find(s => s.id === target.space && (s.machine ?? null) === target.machine);
+    const tab = space?.tabs.find(t => t.id === target.tab);
+    const exists = Boolean(tab);
+    const connection = machines().find(m => m.name === target.machine)?.layout;
+    const ready = connection === "ready";
+    const reason = !exists ? "Chat no longer available" : connection === "loading" ? "Machine connecting. Wait to rename."
+      : !ready ? "Machine disconnected. Reconnect to rename." : null;
+    const current = panes().filter(p => p.tab === target.tab && p.terminal);
+    const rooted = current.some(p => target.terminals.includes(p.terminal))
+      && current.every(p => target.terminals.includes(p.terminal));
+    const controlReason = reason?.replace("rename", "control") ?? (!rooted ? "Captured agent root no longer available." : null);
+    const profileReason = chatProfileUnavailable(target);
+    return [
+      { id: "rename", label: "Rename", enabled: exists && ready, reason,
+        action: () => run("tab.rename", { id: target.tab }) },
+      { id: "edit", label: "Edit chat...", enabled: exists, reason: !exists ? reason : null,
+        action: () => openOverlay({ mod: this.mod, kind: "dialog", width: 320, height: 300,
+          props: { space: target.space, machine: target.machine, tab: target.tab } }) },
+      { id: "group", label: "New group...", enabled: exists && ready,
+        reason: reason?.replace("rename", "group"),
+        action: () => openOverlay({ mod: this.mod, kind: "dialog", width: 320, height: 146,
+          props: { space: target.space, machine: target.machine, tab: target.tab, newGroup: true } }) },
+      ...(exists && ready && this.report().state(tab) === "idle" ? [
+        { id: "unread", label: "Mark unread", enabled: true, action: () => markUnread(space, tab) },
+      ] : []),
+      { id: "mcp", label: "MCP controls...", enabled: !profileReason, reason: profileReason,
+        action: () => openChatMcp(this.mod, target) },
+      { id: "stop", label: "Stop...", enabled: exists && ready && rooted, reason: controlReason,
+        action: () => openTreeControl(this.mod, "stop", target) },
+      { id: "force", label: "Force stop...", enabled: exists && ready && rooted, reason: controlReason,
+        action: () => openTreeControl(this.mod, "force", target) },
+      { id: "close", label: "Close...", enabled: exists && ready, reason: reason?.replace("rename", "close"),
+        action: () => openTreeControl(this.mod, "close", target) },
+    ];
+  }
+
+  choose(id) {
+    if (this.closed) return;
+    const item = this.items().find(item => item.id === id);
+    if (!item?.enabled) return;
+    closeOverlay(this.options.overlay);
+    item.action();
+  }
+
+  render(cx) {
+    const t = theme(), items = this.items();
+    this.at ??= items.find(item => item.enabled)?.id;
+    return v_flex().id("chat-menu").w_full().p(5).gap(2).bg(t.popover).text_size(12.8)
+      .track_focus(this.handle).on_key_down((e, cx) => {
+        if (this.closed) return;
+        if (e.key === "escape") closeOverlay(this.options.overlay);
+        else if (e.key === "down" || e.key === "up") {
+          const enabled = items.filter(item => item.enabled).map(item => item.id);
+          const at = enabled.indexOf(this.at);
+          this.at = at < 0 ? (e.key === "down" ? enabled[0] : enabled.at(-1))
+            : enabled[(at + (e.key === "down" ? 1 : enabled.length - 1)) % enabled.length];
+        } else if (e.key === "enter" || e.key === "space") this.choose(this.at);
+        else return;
+        cx.stop_propagation(); cx.notify();
+      })
+      .children(items.map(item => v_flex()
+        .child(h_flex().id(`chat-action-${item.id}`).h(32).px(9).items_center().rounded(5)
+          .text_color(item.enabled ? t.foreground : t.dim)
+          .when(item.id === this.at && item.enabled, el => el.bg(t.selected))
+          .when(item.enabled, el => el.cursor_pointer().hover(s => s.bg(t.hover)))
+          .on_click(() => this.choose(item.id)).child(item.label))
+        .when(Boolean(item.reason), el => el.child(div().px(9).pb(5).text_size(11).text_color(t.dim).child(item.reason)))));
+  }
+}

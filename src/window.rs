@@ -7255,6 +7255,131 @@ mod tests {
         assert_eq!(restored.terminal_menu.as_deref(), Some("personal-menu"));
     }
 
+    include!("window/tree_control_tests.rs");
+    include!("window/tree_root_tab_tests.rs");
+
+    fn validate_chat_menu_fixture_home(home: &std::path::Path) {
+        assert!(home.is_absolute(), "the fictional app home must be absolute");
+        assert!(home.file_name().unwrap().to_str().unwrap().starts_with("herdr-menu-26-fictional-"));
+        assert!(!home.exists(), "never reuse an existing app home");
+        let parent = home.parent().unwrap().canonicalize().unwrap();
+        let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).canonicalize().unwrap();
+        assert!(!parent.starts_with(&checkout), "the app home must be outside the checkout");
+        assert!(parent.ancestors().all(|p| !p.join(".git").exists()), "the app home must be outside Git");
+    }
+
+    #[test]
+    fn conversations_menu_preserves_native_pointer_and_focus() {
+        let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).canonicalize().unwrap();
+        let home = checkout.parent().unwrap().join(format!("herdr-menu-26-fictional-{}", std::process::id()));
+        validate_chat_menu_fixture_home(&home);
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "window::tests::chat_menu_native", "--nocapture", "--test-threads=1"])
+            .env("HERDR_APP_HOME", &home)
+            .env("HC_SESSION", format!("fictional-chat-menu-{}", std::process::id()))
+            .env_remove("HC_SCOPE")
+            .env_remove("HC_TERMINAL_ID")
+            .env_remove("HC_TERMINAL_SOCKET")
+            .env("HERDR_TEST_WINDOW", "chat_menu_native")
+            .output().unwrap();
+        if home.exists() { std::fs::remove_dir_all(&home).unwrap(); }
+        let log = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        assert!(output.status.success() && log.contains("1 passed"), "{log}");
+    }
+
+    #[gpui::test]
+    fn chat_menu_native(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("chat_menu_native") { return; }
+        validate_chat_menu_fixture_home(&crate::mods::app_dir());
+        let folder = crate::mods::mods_dir().join("chat-native");
+        std::fs::create_dir_all(&folder).unwrap();
+        for (name, bytes) in crate::mods::DEFAULT_MODS {
+            let Some(name) = name.strip_prefix("erik-conversations/") else { continue };
+            if !name.ends_with(".js") { continue; }
+            let path = folder.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        }
+        let script = include_str!("../defaults/mods/erik-conversations/main.js")
+            .replace("\"erik-conversations\"", "\"chat-native\"");
+        let (view, cx) = open_window(cx, "chat-native", &script, json!({
+            "id":"root", "type":"row", "children":[
+                {"id":"chats", "type":"block", "size":{"px":280}, "content":{"mod":"chat-native"}},
+                {"id":"terminal", "type":"block", "content":{"tab":"active"}}
+            ]
+        }));
+        view.update_in(cx, |this, window, cx| {
+            this.model.add_space("s", "Fictional", "", crate::model::Tab::new("a", "Current", "pa", "root-a"));
+            this.model.add_tab_unselected("s", crate::model::Tab::new("b", "Target", "pb", "root-b"));
+            this.model.select_tab("a");
+            this.model.focus_pane("pa");
+            this.documents.entry(String::new()).or_default().available = true;
+            this.sync(window, cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let before = view.update(cx, |this, _| this.model.focused_pane());
+        let mut captured = None;
+        for y in (80..400).step_by(16) {
+            let at = point(px(80.0), px(y as f32));
+            cx.simulate_mouse_down(at, gpui::MouseButton::Right, Default::default());
+            cx.simulate_mouse_up(at, gpui::MouseButton::Right, Default::default());
+            cx.run_until_parked();
+            if view.update(cx, |this, _| this.overlays.last().is_some_and(|overlay|
+                this.copies[&overlay.slot].inst.props["chatMenu"]["tab"] == "b")) {
+                captured = Some(at);
+                break;
+            }
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+        }
+        let at = captured.expect("native hit testing must reach the inactive Target row");
+        view.update_in(cx, |this, window, cx| {
+            let overlay = this.overlays.last().expect("right-click opens the native popup");
+            assert!(overlay.kind == super::OverlayKind::Popup);
+            assert_eq!(overlay.at, at);
+            assert_eq!(this.copies[&overlay.slot].inst.props["chatMenu"]["tab"], "b");
+            assert!(overlay.focus.contains_focused(window, cx));
+            assert_eq!(this.model.active_tab().unwrap().id, "a");
+            assert_eq!(this.model.focused_pane(), before);
+        });
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        view.update_in(cx, |this, window, _| {
+            assert!(this.overlays.is_empty());
+            assert_eq!(this.model.active_tab().unwrap().id, "a");
+            assert_eq!(this.model.focused_pane(), before);
+            assert!(this.terms["pa"].focus.is_focused(window));
+        });
+        crate::mods::set_shared("erik-conversations.direct.[\"s\",\"copilot\"]".into(),
+            json!({ "kind": "bound", "id": "b" }));
+        cx.simulate_mouse_down(at, gpui::MouseButton::Right, Default::default());
+        cx.simulate_mouse_up(at, gpui::MouseButton::Right, Default::default());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("down down enter");
+        cx.run_until_parked();
+        view.update(cx, |this, _| {
+            let overlay = this.overlays.last().expect("New group opens a name dialog");
+            let props = &this.copies[&overlay.slot].inst.props;
+            assert_eq!(props["tab"], "b");
+            assert_eq!(props["newGroup"], true);
+        });
+        cx.simulate_keystrokes("f i c t i o n a l enter");
+        cx.run_until_parked();
+        let groups = crate::mods::shared("erik-conversations.v1.s").expect("native input saves the existing chat group");
+        assert_eq!(groups[0]["name"], "fictional");
+        assert_eq!(groups[0]["members"], json!(["b"]));
+        assert_eq!(crate::mods::shared("erik-conversations.direct.[\"s\",\"copilot\"]"),
+            Some(json!({ "kind": "bound", "id": "b" })));
+        view.update(cx, |this, _| {
+            assert!(this.overlays.is_empty());
+            assert_eq!(this.model.active_tab().unwrap().id, "a");
+            assert_eq!(this.model.focused_pane(), before);
+            assert_eq!(this.model.spaces[0].tabs.iter().map(|tab| tab.id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        });
+    }
+
     /// Runs `window::tests::<name>` alone in a test process of its own, on a
     /// fresh app home: a window takes process-wide things (the app home, the
     /// mods' request channel) that tests beside it would otherwise share.

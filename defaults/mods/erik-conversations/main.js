@@ -2,6 +2,10 @@ import { View, div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { props, spaces, panes, machines, agents, terminals, theme, run, notify, shared, setShared, openOverlay, closeOverlay, knownAgents } from "herdr";
 import { WorkspacePanel, workspaceHidden, workspaceRoot, workspaceLaunchFolder, reconcileWorkspaceLaunches, openWorkspacePanel, setWorkspaceHidden } from "./workspace-actions.js";
+import { ChatMenu, openChatMenu } from "./chat-menu.js";
+import { ChatTreePanel, treeResultSummary } from "./tree-panel.js";
+import { ChatMcpPanel } from "./chat-mcp.js";
+import { isUnread, openUnreadChat, reconcileUnread } from "./unread.js";
 import { ChatLauncher, reconcileChatLaunches, chatLaunchWarning, hasLaunchProfileAdapter, captureChatLaunchContext, chatLaunchFolderArgs, chatLaunchFocus } from "./chat-launcher.js";
 import { reconcileChatTitles, chatDisplayTitle } from "./chat-titles.js";
 import { ChatSettingsEditor } from "./chat-settings.js";
@@ -83,7 +87,7 @@ function reports() {
 }
 
 const labels = { blocked: "Awaiting input", error: "Error", working: "Working", done: "Done",
-  unknown: "Unknown", offline: "Offline", loading: "Connecting" };
+  unknown: "Unknown", offline: "Offline", loading: "Connecting", unread: "Unread" };
 
 function displayState(state, connection) {
   if (connection !== "ready") return connection === "loading" ? "loading" : "offline";
@@ -112,16 +116,20 @@ function signal(state, count = null) {
     item.child(div().size(count ? 13 : 17).rounded_full().border_1().border_color(color)
       .flex().items_center().justify_center().child(div().size(count ? 6 : 8).rounded_full().bg(color))
       .loop("opacity", { from: 0.45, to: 1, period: 1800 }));
+  } else if (state === "unread") {
+    item.child(div().size(7).rounded_full().bg(t.accent));
   } else if (state === "done" || state === "error") {
     item.child(state === "done" ? "\u2713" : "\u00d7");
   } else return item.child(label);
   return count ? item.child(String(count)) : item;
 }
 
-function attention(tabs, connection, report) {
-  if (connection !== "ready") return signal(displayState(null, connection));
-  const states = tabs.map(report.state);
+function attention(space, tabs, connection, report) {
   const row = h_flex().items_center().flex_wrap().gap(7);
+  const unread = new Set(tabs.filter(tab => isUnread(space, tab)).map(tab => tab.id)).size;
+  if (unread) row.child(signal("unread", unread));
+  if (connection !== "ready") return row.child(signal(displayState(null, connection)));
+  const states = tabs.map(report.state);
   for (const state of ["blocked", "error", "working", "done"]) {
     const count = states.filter(s => s === state).length;
     if (count) row.child(signal(state, count));
@@ -215,7 +223,7 @@ function launch(space, key, cx, direct = false, replace = null, captured = null)
   const folder = captured?.folder ?? workspaceLaunchFolder(space);
   if (direct && !replace) {
     const state = reconcile(space, key);
-    if (state.tab) return run("tab.select", { id: state.tab.id });
+    if (state.tab) return openUnreadChat(space, state.tab);
     if (state.kind !== "empty") {
       notify({ title: state.until > Date.now() ? "Waiting for the direct chat" : "Direct chat unavailable. Check Chats before starting another.", level: "warning" });
       return;
@@ -241,7 +249,7 @@ function launch(space, key, cx, direct = false, replace = null, captured = null)
               (state.kind !== "pending" || !state.tab) && (!state.tab || !reports().running(state.tab, key))) {
             return startDirect(current, key, preset.run, folder);
           }
-          if (state.tab) return run("tab.select", { id: state.tab.id });
+          if (state.tab) return openUnreadChat(current, state.tab);
           if (state.kind === "empty") startDirect(current, key, preset.run, folder);
           return;
         }
@@ -271,7 +279,7 @@ function groupsFor(space) {
 
 function dialog(space, options) {
   openOverlay({ mod: "erik-conversations", kind: "dialog", width: 320, height: options.tab ? 300 : 146,
-    props: { space: space.id, ...options } });
+    props: { space: space.id, machine: space.machine ?? null, ...options } });
 }
 
 function chat(space, tab, report, connection, expanded) {
@@ -284,17 +292,23 @@ function chat(space, tab, report, connection, expanded) {
   const row = h_flex().id(`chat-${tab.id}`).items_center().flex_none().min_w(0).h(64).gap(10).px(12)
     .rounded(9).bg(wash).border_1().border_color(tab.active ? t.foreground : t.border)
     .cursor_pointer().hover(s => s.border_color(t.accent)).tooltip(title)
-    .on_click(e => e.modifiers?.shift ? edit() : run("tab.select", { id: tab.id }))
-    .on_mouse_down("right", (_, cx) => {
-      if (!helpers.length) return edit();
-      if (!expanded.delete(tab.id)) expanded.add(tab.id);
-      cx.notify();
+    .on_click(e => e.modifiers?.shift ? edit() : openUnreadChat(space, tab))
+    .on_mouse_down("right", (e, cx) => {
+      cx.stop_propagation();
+      openChatMenu(workspaceMod.mod, space, tab, e.position);
     })
     .when(state !== "idle", el => el.child(signal(state)))
+    .when(isUnread(space, tab), el => el.child(signal("unread")))
     .child(v_flex().flex_1().min_w(0).gap(4)
       .child(div().truncate().text_size(14).font_semibold().child(title))
-      .when(helpers.length > 0, el => el.child(h_flex().gap(5).text_size(12)
-        .tooltip("Subagents").child("\u21b3").child(String(helpers.length)))));
+      .when(helpers.length > 0, el => el.child(h_flex().id(`children-${tab.id}`).gap(5).text_size(12)
+        .cursor_pointer().tooltip(expanded.has(tab.id) ? "Hide child agents" : "Show child agents")
+        .on_click((_, cx) => {
+          cx.stop_propagation();
+          if (!expanded.delete(tab.id)) expanded.add(tab.id);
+          cx.notify();
+        })
+        .child(expanded.has(tab.id) ? "\u25be" : "\u25b8").child(String(helpers.length)))));
   if (!helpers.length || !expanded.has(tab.id)) return row;
   return v_flex().flex_none().gap(3).child(row)
     .children(helpers.map(({ child, depth, status, hasPane }) => {
@@ -314,6 +328,21 @@ export default class Conversations extends View {
   init(_props, cx) {
     this.expanded = new Set();
     const p = props();
+    if (p?.chatMcp) {
+      this.mcpPanel = new ChatMcpPanel(p, cx);
+      return;
+    }
+    if (p?.treeControl) {
+      this.treePanel = new ChatTreePanel(p, cx, result => notify({
+        title: result.action === "close" ? "Chat tree close result" : "Agent tree stop result",
+        body: treeResultSummary(result), level: result.complete ? "success" : "warning",
+      }));
+      return;
+    }
+    if (p?.chatMenu) {
+      this.chatMenu = new ChatMenu(p, cx, workspaceMod.mod, reports);
+      return;
+    }
     if (p?.chatSettings) {
       this.chatSettingsEditor = new ChatSettingsEditor(p, cx);
       return;
@@ -322,14 +351,22 @@ export default class Conversations extends View {
       this.workspacePanel = new WorkspacePanel(p, cx, workspaceMod.mod);
       return;
     }
-    if (p?.space && !p.tab) {
-      this.input = InputState.new({ value: p.name ?? "", placeholder: "Tab name" });
+    if (p?.space && (!p.tab || p.newGroup)) {
+      this.input = InputState.new({ value: p.name ?? "", placeholder: p.newGroup ? "Group name" : "Tab name" });
       this.input.on("submit", () => this.save());
       this.input.focus();
     }
   }
 
-  close() { this.workspacePanel?.close(); this.chatLauncher?.close(); this.chatSettingsEditor?.close(); }
+  close() {
+    this.closed = true;
+    this.workspacePanel?.close();
+    this.chatMenu?.close();
+    this.treePanel?.close();
+    this.mcpPanel?.close();
+    this.chatLauncher?.close();
+    this.chatSettingsEditor?.close();
+  }
 
   availableShortcuts(space, cx) {
     return cx.spawn(async cx => {
@@ -351,7 +388,7 @@ export default class Conversations extends View {
     const section = (id, title) => v_flex().id(id).flex_1().min_h(0).gap(8).overflow_y_scrollbar()
       .child(div().text_size(12).font_semibold().text_color(t.muted).child(title));
     const work = section("workspaces", "WORKSPACES")
-      .children(all.filter(s => !workspaceHidden(s)).map(s => tile(`space-${s.id}`, s.name, attention(s.tabs, connections.get(s.machine), report),
+      .children(all.filter(s => !workspaceHidden(s)).map(s => tile(`space-${s.id}`, s.name, attention(s, s.tabs, connections.get(s.machine), report),
         s.active, () => run("space.select", { id: s.id }))
         .tooltip(`${s.name}  ${s.machine ?? "Local"}  ${workspaceRoot(s) || "No assigned root"}`)
         .on_mouse_down("right", (e, cx) => {
@@ -362,7 +399,7 @@ export default class Conversations extends View {
       .when(all.some(workspaceHidden), el => el.child(button("hidden-spaces",
         `Hidden workspaces (${all.filter(workspaceHidden).length})`, () => openWorkspacePanel(workspaceMod.mod, "hidden"))
         .tooltip("Hidden on this desktop. Sessions keep running.")
-        .children(all.filter(workspaceHidden).map(s => attention(s.tabs, connections.get(s.machine), report)))));
+        .children(all.filter(workspaceHidden).map(s => attention(s, s.tabs, connections.get(s.machine), report)))));
     column.child(work);
     if (!space) return column;
     const agents = section("agents", "AGENTS").border_t(1).border_color(t.border).pt(12);
@@ -415,11 +452,22 @@ export default class Conversations extends View {
   }
 
   save(target = null) {
-    const p = props(), space = spaces().find(s => s.id === p.space);
+    if (this.closed) return;
+    const p = props(), space = spaces().find(s => s.id === p.space &&
+      (!("machine" in p) || (s.machine ?? null) === p.machine));
     if (!space) return closeOverlay(p.overlay);
+    if (p.tab && !machines().some(m => m.name === (space.machine ?? null) && m.layout === "ready"))
+      return closeOverlay(p.overlay);
     const groups = groupsFor(space);
     if (p.tab) {
       if (!space.tabs.some(tab => tab.id === p.tab)) return closeOverlay(p.overlay);
+      if (p.newGroup) {
+        const name = this.input.value().trim();
+        if (!name) return;
+        const id = groups.reduce((next, g) => Math.max(next, g.id + 1), 0);
+        groups.push({ id, name, members: [], folded: false, tint: Math.floor(Math.random() * palette.length) });
+        target = id;
+      } else if (target != null && !groups.some(g => g.id === target)) return closeOverlay(p.overlay);
       for (const g of groups) {
         g.members = g.members.filter(id => id !== p.tab);
         if (g.id === target) g.members.push(p.tab);
@@ -441,19 +489,23 @@ export default class Conversations extends View {
   }
 
   render(cx) {
+    if (this.mcpPanel) return this.mcpPanel.render(cx);
+    if (this.treePanel) return this.treePanel.render(cx);
+    if (this.chatMenu) return this.chatMenu.render(cx);
     if (this.chatSettingsEditor) return this.chatSettingsEditor.render(cx);
     reconcileChatLaunches(cx);
     reconcileChatTitles();
     this.chatLauncher?.reconcile(cx);
     if (this.workspacePanel) return this.workspacePanel.render(cx);
     reconcileWorkspaceLaunches();
+    reconcileUnread();
     const t = colors(), all = spaces(), p = props();
-    const space = all.find(s => p?.space ? s.id === p.space : s.active);
+    const space = all.find(s => p?.space ? s.id === p.space &&
+      (!("machine" in p) || (s.machine ?? null) === p.machine) : s.active);
     if (p?.space) {
       const form = v_flex().size_full().p(14).gap(8).text_size(13).text_color(t.foreground);
       if (!space) return form.child("Workspace unavailable");
-      if (p.tab) {
-        const direct = Array.from(shortcuts(space).keys()).some(key => directTab(space, key)?.id === p.tab);
+      if (p.tab && !p.newGroup) {
         form.id("targets").overflow_y_scrollbar()
         .child(button("rename-chat", "Rename chat", () => {
           closeOverlay(p.overlay);
@@ -463,12 +515,11 @@ export default class Conversations extends View {
           closeOverlay(p.overlay);
           openWorkspacePanel(workspaceMod.mod, "paths", space, p.tab);
         }));
-        if (direct) return form;
         return form.child("Move chat to")
         .child(button("standalone", "Standalone", () => this.save()))
         .children(groupsFor(space).map(g => button(`target-${g.id}`, g.name, () => this.save(g.id))));
       }
-      return form.child(p.group == null ? "New Tab" : "Rename Tab")
+      return form.child(p.newGroup ? "New group" : p.group == null ? "New Tab" : "Rename Tab")
         .child(Input.new(this.input).h(34).px(8).rounded(6).bg(t.background))
         .child(h_flex().justify_end().child(button("cancel", "Cancel", () => closeOverlay(p.overlay)))
           .child(button("save", "Save", () => this.save(), true)));
@@ -550,7 +601,7 @@ export default class Conversations extends View {
         const focus = tabs.find(tab => tab.active) ?? tabs[0];
         if (g.folded) items.child(div().truncate().text_size(12).text_color(t.muted)
           .child(chatDisplayTitle(space, focus)));
-        items.child(attention(tabs, connection, report));
+        items.child(attention(space, tabs, connection, report));
       }
       if (!g.folded) items.children(tabs.map(row));
       wrapper.child(items);
