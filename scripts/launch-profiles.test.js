@@ -139,3 +139,83 @@ test("customized native Copilot launches pin the inspected runtime without chang
   assert.deepEqual((await prepare(description.draft)).value.argv, ["copilot", "--mode", "autopilot", "--no-auto-update"]);
   assert.deepEqual((await prepare({ ...description.draft, autopilot: null })).value.argv, ["copilot"]);
 });
+
+test("category failure and no choices stay distinct from inheritance without leaking errors", async () => {
+  let current = null;
+  const service = createLaunchProfileService(host({ readCatalog: async () => {
+    if (!current) throw Error("private diagnostic");
+    return current;
+  } }));
+  let { value: description } = await service.describeLaunchProfile(target);
+  assert.equal(description.capabilities.models.status, "failed");
+  assert.ok(!JSON.stringify(description).includes("private diagnostic"));
+  const prepare = draft => service.prepareProfileLaunch({ description, draft, attemptId: "a", order: 1 });
+  assert.equal((await prepare(description.draft)).ok, true);
+  const chosen = { ...description.draft, model: { id: "fictional-a", provider: "fictional" } };
+  assert.equal((await prepare(chosen)).code, "discovery-failed");
+  current = { ...catalog, status: "empty", models: [] };
+  ({ value: description } = await service.describeLaunchProfile(target));
+  assert.equal(description.capabilities.models.status, "empty");
+  assert.equal((await prepare(chosen)).code, "no-models");
+});
+
+test("other installed engines and unavailable runtimes never receive Copilot flags", async () => {
+  let other = { ...runtime, flags: {}, argv: ["other", "literal 'quotes'; $(no)"] };
+  const service = createLaunchProfileService(host({ readRuntime: async () => other }));
+  const { value: description } = await service.describeLaunchProfile(target);
+  const prepare = draft => service.prepareProfileLaunch({ description, draft, attemptId: "a", order: 1 });
+  assert.equal(description.draft.autopilot, null);
+  assert.deepEqual((await prepare(description.draft)).value.argv, other.argv);
+  assert.equal((await prepare({ ...description.draft, autopilot: true })).code, "unsupported");
+  other = { ...other, installed: false };
+  assert.equal((await prepare(description.draft)).code, "runtime-unavailable");
+});
+
+test("a stale remembered model stays actionable and provider ambiguity never silently substitutes", async () => {
+  let current = structuredClone(catalog);
+  const service = createLaunchProfileService(host({
+    readCatalog: async () => current,
+    readState: () => ({ status: "ready", revisions: {}, rememberModel: true,
+      draft: { model: { id: "missing", provider: "fictional" }, reasoning: null },
+      provenance: { model: "remembered" }, remembered: { model: { status: "stale" } } }),
+  }));
+  let { value: description } = await service.describeLaunchProfile(target);
+  const prepare = draft => service.prepareProfileLaunch({ description, draft, attemptId: "a", order: 1 });
+  assert.equal(description.issues[0].code, "model-unavailable");
+  assert.equal(description.draft.model.id, "missing");
+  assert.equal((await prepare(description.draft)).code, "model-unavailable");
+  current.models.push({ ...current.models[0], provider: "different" });
+  ({ value: description } = await service.describeLaunchProfile(target));
+  assert.equal((await prepare({ ...description.draft,
+    model: { id: "fictional-a", provider: "fictional" } })).code, "ambiguous-model");
+});
+
+test("Terminal preparation omits argv and keeps the workspace path owner", async () => {
+  const service = createLaunchProfileService(createLaunchProfileHost({
+    spaces: () => [{ id: "work", machine: null, folder: "/fallback", tabs: [{ id: "chat", active: true }] }],
+    machines: () => [{ name: null, layout: "ready" }],
+    panes: () => [{ tab: "chat", focused: true, cwd: "/live" }],
+    workspaceLaunchFolder: (space, tab) => {
+      assert.equal(space.id, "work"); assert.equal(tab, "chat"); return { folder: "/owned" };
+    },
+    knownAgents: () => { throw Error("Terminal does not discover agents"); },
+    exec: () => { throw Error("Terminal does not execute metadata"); },
+  }));
+  const { value: description } = await service.describeLaunchProfile({ machine: null, workspace: "work", preset: "shell" });
+  const { value: prepared } = await service.prepareProfileLaunch({ description,
+    draft: description.draft, attemptId: "terminal", order: 1 });
+  assert.deepEqual(prepared.argv, []);
+  assert.deepEqual(prepared.native, { space: "work", folder: "/owned" });
+});
+
+test("configured command wrappers remain launchable without probing a different executable", async () => {
+  let probes = 0;
+  const adapter = createLaunchProfileHost({
+    knownAgents: async () => [{ key: "copilot", installed: true, run: ["C:\\custom\\copilot.cmd", "--configured"] }],
+    exec: async () => { probes++; throw Error("not the configured wrapper"); },
+  });
+  const found = await adapter.readRuntime(target);
+  assert.equal(probes, 0);
+  assert.deepEqual(found.argv, ["C:\\custom\\copilot.cmd", "--configured"]);
+  assert.equal(found.flags.model, undefined);
+});
