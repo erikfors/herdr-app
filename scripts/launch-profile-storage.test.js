@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createStoredLaunchProfileService } from "../defaults/mods/erik-conversations/stored-profile-service.js";
+import { launchProfileKey } from "../defaults/mods/erik-conversations/launch-profile-storage.js";
 
 const target = { machine: "fictional", workspace: "work", sourceTab: null, preset: "copilot",
   folder: "C:\\Fictional\\never-persist-this" };
@@ -108,4 +109,27 @@ test("duplicate and late success cannot overwrite newer memory or a deliberate d
     expectedRevisions: description.state.revisions });
   assert.equal((await record(pending)).value.model, "stale");
   assert.equal((await describe(f)).value.draft.model.id, "fictional-a");
+});
+
+test("malformed and future records remain untouched; failed writes cannot record a launch", async () => {
+  for (const [record, status] of [
+    [{ schema: 2, future: { keep: true } }, "newer"],
+    [{ schema: 1, revision: 0, apps: [{}], workspaces: [] }, "malformed"],
+    [{ schema: 1, revision: 0, apps: [], workspaces: [], unexpected: "preserve" }, "malformed"],
+  ]) {
+    const f = fixture({ [launchProfileKey]: record });
+    const { value: description } = await describe(f);
+    assert.equal(description.state.status, status);
+    const result = await f.service.saveLaunchDefaults({ description, scope: "workspace",
+      fields: { autopilot: false }, expectedRevisions: description.state.revisions });
+    assert.equal(result.code, "read-only");
+    assert.deepEqual(f.values[launchProfileKey], record);
+    assert.equal(f.writes, 0);
+  }
+  const f = fixture();
+  const { value: { snapshot } } = await prepare(f, 1);
+  f.fail();
+  assert.equal((await f.service.recordSuccessfulProfileLaunch({ snapshot, native: created(snapshot) })).code, "write-failed");
+  assert.equal((await describe(f)).value.state.remembered.model.status, "missing");
+  assert.equal(f.writes, 0);
 });
