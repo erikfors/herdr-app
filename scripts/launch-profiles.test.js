@@ -232,3 +232,31 @@ test("unchanged configured modes inherit the preset rather than conflict with de
     assert.deepEqual(prepared.value.argv, installed.argv);
   }
 });
+
+test("inherited prepare avoids catalog refresh and reuses only identity-checked target-scoped runtime metadata", async () => {
+  const operations = [];
+  let identity = "binary-a";
+  const adapter = createLaunchProfileHost({
+    spaces: () => [{ id: "work", machine: "fictional", folder: "/fictional", tabs: [] }],
+    machines: () => [{ name: "fictional", layout: "ready" }], panes: () => [],
+    workspaceLaunchFolder: () => ({ folder: "/fictional" }),
+    knownAgents: async () => [{ key: "copilot", installed: true, run: ["copilot"] }],
+    exec: async (command, args) => {
+      const request = JSON.parse(args.at(-1));
+      operations.push(request.operation);
+      return { code: 0, stdout: JSON.stringify({ identity, revision: "v1", executable: "/proven/copilot",
+        flags: { model: true, reasoning: true, mode: true, noAutoUpdate: true },
+        models: [{ id: "fiction-a", name: "Fiction A" }] }), stderr: "" };
+    },
+  });
+  const service = createLaunchProfileService(adapter);
+  const { value: description } = await service.describeLaunchProfile({ machine: "fictional", workspace: "work" });
+  const prepare = draft => service.prepareProfileLaunch({ description, draft, attemptId: "a", order: 1 });
+  const prepared = await prepare(description.draft);
+  assert.equal(prepared.ok, true);
+  assert.deepEqual(operations, ["inspect", "catalog", "fingerprint"]);
+  assert.equal(prepared.value.argv[0], "/proven/copilot");
+  assert.equal((await prepare({ ...description.draft, autopilot: null })).value.argv[0], "copilot");
+  identity = "replacement";
+  assert.equal((await prepare(description.draft)).code, "stale-runtime");
+});
