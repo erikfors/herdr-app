@@ -287,7 +287,8 @@ Herdr `shared.json`, even for remote targets:
 
 Entries contain scope identities, explicit `fields`, category `revisions`,
 and (workspace only) `rememberModel`, separate `modelSeed`/`connectionSeed`,
-`modelOrder`/`connectionOrder` and at most 64 opaque attempt/tab/order receipts.
+`modelOrder`/`connectionOrder`, a `lastOrder` attempt floor (including stale
+completions), and at most 64 opaque attempt/tab/order receipts.
 No directory, argv, executable, runtime configuration or raw prepared snapshot
 is persistable. The reader strictly validates the record. Missing data gets
 defaults; malformed or newer schema is preserved read-only.

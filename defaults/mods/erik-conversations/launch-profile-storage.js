@@ -48,7 +48,7 @@ function validRecord(record) {
     const seen = new Set();
     for (const entry of entries) {
       if (!keysOnly(entry, ["machine", "preset", "fields", "revisions", ...(workspace
-        ? ["workspace", "rememberModel", "modelSeed", "connectionSeed", "modelOrder", "connectionOrder", "receipts"] : [])]) ||
+        ? ["workspace", "rememberModel", "modelSeed", "connectionSeed", "modelOrder", "connectionOrder", "lastOrder", "receipts"] : [])]) ||
           !(entry.machine === null || text(entry.machine)) || !text(entry.preset) ||
           (workspace && !text(entry.workspace)) || !validFields(entry.fields) ||
           !keysOnly(entry.revisions, Object.keys(revisions())) ||
@@ -58,7 +58,7 @@ function validRecord(record) {
       if (seen.has(key)) return false;
       seen.add(key);
       if (entry.rememberModel !== undefined && typeof entry.rememberModel !== "boolean") return false;
-      for (const key of ["modelOrder", "connectionOrder"])
+      for (const key of ["modelOrder", "connectionOrder", "lastOrder"])
         if (entry[key] !== undefined && !natural(entry[key])) return false;
       if (entry.modelSeed !== undefined && (!keysOnly(entry.modelSeed, ["defaults", "intent"]) ||
           !natural(entry.modelSeed.defaults) || entry.modelSeed.defaults > record.revision ||
@@ -115,7 +115,7 @@ export function createLaunchProfileStore(host) {
       remembered.connections = { status: "ready", intent: copy(workspace.connectionSeed.intent) };
     }
     return { status, revisions: rev, rememberModel: workspace?.rememberModel ?? true,
-      nextOrder: Math.max(workspace?.modelOrder ?? 0, workspace?.connectionOrder ?? 0) + 1,
+      nextOrder: Math.max(workspace?.modelOrder ?? 0, workspace?.connectionOrder ?? 0, workspace?.lastOrder ?? 0) + 1,
       draft, provenance, remembered };
   }
   function readState(target) {
@@ -211,6 +211,7 @@ export function createLaunchProfileStore(host) {
         if (previous.tabId !== native.tabId) return profileFailure("invalid-success", "native");
         return { skipWrite: true, value: { status: "duplicate" } };
       }
+      entry.lastOrder = Math.max(entry.lastOrder ?? 0, snapshot.order);
       let model = "recorded";
       if (snapshot.revisions.modelDefaults !== state.revisions.modelDefaults ||
           snapshot.revisions.modelPreference !== state.revisions.modelPreference) model = "stale";
