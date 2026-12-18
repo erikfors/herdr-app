@@ -166,10 +166,15 @@ export class ChatSettingsEditor {
       });
     } catch (error) { this.error = String(error.message ?? error); cx.notify(); }
   }
+  saveScope() {
+    return JSON.stringify([this.draft.captured.context, this.draft.revision,
+      this.draft.edits, [...this.fields].sort()]);
+  }
   save(cx) {
     if (this.closed || this.entry?.draft.closed || this.busy || this.draft.loading || this.draft.error || !this.draft.view) return;
     const fields = writableGroups(this.draft.view, this.fields);
     if (!fields.length) return;
+    const scope = this.saveScope();
     this.busy = true; this.error = null; this.saved = false;
     return cx.spawn(async cx => {
       try {
@@ -179,7 +184,7 @@ export class ChatSettingsEditor {
         if (!result?.ok) throw new Error(result?.message
           ? `${result.field ? `${result.field}: ` : ""}${result.message}${result.remedy ? ` ${result.remedy}` : ""}`
           : result?.errors?.map(e => `${e.field ? `${e.field}: ` : ""}${e.message}`).join("\n") || "Project defaults were not saved.");
-        if (!this.closed) this.saved = true;
+        if (!this.closed && scope === this.saveScope()) this.saved = scope;
       } catch (error) { if (!this.closed) this.error = String(error.message ?? error); }
       finally { this.busy = false; if (!this.closed) cx.notify(); }
     });
@@ -250,7 +255,8 @@ export class ChatSettingsEditor {
         cx.notify();
       }, enabled && !draft.error && supported));
     }
-    if (this.saved) form.child("Project defaults saved. Cancel will not undo this save.");
+    if (this.saved && this.saved === this.saveScope())
+      form.child("Project defaults saved. Cancel will not undo this save.");
     return form.child(settingsButton("advanced-save", this.busy ? "Saving…" : "Save project defaults", cx => this.save(cx), cx, saveEnabled))
       .child(h_flex().gap(6)
         .child(settingsButton("advanced-cancel", "Cancel", () => this.dismiss(), cx, !this.busy))
