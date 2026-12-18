@@ -1,6 +1,6 @@
-import { exec, terminals, panes, spaces, machines } from "herdr";
+import { exec, terminals, panes, spaces, machines, run } from "herdr";
 
-export function createTreeRuntime(host = { exec, terminals, panes, spaces, machines }) {
+export function createTreeRuntime(host = { exec, terminals, panes, spaces, machines, run }) {
   let normalize = address => address;
   const json = async (args, timeout) => {
     const response = await host.exec("hc", args, { timeout: Math.max(1, Math.min(timeout, 3000)) });
@@ -9,6 +9,8 @@ export function createTreeRuntime(host = { exec, terminals, panes, spaces, machi
   };
   return {
     now: host.now ?? Date.now,
+    pause: host.pause,
+    closeTab: typeof host.run === "function" ? target => host.run("tab.close", { id: target.tab, confirmed: true }) : undefined,
     async snapshot(timeout = 3000) {
       const [status, mapping, list] = await Promise.all([
         json(["server", "status", "--json"], timeout), json(["machine", "ls", "--json"], timeout),
@@ -70,10 +72,6 @@ export async function controlChatTree(action, target, options = {}, runtime = cr
   const result = { action, target, cancelled: false, complete: false, observedComplete: false,
     members: [], survivors: [], unknown: [], failures: [], gaps: [] };
   if (action !== "stop" && !options.confirmed) return { ...result, cancelled: true };
-  if (action === "close") {
-    result.gaps.push("Close blocked: native pane/tab close has no awaited result or atomic expected-membership guard.");
-    return result;
-  }
   const now = runtime.now ?? Date.now;
   const deadline = now() + Math.max(1, Math.min(options.budgetMs ?? 20000, 20000));
   const remaining = () => Math.max(0, deadline - now());
@@ -105,10 +103,11 @@ export async function controlChatTree(action, target, options = {}, runtime = cr
   if (duplicate()) return result;
   const space = snapshot.spaces.find(s => s.id === target.space && (s.machine ?? null) === target.machine);
   const owned = snapshot.panes.filter(p => p.tab === target.tab && p.terminal).map(p => p.terminal);
-  if (!["stop", "force", "close"].includes(action) || !options.root || !target.terminals.includes(options.root)
-    || !snapshot.terminals.some(t => t.address === options.root)
+  const roots = new Set(action === "close" ? target.terminals : options.root ? [options.root] : []);
+  if (!["stop", "force", "close"].includes(action) || action !== "close" && (!options.root || !target.terminals.includes(options.root))
+    || [...roots].some(a => !snapshot.terminals.some(t => t.address === a) || !owned.includes(a))
     || !space?.tabs.some(t => t.id === target.tab)
-    || !owned.includes(options.root) || owned.some(a => !target.terminals.includes(a))
+    || owned.some(a => !target.terminals.includes(a))
     || snapshot.machines.find(m => m.name === target.machine)?.layout !== "ready") {
     result.gaps.push("Captured chat/root is stale, ambiguous or disconnected.");
     return result;
@@ -122,8 +121,8 @@ export async function controlChatTree(action, target, options = {}, runtime = cr
     const currentSpace = snapshot.spaces.find(s => s.id === target.space && (s.machine ?? null) === target.machine);
     const currentTab = currentSpace?.tabs.some(t => t.id === target.tab);
     const currentPanes = snapshot.panes.filter(p => p.tab === target.tab && p.terminal);
-    const captured = currentTab && currentPanes.every(p => target.terminals.includes(p.terminal))
-      && (rootControlled || currentPanes.some(p => p.terminal === options.root));
+    const captured = currentTab && (action === "close" || currentPanes.every(p => target.terminals.includes(p.terminal)))
+      && (action === "close" || rootControlled || currentPanes.some(p => p.terminal === options.root));
     if (!captured && !(rootControlled && !currentTab && currentPanes.length === 0)) {
       if (!result.gaps.includes("Captured chat ownership changed.")) result.gaps.push("Captured chat ownership changed.");
       return false;
@@ -143,7 +142,7 @@ export async function controlChatTree(action, target, options = {}, runtime = cr
     ledger.set(address, { ...row, outcome: "unknown" });
     for (const child of snapshot.terminals) if (child.parent === address) add(child.address);
   };
-  add(options.root);
+  for (const root of roots) add(root);
   const attempted = new Set();
   for (let wave = 0; wave < 4; wave++) {
     if (expired()) break;
@@ -162,11 +161,12 @@ export async function controlChatTree(action, target, options = {}, runtime = cr
         let current = snapshot.terminals.find(t => t.address === member.address);
         if (!current) current = await runtime.command("get", member.address, remaining());
         if (expired()) break;
+        if (roots.has(member.address) && current?.state === "finished") rootControlled = true;
         if (current?.state === "live" || current?.state === "running") {
           const response = await runtime.command(action === "stop" ? "interrupt" : "kill", member.address, remaining());
           member.operation = action === "stop" ? "interrupt" : "kill";
           member.evidence = response;
-          if (member.address === options.root) rootControlled = true;
+          if (roots.has(member.address)) rootControlled = true;
         }
       } catch (error) {
         member.error = String(error);
@@ -183,6 +183,9 @@ export async function controlChatTree(action, target, options = {}, runtime = cr
     if (expired()) break;
     result.gaps.push(...(snapshot.gaps ?? []).filter(g => !result.gaps.includes(g)));
     const size = ledger.size;
+    if (action === "close") for (const pane of snapshot.panes) {
+      if (pane.tab === target.tab && pane.terminal) { roots.add(pane.terminal); add(pane.terminal); }
+    }
     for (const row of snapshot.terminals) if (ledger.has(row.parent)) add(row.address);
     for (const member of ledger.values()) {
       if (expired()) { member.outcome = "unknown"; continue; }
@@ -207,11 +210,58 @@ export async function controlChatTree(action, target, options = {}, runtime = cr
   result.members = [...ledger.values()];
   result.unknown = result.members.filter(m => m.outcome === "unknown").map(m => m.address);
   result.survivors = result.members.filter(m => m.outcome === "survivor").map(m => m.address);
-  result.observedComplete = result.members.length > 0 && result.unknown.length === 0 && result.survivors.length === 0;
+  result.observedComplete = (result.members.length > 0 || action === "close") && result.unknown.length === 0 && result.survivors.length === 0;
   result.observedAt = now();
   result.complete = result.observedComplete && result.gaps.length === 0 && result.failures.length === 0;
   const inScope = new Set(ledger.keys());
+  if (action === "close" && result.complete) {
+    let queued = false;
+    for (let poll = 0; poll < 20 && !expired(); poll++) {
+      const hasTab = snapshot.spaces.some(s => s.id === target.space && (s.machine ?? null) === target.machine
+        && s.tabs.some(t => t.id === target.tab));
+      const left = snapshot.panes.filter(p => inScope.has(p.terminal));
+      if (!hasTab && !left.length) break;
+      const key = target.machine ?? "$local";
+      if (snapshot.machines.find(m => m.name === target.machine)?.layout !== "ready"
+        || snapshot.identities[key] !== identities[key]) {
+        result.gaps.push("Machine identity/connection changed during cleanup.");
+        break;
+      }
+      const rootPanes = snapshot.panes.filter(p => p.tab === target.tab);
+      if (rootPanes.some(p => p.terminal && !inScope.has(p.terminal))) {
+        result.gaps.push("New root appeared during structural reconciliation; root tab left open.");
+        for (const p of rootPanes) if (p.terminal && !inScope.has(p.terminal)) add(p.terminal);
+        result.members = [...ledger.values()];
+        result.unknown = result.members.filter(m => m.outcome === "unknown").map(m => m.address);
+        result.observedComplete = false;
+        break;
+      }
+      if (hasTab && !rootPanes.some(p => p.terminal) && !queued) {
+        if (!runtime.closeTab) { result.gaps.push("Runtime cannot close the remaining confirmed root tab."); break; }
+        try { await runtime.closeTab(target); queued = true; } catch (error) {
+          result.failures.push({ address: target.tab, error: String(error) });
+          break;
+        }
+      }
+      await runtime.pause?.(Math.min(200, remaining()));
+      if (expired()) break;
+      try { snapshot = await runtime.snapshot(remaining()); } catch (error) {
+        result.gaps.push(String(error)); break;
+      }
+      result.gaps.push(...(snapshot.gaps ?? []).filter(g => !result.gaps.includes(g)));
+    }
+  }
   result.remainingPanes = snapshot.panes.filter(p => inScope.has(p.terminal)).map(p => p.pane);
   result.remainingTabs = [...new Set(snapshot.panes.filter(p => inScope.has(p.terminal)).map(p => p.tab))];
+  if (action === "close") {
+    expired();
+    result.structuralComplete = result.remainingPanes.length === 0
+      && !snapshot.spaces.some(s => s.id === target.space && s.tabs.some(t => t.id === target.tab));
+    result.complete = result.observedComplete && result.structuralComplete && result.gaps.length === 0 && result.failures.length === 0;
+    if (!result.structuralComplete) result.gaps.push("Native automatic cleanup has not removed every scoped pane and the root tab.");
+    if (snapshot.spaces.some(s => s.id === target.space && s.tabs.some(t => t.id === target.tab))
+      && !result.remainingTabs.includes(target.tab)) result.remainingTabs.push(target.tab);
+  }
+  result.observedAt = now();
   return result;
 }

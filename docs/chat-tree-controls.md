@@ -22,14 +22,25 @@ unknowns, failures and discovery gaps from observed stopped members.
 
 ## Capability gates
 
-**Close remains blocked before sending any lifecycle or layout command.**
-Native `pane.close` accepts only a pane ID, and `tab.close` accepts no expected
-membership/document version. They queue work without an awaited result.
-Re-reading a mixed tab cannot atomically prevent another client replacing its
-pane or adding unrelated work before native close executes. Last-pane/last-tab
-delegation and unexposed `closable:false` also prevent reliable cleanup
-diagnostics. The adapter must not attempt best-effort destructive cleanup or
-claim the whole chat closed. No core/API expansion is part of this ticket.
+**Automatic native cleanup avoids conditional descendant pane removal.**
+Close explicitly kills every captured whole-tab root and recursive descendant
+by terminal identity. The native app removes exited/killed terminal panes with
+its own membership checks, retaining unrelated terminal/mod panes in mixed
+child tabs. A native isolated observer verified that behavior and the shared
+document write on reopening the app after the kills.
+
+Core alone retains the layout document while the app is closed; the guide's
+“even if Herdr was closed” behavior is reconciliation on reopening, not immediate
+core-side document mutation. Native fixture timers must advance for the
+app's periodic write to run.
+
+No descendant `pane.close` or `tab.close` is issued. Once terminal cleanup has
+left only mod panes in the **confirmed whole root tab**, the existing explicit
+`tab.close {id,confirmed:true}` may remove that entire authorized tab.
+Its queued acknowledgement is not success: the adapter observes disappearance.
+New root membership, unavailable layouts, remaining scoped panes/tabs and
+unsupported root-close operations remain incomplete. No new core/API is needed
+for the demonstrated automatic-cleanup path.
 
 Discovery is an observation, not an atomic tree freeze. Missing retained
 ancestors, unresolved parent aliases, offline cores, unsupported responses,
@@ -58,10 +69,12 @@ four fake agents were interrupted, then all four were explicitly terminated;
 an unrelated fifth agent remained working/live. The visible child carries a
 space label, its deeper children outlive their parent, and a fictional mixed
 tab preserves the unrelated pane. The adapter module passed native app
-checking; Close sent no operation and reported its capability gate.
-This is native **core** lifecycle evidence with fictional app structure,
-not proof of mounted native app layout cleanup. Native structural app proof
-remains blocked by the Close capability gap.
+checking. The additional `--layout-proof <freshly-built-test.exe>` mode stores
+a real native document, then reopens a muted GPUI native test window. It verified
+root-tab removal, preservation of an unrelated terminal and a mod in a mixed
+child tab, and persistence of the cleaned document.
+The widened fresh-active Close adapter fixture is pending its next checkpoint
+check; the previous broad Close gate is superseded by this observed path.
 Use only fresh, muted app/core homes outside Git, clear inherited `HC_*`
 routing, and never control live user sessions. This adapter checkpoint is
 not completed acceptance for #29.

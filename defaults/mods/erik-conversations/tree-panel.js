@@ -9,7 +9,7 @@ export function openTreeControl(mod, action, target) {
 }
 
 export function treeResultSummary(result) {
-  return `${result.complete ? "Stopped observed" : "Incomplete"} tree: ${result.members.length} members. `
+  return `${result.complete ? result.action === "close" ? "Closed observed" : "Stopped observed" : "Incomplete"} tree: ${result.members.length} members. `
     + `Survivors: ${result.survivors.join(", ") || "none"}. Unknown: ${result.unknown.join(", ") || "none"}. `
     + `Failures: ${result.failures.map(f => f.address).join(", ") || "none"}. ${result.gaps.join(" ")}`;
 }
@@ -20,6 +20,7 @@ export class ChatTreePanel {
     this.action = options.treeControl.action;
     this.target = options.treeControl.target;
     this.runtime = runtime;
+    if (!runtime.pause && cx.timer?.after) runtime.pause = ms => new Promise(resolve => cx.timer.after(ms, resolve));
     this.report = report;
     this.handle = cx.focus_handle();
     this.handle.focus();
@@ -54,6 +55,7 @@ export class ChatTreePanel {
         }
         if (this.roots.length === 1) this.root = this.roots[0];
         this.gaps = snapshot.gaps;
+        this.loaded = true;
       } catch (error) { this.error = String(error); }
       cx.notify();
     });
@@ -62,11 +64,12 @@ export class ChatTreePanel {
   close() { this.closed = true; }
 
   execute(cx) {
-    if (this.closed || this.started || !this.root || this.action === "close") return;
+    if (this.closed || this.started || !this.loaded || this.action !== "close" && !this.root) return;
     this.started = true;
+    cx.notify();
     cx.spawn(async cx => {
       this.result = await controlChatTree(this.action, this.target,
-        { root: this.root, confirmed: this.action === "force" }, this.runtime);
+        { root: this.root, confirmed: this.action !== "stop" }, this.runtime);
       this.report(this.result);
       cx.notify();
     });
@@ -77,7 +80,7 @@ export class ChatTreePanel {
     return v_flex().id("tree-control").p(16).gap(12).bg(t.popover).text_color(t.foreground)
       .track_focus(this.handle).on_key_down((e, cx) => {
         if (this.closed) return;
-        if (e.key === "escape") closeOverlay(this.options.overlay);
+        if (e.key === "escape") { if (!this.started || this.result) closeOverlay(this.options.overlay); }
         else if ((e.key === "down" || e.key === "up") && !this.started && this.roots.length) {
           const at = this.roots.indexOf(this.root);
           this.root = this.roots[(at + (e.key === "down" ? 1 : this.roots.length - 1)) % this.roots.length];
@@ -87,7 +90,7 @@ export class ChatTreePanel {
       })
       .child(div().child(this.action === "force" ? "Force stop" : this.action === "close" ? "Close chat" : "Stop"))
       .child(div().child(this.action === "close"
-        ? "Close covers the whole clicked tab, every independent root and all recursive descendants. Blocked: native close lacks an awaited result and atomic membership guard."
+        ? "Close covers the whole clicked tab, every independent root and all recursive descendants. Active work will end; panes and the chat may disappear. No retained transcript guarantee."
         : "Choose an agent root. This includes every recursive descendant, visible, hidden or outliving, not unrelated roots."))
       .when(this.action === "force", el => el.child(div().child(
         "Force stop ends programs. Terminal panes or the chat may disappear. There is no retained transcript guarantee.")))
@@ -101,9 +104,11 @@ export class ChatTreePanel {
       .when(Boolean(this.result), el => el.child(div().child(treeResultSummary(this.result)))
         .children(this.result.members.map(m => div().child(`${m.address}: ${m.outcome}${m.error ? ` (${m.error})` : ""}`))))
       .child(h_flex().gap(10)
-        .child(div().id("tree-cancel").cursor_pointer().on_click(() => closeOverlay(this.options.overlay)).child("Cancel"))
+        .child(div().id("tree-cancel").cursor_pointer().on_click(() => {
+          if (!this.started || this.result) closeOverlay(this.options.overlay);
+        }).child(this.started && !this.result ? "Controlling…" : "Cancel"))
         .child(div().id("tree-execute").on_click(() => this.execute(cx))
-          .child(this.result ? "Tree result above" : this.started ? "Controlling observed tree…" : this.action === "close" ? "Close blocked"
+          .child(this.result ? "Tree result above" : this.started ? "Controlling observed tree…" : this.action === "close" ? "Confirm close whole tab"
             : this.action === "force" ? "Confirm force stop" : "Stop selected tree")));
   }
 }

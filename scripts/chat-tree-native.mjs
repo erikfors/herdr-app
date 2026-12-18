@@ -125,6 +125,7 @@ report("working"); setInterval(() => {}, 1000);`);
     { pane: "fictional-p2", tab: "fictional-mixed", terminal: visible },
     { pane: "fictional-p3", tab: "fictional-mixed", terminal: unrelated },
   ];
+  if (independent) paneRows.push({ pane: "fictional-independent", tab: "fictional-root", terminal: independent });
   const runtime = createTreeRuntime({
     exec: async (_, args, options) => {
       if (["interrupt", "kill", "get"].includes(args[0])) {
@@ -137,7 +138,7 @@ report("working"); setInterval(() => {}, 1000);`);
     spaces: () => [{ id: "fictional-space", machine: null, tabs: [{ id: "fictional-root" }, { id: "fictional-mixed" }] }],
     machines: () => [{ name: null, layout: "ready" }],
   });
-  const target = { machine: null, space: "fictional-space", tab: "fictional-root", terminals: [root] };
+  const target = { machine: null, space: "fictional-space", tab: "fictional-root", terminals: independent ? [root, independent] : [root] };
   for (const address of owned) {
     let row;
     for (let i = 0; i < 15; i++) {
@@ -156,6 +157,7 @@ report("working"); setInterval(() => {}, 1000);`);
   assert.equal(forced.complete, true, JSON.stringify(forced));
   for (const address of [root, visible, hidden, outliving]) assert.equal(hc(["get", address]).state, "finished");
   assert.equal(hc(["get", unrelated]).state, "live");
+  let close;
   if (layoutProof) {
     const observer = process.argv[process.argv.indexOf("--layout-proof") + 1];
     assert.ok(observer && existsSync(observer), "Layout proof requires the freshly built native observer test executable.");
@@ -168,11 +170,60 @@ report("working"); setInterval(() => {}, 1000);`);
     const closedAppLayout = (await rpc.call("doc.get", { name: "herdr-app" })).value;
     assert.ok(nodes(closedAppLayout).some(n => n.content?.terminal === root), "Core keeps the document; app reconciles it on reopen.");
     hc(["kill", independent]);
+    const closeRoot = start("fictional-tree-close-root", null, false, "fictional-root");
+    const closeVisible = start("fictional-tree-close-visible", closeRoot, true, "fictional-mixed");
+    const closeHidden = start("fictional-tree-close-hidden", closeVisible);
+    const closeOutliving = start("fictional-tree-close-outliving", closeHidden);
+    const closeIndependent = start("fictional-tree-close-other", null, false, "fictional-root");
+    const closing = [closeRoot, closeVisible, closeHidden, closeOutliving, closeIndependent];
+    for (const address of closing) {
+      let row;
+      for (let i = 0; i < 15; i++) {
+        row = hc(["get", address]);
+        if (row.status?.state === "working") break;
+        await new Promise(r => setTimeout(r, 100));
+      }
+      assert.equal(row.status?.state, "working");
+    }
+    const pane = (id, terminal) => ({ id, type: "block", content: { terminal } });
+    const current = await rpc.call("doc.get", { name: "herdr-app" });
+    await rpc.call("doc.set", { name: "herdr-app", version: current.version, value: { spaces: [
+      { id: "fictional-space", name: "Fictional", folder: "", tabs: [
+        { id: "fictional-root", name: "Close roots", root: { id: "root-row", type: "row", children: [
+          pane("fictional-p1", closeRoot), pane("fictional-independent", closeIndependent),
+        ] } },
+        { id: "fictional-mixed", name: "Mixed", root: { id: "mixed-row", type: "row", children: [
+          pane("fictional-p2", closeVisible), pane("fictional-p3", unrelated),
+          { id: "fictional-mod", type: "block", content: { mod: "fictional-readonly" } },
+        ] } },
+      ] },
+    ] } });
     Object.assign(env, { HERDR_TREE_NATIVE_CORE: core, HERDR_TREE_UNRELATED: unrelated,
       HERDR_TEST_WINDOW: "native_tree_close_observer" });
-    invoke(observer, ["--exact", "window::tests::native_tree_close_observer", "--nocapture", "--test-threads=1"], 30000);
+    const original = runtime.snapshot;
+    let observed = false;
+    runtime.snapshot = async timeout => {
+      const snapshot = await original(timeout);
+      if (!observed && closing.every(address => snapshot.terminals.find(t => t.address === address)?.state === "finished")) {
+        invoke(observer, ["--exact", "window::tests::native_tree_close_observer", "--nocapture", "--test-threads=1"], 30000);
+        observed = true;
+      }
+      const value = (await rpc.call("doc.get", { name: "herdr-app" })).value;
+      const panes = [], walk = (node, tab) => {
+        if (node.content) panes.push({ pane: node.id, tab, terminal: node.content.terminal ?? null });
+        for (const child of node.children ?? []) walk(child, tab);
+      };
+      for (const space of value.spaces) for (const tab of space.tabs) walk(tab.root, tab.id);
+      return { ...snapshot, panes, spaces: value.spaces.map(s => ({ ...s, machine: null })) };
+    };
+    controlCalls.length = 0;
+    close = await controlChatTree("close", { ...target, terminals: [closeRoot, closeIndependent] }, { confirmed: true }, runtime);
+    assert.equal(close.complete, true, JSON.stringify(close));
+    assert.equal(close.members.length, 5);
+    assert.deepEqual(controlCalls, closing.map(address => ["kill", address]));
+    for (const address of closing) assert.equal(hc(["get", address]).state, "finished");
     const cleaned = (await rpc.call("doc.get", { name: "herdr-app" })).value;
-    assert.ok(!nodes(cleaned).some(n => n.content?.terminal === root || n.content?.terminal === visible));
+    assert.ok(!nodes(cleaned).some(n => n.content?.terminal === closeRoot || n.content?.terminal === closeVisible));
     assert.ok(nodes(cleaned).some(n => n.id === "fictional-p3" && n.content?.terminal === unrelated));
     assert.ok(nodes(cleaned).some(n => n.id === "fictional-mod" && n.content?.mod === "fictional-readonly"));
     assert.ok(!cleaned.spaces.some(s => s.tabs.some(t => t.id === "fictional-root")));
@@ -180,9 +231,10 @@ report("working"); setInterval(() => {}, 1000);`);
     console.log(JSON.stringify({ nativeAutomaticPaneCleanup: true, rootTabRemoved: true,
       mixedTerminalPreserved: true, mixedModPreserved: true, appWasClosed: true }));
   }
-  const close = await controlChatTree("close", target, { confirmed: true }, runtime);
-  assert.equal(close.complete, false);
-  assert.match(close.gaps.join(" "), /atomic.*membership/);
+  if (!layoutProof) {
+    close = await controlChatTree("close", target, { confirmed: true }, runtime);
+    assert.equal(close.complete, false, "Fictional static panes are not proof of native structural cleanup.");
+  }
   assert.ok(controlCalls.every(([, address]) => address !== unrelated));
   mkdirSync("native-mod");
   copyFileSync(join(repo, "defaults", "mods", "erik-conversations", "tree-controls.js"), "native-mod\\tree-controls.js");
@@ -194,7 +246,8 @@ import {ChatTreePanel} from "./tree-panel.js";
 export default class extends View { render() { return div().child("Fictional tree boundary loaded"); } }`);
   invoke(app, ["check", join(home, "native-mod")], 30000);
   console.log(JSON.stringify({ stopped: stopped.members.length, forced: forced.members.length,
-    unrelatedPreserved: true, nativeModCheck: true, closeBlocked: true, structuralAppProof: "pending" }));
+    closed: close.members.length, unrelatedPreserved: true, nativeModCheck: true,
+    structuralAppProof: layoutProof ? "verified" : "not requested" }));
 } catch (error) {
   console.error(`Isolated tree proof failed: ${error.message}`);
   throw error;

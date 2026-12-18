@@ -104,13 +104,27 @@ test("graceful stop reconciles new and disappearing descendants and reports work
   assert.ok(f.calls.every(c => c[0] !== "kill"));
 });
 
-test("Close is blocked before termination because queued native cleanup cannot guard changed membership", async () => {
+test("Close kills every whole-tab root tree and observes automatic cleanup without closing mixed child tabs", async () => {
   const { controlChatTree } = adapter();
-  const f = fixture([{ address: "t1", state: "live" }]);
+  const rows = [{ address: "t1", state: "live" }, { address: "t2", parent: "t1", state: "live" },
+    { address: "t9", state: "live" }, { address: "other", state: "live" }];
+  const f = fixture(rows);
+  f.target.terminals.push("t9");
+  const original = f.runtime.snapshot;
+  f.runtime.snapshot = async () => {
+    const s = await original();
+    s.panes.push({ pane: "p9", tab: "t", terminal: "t9" }, { pane: "mod", tab: "child-tab", terminal: null });
+    s.panes = s.panes.filter(p => !p.terminal || rows.find(t => t.address === p.terminal)?.state !== "finished");
+    if (!s.panes.some(p => p.tab === "t")) s.spaces[0].tabs = s.spaces[0].tabs.filter(t => t.id !== "t");
+    return s;
+  };
+  f.runtime.closeTab = async () => assert.fail("Automatic terminal cleanup must avoid structural close.");
   const result = await controlChatTree("close", f.target, { confirmed: true }, f.runtime);
-  assert.deepEqual(f.calls, []);
-  assert.equal(result.complete, false);
-  assert.match(result.gaps.join(" "), /atomic.*membership/i);
+  assert.deepEqual(f.calls.filter(c => c[0] === "kill"), [["kill", "t1"], ["kill", "t2"], ["kill", "t9"]]);
+  assert.equal(result.complete, true);
+  assert.equal(result.structuralComplete, true);
+  assert.deepEqual(result.remainingPanes, []);
+  assert.equal(rows.find(t => t.address === "other").state, "live");
 });
 
 test("partial failures, loss and renamed machine identities remain incomplete without controlling a replacement core", async () => {
@@ -263,4 +277,25 @@ test("final disappearance lookup arriving after the deadline cannot turn missing
   assert.equal(result.complete, false);
   assert.deepEqual(result.unknown, ["t1"]);
   assert.match(result.gaps.join(" "), /deadline/i);
+});
+
+test("Close queues only its confirmed whole root tab after terminal cleanup and verifies disappearance", async () => {
+  const { controlChatTree } = adapter();
+  const rows = [{ address: "t1", state: "live" }, { address: "other", state: "live" }];
+  const f = fixture(rows);
+  let closed = false;
+  const original = f.runtime.snapshot;
+  f.runtime.snapshot = async () => {
+    const s = await original();
+    s.panes = s.panes.filter(p => p.terminal === "other" || p.terminal === "t1" && rows[0].state === "live");
+    if (!closed) s.panes.push({ pane: "root-mod", tab: "t", terminal: null });
+    else s.spaces[0].tabs = s.spaces[0].tabs.filter(t => t.id !== "t");
+    return s;
+  };
+  f.runtime.closeTab = async target => { f.calls.push(["tab.close", target.tab]); closed = true; };
+  const result = await controlChatTree("close", f.target, { confirmed: true }, f.runtime);
+  assert.deepEqual(f.calls, [["kill", "t1"], ["tab.close", "t"]]);
+  assert.equal(result.complete, true);
+  assert.equal(result.structuralComplete, true);
+  assert.equal(rows[1].state, "live");
 });

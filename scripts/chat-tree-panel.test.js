@@ -88,3 +88,30 @@ test("mounted Stop exposes full-tree survivors and supports keyboard root choice
   await panel.settle();
   assert.equal(calls.length, 2);
 });
+
+test("mounted Close confirms whole-tab active work and removes both root trees without touching mixed peers", async () => {
+  const target = { machine: null, space: "s", tab: "t", terminals: ["t1", "t9"] };
+  const rows = [{ address: "t1", state: "live" }, { address: "t2", parent: "t1", state: "live" },
+    { address: "t9", state: "live" }, { address: "t8", state: "live" }];
+  const calls = [], runtime = { snapshot: async () => {
+    const panes = [{ pane: "p1", tab: "t", terminal: "t1" }, { pane: "p9", tab: "t", terminal: "t9" },
+      { pane: "p2", tab: "mixed", terminal: "t2" }, { pane: "p8", tab: "mixed", terminal: "t8" }]
+      .filter(p => rows.find(t => t.address === p.terminal).state === "live");
+    return { terminals: structuredClone(rows), panes, spaces: [{ id: "s", machine: null,
+      tabs: panes.some(p => p.tab === "t") ? [{ id: "t" }, { id: "mixed" }] : [{ id: "mixed" }] }],
+    machines: [{ name: null, layout: "ready" }], identities: { $local: "fictional" }, gaps: [] };
+  }, command: async (operation, address) => {
+    calls.push([operation, address]);
+    const row = rows.find(t => t.address === address); row.state = "finished"; return { ...row };
+  } };
+  const panel = mount("close", target, runtime);
+  await panel.settle();
+  assert.match(panel.text.join(" "), /whole.*tab.*active work/i);
+  assert.deepEqual(calls, []);
+  panel.click("tree-execute");
+  await panel.settle();
+  assert.deepEqual(calls, [["kill", "t1"], ["kill", "t2"], ["kill", "t9"]]);
+  assert.equal(panel.reports[0].complete, true);
+  assert.match(panel.text.join(" "), /Closed observed.*3/);
+  assert.equal(rows[3].state, "live");
+});
