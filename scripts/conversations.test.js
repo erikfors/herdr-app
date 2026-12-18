@@ -481,6 +481,27 @@ test("unknown connection selections and unsupported controls remain warnings wit
   assert.ok(!editor.has("advanced-plugins-restricted"));
 });
 
+test("failed settings discovery keeps edits and offers a read-only retry without launching", async () => {
+  const calls = [];
+  let attempts = 0;
+  const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, new Map(), {
+    launchProfiles: profileFixture(),
+    settingsBinding: { describe: async () => {
+      if (++attempts === 1) throw new Error("Metadata unavailable. Retry discovery.");
+      return { model: { state: "ready", value: "fixture", label: "Recovered model",
+        options: [{ id: "fixture", label: "Recovered model" }] } };
+    } },
+    knownAgents: async () => [{ key: "copilot", installed: true }],
+  });
+  ui.click("new-chat"); await ui.settle();
+  ui.input(0, "Keep this title");
+  assert.ok(ui.text.includes("Metadata unavailable. Retry discovery."));
+  ui.click("chat-settings-retry"); await ui.settle();
+  assert.ok(ui.text.includes("Model: Recovered model"));
+  assert.equal(ui.inputValue(0), "Keep this title");
+  assert.deepEqual(calls, []);
+});
+
 test("main setup keeps a connection summary with honest unavailable counts and hover names gate, not inline tools", async () => {
   const calls = [], remembered = [], store = new Map();
   const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, store, {
