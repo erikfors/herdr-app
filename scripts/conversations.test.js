@@ -383,6 +383,45 @@ test("settings projection renders supplied model choices and compatible reasonin
   assert.equal(store.size, 0);
 });
 
+test("separate Advanced editor cancels draft edits but preserves a deliberate project-default save", async () => {
+  const calls = [], saves = [];
+  const space = { id: "s", active: true, machine: null, tabs: [] };
+  const ui = mount(null, [space], calls, new Map(), {
+    launchProfiles: profileFixture(),
+    settingsBinding: {
+      describe: async (_captured, edits) => ({
+        agent: { value: "copilot", label: "Copilot" },
+        autopilot: { supported: true, value: edits.autopilot ?? true },
+      }),
+      saveProjectDefaults: async (captured, edits, fields) => {
+        saves.push({ context: captured.context, edits, fields });
+        return { ok: true };
+      },
+    },
+    knownAgents: async () => [{ key: "copilot", name: "Copilot", installed: true }],
+  });
+  ui.click("new-chat"); await ui.settle();
+  ui.click("chat-advanced-settings");
+  assert.equal(calls.at(-1).kind, "dialog");
+  const editor = ui.openOverlay(); await editor.settle();
+  assert.ok(editor.text.includes("Autopilot: On"));
+  editor.click("advanced-autopilot"); await editor.settle();
+  await editor.click("advanced-save"); await editor.settle();
+  assert.deepEqual(saves, [{
+    context: { machine: null, workspaceId: "s" },
+    edits: { rememberModel: true, autopilot: false },
+    fields: ["agent", "autopilot", "connections"],
+  }]);
+  editor.click("advanced-cancel"); await ui.settle();
+  ui.click("chat-advanced-settings");
+  const reopened = ui.openOverlay(); await reopened.settle();
+  assert.ok(reopened.text.includes("Autopilot: On"));
+  reopened.click("advanced-cancel");
+  ui.click("chat-cancel");
+  assert.equal(saves.length, 1);
+  assert.ok(!calls.some(call => Array.isArray(call) && call[0] === "tab.new"));
+});
+
 test("main setup keeps a connection summary with honest unavailable counts and hover names gate, not inline tools", async () => {
   const calls = [], remembered = [], store = new Map();
   const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, store, {
