@@ -261,11 +261,12 @@ export class ChatLauncher {
 
   render(cx) {
     const t = theme();
+    const unavailableFolder = !("folder" in this.captured.folder) && this.captured.inheritedFolder === null;
     const form = v_flex().flex_none().p(10).gap(7).rounded(8).bg(t.background)
       .child(`New chat in ${this.workspaceName}`)
       .child(`Machine: ${this.context.machine ?? "Local"}`)
       .child(`${this.folderLabel}`)
-      .child(`Effective folder: ${this.folder || "Machine home fallback"}`)
+      .child(`Effective folder: ${unavailableFolder ? "Unavailable — inherited source pane is ambiguous" : this.folder || "Machine home fallback"}`)
       .child("Title (optional)")
       .child(Input.new(this.title).h(32))
       .child(`Profile: ${this.agentKey}`)
