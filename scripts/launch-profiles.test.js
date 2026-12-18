@@ -393,9 +393,16 @@ for (const presetArgs of [["--config-dir", "fictional-alternate"], ["--config-di
   test(`alternate config ${form} keeps unchanged native preset launch available`, async () => {
     const f = metadataFixture({ presetArgs });
     const { value: description } = await f.describe();
+    assert.equal(description.draft.autopilot, true);
+    const defaultLaunch = await f.service.prepareProfileLaunch({ description, draft: description.draft,
+      attemptId: "alternate-autopilot", order: 1 });
+    assert.equal(defaultLaunch.ok, true);
+    assert.deepEqual(defaultLaunch.value.argv,
+      [f.pathBinary, ...presetArgs, "--mode", "autopilot", "--no-auto-update"]);
     const prepared = await f.service.prepareProfileLaunch({ description,
-      draft: { ...description.draft, autopilot: null }, attemptId: "alternate-inherited", order: 1 });
+      draft: { ...description.draft, autopilot: null }, attemptId: "alternate-inherited", order: 2 });
     assert.equal(prepared.ok, true);
     assert.deepEqual(prepared.value.argv, f.argv);
+    assert.ok(f.launches.every(launch => !launch.args.includes("--headless")));
   });
 }

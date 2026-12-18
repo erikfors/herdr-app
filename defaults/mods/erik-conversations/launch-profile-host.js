@@ -1,5 +1,6 @@
 import { copilotMetadataScript } from "./copilot-metadata.js";
 import { safeConnectionName, unavailableConnections } from "./launch-connections.js";
+import { hasConnectionPreset, hasPresetFlag } from "./profile-helpers.js";
 
 const text = value => typeof value === "string" && value.length > 0 && value.length < 4096 &&
   !/[\x00-\x1f\x7f]/.test(value);
@@ -77,9 +78,7 @@ export function createLaunchProfileHost(host) {
     async readConnections(target, runtime) {
       if (runtime.source !== "copilot-help" || (!runtime.flags.mcpList && !runtime.flags.pluginList))
         return unavailableConnections();
-      if (runtime.argv.slice(1).some(arg => ["--config-dir", "--plugin-dir", "--additional-mcp-config",
-        "--enable-mcp-server", "--disable-mcp-server", "--disable-builtin-mcps"]
-        .some(flag => arg === flag || arg.startsWith(flag + "="))))
+      if (hasConnectionPreset(runtime.argv))
         return unavailableConnections();
       try {
         const result = await metadata(target, runtime.argv[0], "connections",
@@ -115,6 +114,7 @@ export function createLaunchProfileHost(host) {
     },
     async readCatalog(target, runtime) {
       if (runtime.source !== "copilot-help") return unavailable("unsupported", "knownAgents");
+      if (hasPresetFlag(runtime.argv, ["--config-dir"])) return unavailable("unsupported", "preset-config");
       const result = await metadata(target, runtime.argv[0], "catalog",
         { expectedIdentity: runtime.identity, expectedRevision: runtime.revision });
       if (result.identity !== runtime.identity || result.revision !== runtime.revision)

@@ -1,22 +1,13 @@
 import { describeConnections, prepareConnections } from "./launch-connections.js";
+import { deepFreeze as freeze, hasPresetFlag as hasFlag } from "./profile-helpers.js";
 
 const copy = value => JSON.parse(JSON.stringify(value));
-const freeze = value => {
-  if (value && typeof value === "object") {
-    Object.values(value).forEach(freeze);
-    Object.freeze(value);
-  }
-  return value;
-};
 const success = value => freeze({ ok: true, value: copy(value) });
 const failure = (code, field, message, remedy = "Refresh setup.") =>
   freeze({ ok: false, code, field, message, remedy });
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const sameRevisions = (a, b) => Object.keys(a).length === Object.keys(b).length &&
   Object.keys(a).every(key => Object.hasOwn(b, key) && a[key] === b[key]);
-const hasFlag = (argv, names) => argv.slice(1).some(arg => names.some(name =>
-  arg === name || arg.startsWith(name + "=")));
-
 export function createLaunchProfileService(host) {
   const descriptions = new WeakSet();
   const emptyState = () => ({ status: "missing", revisions: { modelDefaults: 0, connectionDefaults: 0,

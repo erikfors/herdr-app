@@ -1,15 +1,9 @@
 import { createLaunchProfileService } from "./launch-profiles.js";
 import { createLaunchProfileStore, defaultFields, profileFailure } from "./launch-profile-storage.js";
+import { deepFreeze as freeze } from "./profile-helpers.js";
 const identity = value => typeof value === "string" && value.length > 0 && value.length <= 4096 &&
   !/[\x00-\x1f\x7f]/.test(value);
 const copy = value => JSON.parse(JSON.stringify(value));
-const freeze = value => {
-  if (value && typeof value === "object") {
-    Object.values(value).forEach(freeze);
-    Object.freeze(value);
-  }
-  return value;
-};
 
 export function createStoredLaunchProfileService(host) {
   const store = createLaunchProfileStore(host);

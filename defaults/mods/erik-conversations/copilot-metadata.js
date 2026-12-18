@@ -15,10 +15,15 @@ function metadataMain(readConnections) {
     const command = request.command;
     if (!text(command) || !/^copilot(?:\.exe)?$/i.test(path.basename(command)))
       throw Error("unsupported");
-    const dirs = path.dirname(command) === "." ? (process.env.PATH || "").split(path.delimiter) : [path.dirname(command)];
+    const explicit = command !== path.basename(command);
+    const configured = explicit ? path.resolve(command) : null;
+    const dirs = explicit ? [path.dirname(configured)] : (process.env.PATH || "").split(path.delimiter);
     for (const dir of dirs) {
-      const native = path.join(dir, process.platform === "win32" ? "copilot.exe" : "copilot");
+      const native = explicit
+        ? configured + (process.platform === "win32" && !path.extname(configured) ? ".exe" : "")
+        : path.join(dir, process.platform === "win32" ? "copilot.exe" : "copilot");
       const resolved = fs.existsSync(native) ? fs.realpathSync(native) : null;
+      if (explicit && !resolved) continue;
       if (resolved && !resolved.endsWith(".js")) return { file: resolved, prefix: [] };
       const pkg = resolved ? path.dirname(resolved) : path.join(dir, "node_modules", "@github", "copilot");
       const manifest = path.join(pkg, "package.json");
