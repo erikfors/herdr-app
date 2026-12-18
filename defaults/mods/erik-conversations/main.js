@@ -3,6 +3,7 @@ import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { props, spaces, panes, machines, agents, terminals, theme, run, notify, shared, setShared, openOverlay, closeOverlay, knownAgents } from "herdr";
 import { WorkspacePanel, workspaceHidden, workspaceRoot, workspaceLaunchFolder, reconcileWorkspaceLaunches, openWorkspacePanel, setWorkspaceHidden } from "./workspace-actions.js";
 import { ChatLauncher, reconcileChatLaunches, chatLaunchTitle, hasLaunchProfileAdapter, captureChatLaunchContext, chatLaunchFolderArgs, chatLaunchFocus } from "./chat-launcher.js";
+import { reconcileChatTitles, chatDisplayTitle } from "./chat-titles.js";
 
 const workspaceMod = { mod: "erik-conversations" };
 const colors = () => /** @type {Record<string, `#${string}`>} */ (theme());
@@ -274,7 +275,7 @@ function dialog(space, options) {
 
 function chat(space, tab, report, connection, expanded) {
   const t = colors(), helpers = report.helpers.get(tab.id) ?? [];
-  const title = chatLaunchTitle(space, tab) ?? (tab.named ? tab.name : tab.panes > 1 ? `${tab.index}  ${tab.panes} panes` : `Chat ${tab.index}`);
+  const title = chatDisplayTitle(space, tab);
   const state = displayState(report.state(tab), connection);
   const tone = { blocked: t.blocked, done: t.done, error: t.ansi1 }[state];
   const wash = tone ? mix(t.background, tone, 0.4) : t.selected;
@@ -436,6 +437,7 @@ export default class Conversations extends View {
 
   render(cx) {
     reconcileChatLaunches(cx);
+    reconcileChatTitles();
     this.chatLauncher?.reconcile(cx);
     if (this.workspacePanel) return this.workspacePanel.render(cx);
     reconcileWorkspaceLaunches();
@@ -539,7 +541,7 @@ export default class Conversations extends View {
       if (tabs.length) {
         const focus = tabs.find(tab => tab.active) ?? tabs[0];
         if (g.folded) items.child(div().truncate().text_size(12).text_color(t.muted)
-          .child(focus.named ? focus.name : `Chat ${focus.index}`));
+          .child(chatDisplayTitle(space, focus)));
         items.child(attention(tabs, connection, report));
       }
       if (!g.folded) items.children(tabs.map(row));

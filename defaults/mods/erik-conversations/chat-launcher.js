@@ -4,6 +4,9 @@ import { workspaceLaunchFolder, validateWorkspaceFolder } from "./workspace-acti
 
 let profileAdapter = null;
 let advancedSettingsOpener = null;
+const launchObservers = new Set();
+
+export function registerChatLaunchObserver(listener) { launchObservers.add(listener); }
 
 // The profile lane installs its implemented adapter here; no local substitute.
 export function configureChatLauncher(adapter, options = {}) {
@@ -97,6 +100,12 @@ export function reconcileChatLaunches(cx) {
       if (matches.length !== 1) continue;
       launch = { ...launch, status: "created", tab: matches[0].id };
       setShared(launchKey(context), launch);
+      // This boundary proves a new tab, not its terminal or runtime.
+      const receipt = Object.freeze({ ...context, tab: launch.tab, token: launch.token,
+        title: launch.title, agentKey: launch.agentKey ?? null });
+      for (const listener of launchObservers) {
+        try { listener(receipt); } catch { /* Optional display observers cannot fail a launch. */ }
+      }
     }
     const tab = space.tabs.find(t => t.id === launch.tab);
     if (!tab) continue;
@@ -227,7 +236,7 @@ export class ChatLauncher {
         this.launch = {
           schemaVersion: 1, status: "pending",
           token: `Chat pending ${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
-          title, snapshot: prepared?.snapshot ?? null, before: target.tabs.map(t => t.id),
+          title, agentKey: key, snapshot: prepared?.snapshot ?? null, before: target.tabs.map(t => t.id),
         };
         setShared(launchKey(this.context), this.launch);
         this.state = "dispatched";

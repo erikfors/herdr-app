@@ -978,6 +978,38 @@ test("native mod clones keep every workspace overlay in the personal copy withou
   assert.equal(store.get(workspaceKey(space)).hidden, true);
 });
 
+test("runtime title: an enrolled Copilot chat displays only its first subsequent useful title without renaming", async () => {
+  const calls = [], store = new Map();
+  const space = { id: "s", machine: null, active: true, tabs: [] };
+  const origin = { pane: "p", tab: "new", terminal: "t", title: "Copilot", program: { key: "copilot" } };
+  const live = { address: "t", state: "live", pid: 41, argv: ["copilot"], title: "Copilot", program: { key: "copilot" } };
+  const agent = { address: "t", pane: "p", tab: "new", space: "s", title: "Copilot", program: { key: "copilot" } };
+  const ui = mount(null, [space], calls, store, {
+    launchProfiles: profileFixture(), chatTitles: true,
+    knownAgents: async () => [{ key: "copilot", installed: true }],
+    panes: () => space.tabs.length ? [origin] : [],
+    terminals: () => [live], agents: () => [agent],
+  });
+  ui.click("new-chat"); await ui.settle();
+  await ui.click("chat-submit"); await ui.settle();
+  const token = calls[0][1].name;
+  const tab = { id: "new", named: true, name: token, index: 1, panes: 1 };
+  space.tabs.push(tab);
+  await ui.settle(); await ui.settle();
+  assert.deepEqual(calls.at(-1), ["tab.rename", { id: "new", name: "" }]);
+  tab.named = false; tab.name = "";
+  await ui.settle();
+  assert.ok(ui.text.includes("Chat 1"));
+  origin.title = live.title = agent.title = "Repair fictional parser";
+  await ui.settle();
+  assert.ok(ui.text.includes("Repair fictional parser"));
+  origin.title = live.title = agent.title = "Later intent must not replace it";
+  await ui.settle();
+  assert.ok(ui.text.includes("Repair fictional parser"));
+  assert.ok(!ui.text.includes("Later intent must not replace it"));
+  assert.equal(calls.filter(([cmd]) => cmd === "tab.rename").length, 1, "only launcher token cleanup");
+});
+
 function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "erik-conversations", transform = source => source) {
   const events = new Map();
   const text = [], tips = [], inputs = [];
@@ -1018,7 +1050,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     ...overrides,
   };
   if (mod === "erik-conversations") {
-    for (const file of ["workspace-actions.js", "chat-launcher.js"]) {
+    for (const file of ["workspace-actions.js", "chat-launcher.js", "chat-titles.js"]) {
       const module = read(`mods/erik-conversations/${file}`);
       const names = [...module.matchAll(/^export (?:async )?(?:const|function|class) (\w+)/gm)].map(m => m[1]);
       const src = module.replace(/^import .*;$/gm, "").replace(/^export /gm, "") + `\nreturn { ${names.join(", ")} };`;
@@ -1027,6 +1059,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     if (overrides.launchProfiles) host.configureChatLauncher(overrides.launchProfiles, {
       openAdvancedSettings: overrides.openAdvancedSettings,
     });
+    if (overrides.chatTitles) host.configureChatTitles(true);
   }
   const src = transform(read(`mods/${mod}/main.js`)).replace(/^import .*;$/gm, "").replace("export default class", "return class");
   const Mod = new Function(...Object.keys(host), src)(...Object.values(host));

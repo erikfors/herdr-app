@@ -1,0 +1,72 @@
+import { spaces, panes, agents, terminals, machines, shared, setShared } from "herdr";
+import { registerChatLaunchObserver, hasLaunchProfileAdapter, chatLaunchTitle } from "./chat-launcher.js";
+
+let enabled = false;
+const observations = new Map();
+const titleKey = (space, tab) => `erik-conversations.chat-title.v1.${JSON.stringify([space.machine ?? null, space.id, tab.id])}`;
+const active = () => enabled && hasLaunchProfileAdapter();
+const ready = space => machines().some(m => m.name === (space.machine ?? null) && m.layout === "ready");
+
+// Explicit composition only, after the selected Copilot build's title support is verified.
+export function configureChatTitles(value) { enabled = value === true; observations.clear(); }
+
+function origin(space, tab) {
+  const candidates = panes().filter(p => p.tab === tab.id);
+  if (candidates.length !== 1) return null;
+  const pane = candidates[0];
+  if (typeof pane.terminal !== "string" || pane.program?.key !== "copilot") return null;
+  const live = terminals().filter(t => t.address === pane.terminal);
+  const reported = agents().filter(a => a.tab === tab.id);
+  if (live.length !== 1 || reported.length !== 1) return null;
+  const terminal = live[0], agent = reported[0];
+  const executable = terminal.argv?.[0]?.split(/[\\/]/).pop().toLowerCase().replace(/\.exe$/, "");
+  if (terminal.state !== "live" || !Number.isSafeInteger(terminal.pid) || terminal.pid <= 0 ||
+      !["copilot", "github-copilot"].includes(executable) || terminal.program?.key !== "copilot" ||
+      (terminal.foreground != null && terminal.foreground.pid !== terminal.pid) ||
+      agent.address !== pane.terminal || agent.pane !== pane.pane || agent.space !== space.id ||
+      agent.program?.key !== "copilot" || typeof terminal.title !== "string" ||
+      terminal.title.length > 512 || pane.title !== terminal.title || agent.title !== terminal.title) return null;
+  return { pane: pane.pane, terminal: pane.terminal, pid: terminal.pid, title: terminal.title };
+}
+
+registerChatLaunchObserver(launch => {
+  if (!active() || launch.title !== "" || launch.agentKey !== "copilot") return;
+  const space = spaces().find(s => s.id === launch.workspaceId && (s.machine ?? null) === launch.machine);
+  const tab = space?.tabs.find(t => t.id === launch.tab);
+  if (!tab || !ready(space) || !tab.named || tab.name !== launch.token) return;
+  const source = origin(space, tab), key = titleKey(space, tab);
+  if (!source || shared(key) != null) return;
+  setShared(key, { schemaVersion: 1, machine: launch.machine, workspaceId: space.id,
+    tab: tab.id, token: launch.token, pane: source.pane, terminal: source.terminal,
+    pid: source.pid, initialTitle: source.title, title: null, manual: false });
+  observations.set(key, source.title);
+});
+
+export function reconcileChatTitles() {
+  if (!active()) return;
+  for (const space of spaces()) {
+    if (!ready(space)) continue;
+    for (const tab of space.tabs) {
+      const key = titleKey(space, tab), receipt = shared(key), source = origin(space, tab);
+      if (receipt?.schemaVersion !== 1 || receipt.manual || receipt.title || !source ||
+          source.pane !== receipt.pane || source.terminal !== receipt.terminal || source.pid !== receipt.pid) continue;
+      const previous = observations.get(key);
+      observations.set(key, source.title);
+      if (tab.named || previous === undefined || source.title === previous || source.title === receipt.initialTitle ||
+          !source.title.trim() || /^(copilot|github copilot|chat pending .*)$/i.test(source.title.trim())) continue;
+      setShared(key, { ...receipt, title: source.title.trim() });
+    }
+  }
+}
+
+export function chatDisplayTitle(space, tab) {
+  const fallback = tab.panes > 1 ? `${tab.index}  ${tab.panes} panes` : `Chat ${tab.index}`;
+  const pending = chatLaunchTitle(space, tab);
+  if (pending !== null) return pending;
+  if (tab.named) return tab.name;
+  if (!active() || !ready(space)) return fallback;
+  const receipt = shared(titleKey(space, tab)), source = origin(space, tab);
+  return receipt?.schemaVersion === 1 && !receipt.manual && source &&
+    source.pane === receipt.pane && source.terminal === receipt.terminal && source.pid === receipt.pid ?
+    receipt.title ?? fallback : fallback;
+}
