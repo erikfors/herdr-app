@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createLaunchProfileService } from "../defaults/mods/erik-conversations/launch-profiles.js";
 
 const read = path => readFileSync(new URL("../defaults/" + path, import.meta.url), "utf8");
 
@@ -39,6 +40,53 @@ test("MCP menu retains the clicked native preset and reports configured, not liv
   assert.deepEqual([...store], [["unrelated", { keep: true }]]);
   assert.equal(space.tabs[0].active, true);
   assert.deepEqual(calls, []);
+});
+
+test("mounted MCP draft validates through the real profile service without dispatch or retention", async () => {
+  const calls = [], requests = [], store = new Map([["other-chat", { unchanged: true }]]);
+  const space = { id: "s", machine: null, active: true, tabs: [{ id: "target", status: "working" },
+    { id: "other", active: true }] };
+  const runtime = { installed: true, identity: "fictional", revision: "1", source: "fixture",
+    argv: ["fictional-agent"], flags: { mcpEnable: true, mcpDisable: true } };
+  const metadata = { mcp: { status: "ready", scope: "launch", revision: "m1", entries: [
+    { id: "fixture-mcp", name: "Fictional MCP", enabled: true, source: "workspace",
+      restriction: "allowed", availability: "detected", control: "launch-only",
+      actions: { enable: false, disable: true } },
+  ] }, plugins: { status: "unsupported", scope: "inherited", revision: null, entries: [] } };
+  const real = createLaunchProfileService({ captureTarget: request => ({
+    machine: request.machine, workspace: request.workspace, sourceTab: request.sourceTab,
+    preset: request.preset, folder: "fictional-folder",
+  }), readRuntime: async () => runtime,
+  readCatalog: async () => ({ status: "unsupported", models: [] }),
+  readConnections: async () => metadata });
+  let original;
+  const service = { async describeLaunchProfile(request) {
+    const result = await real.describeLaunchProfile(request);
+    original = result.value; return result;
+  }, async prepareProfileLaunch(request) {
+    requests.push(request); return real.prepareProfileLaunch(request);
+  } };
+  const host = { panes: () => [{ tab: "target", terminal: "t1", program: { key: "copilot" } }],
+    terminals: () => [{ address: "t1", created_ms: 1 }], createNativeLaunchProfileService: () => service };
+  const open = options => mount(options, [space], calls, store, host);
+  open().right("chat-target"); open(calls.pop().props).click("chat-action-mcp");
+  const panel = open(calls.pop().props);
+  await panel.settle();
+  panel.click("mcp-disable-fixture-mcp");
+  panel.click("mcp-validate"); await panel.settle();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].description, original);
+  assert.deepEqual(requests[0].draft, { model: null, reasoning: null, autopilot: null,
+    connections: { mcp: { enabled: [], disabled: ["fixture-mcp"] },
+      builtins: null, plugins: { enabled: [], disabled: [] } } });
+  assert.equal(original.draft.connections, null);
+  assert.match(panel.text.join(" "), /Validated.*not saved.*not applied/i);
+  panel.key("chat-mcp", "escape");
+  panel.click("mcp-validate"); await panel.settle();
+  assert.equal(requests.length, 1);
+  assert.deepEqual([...store], [["other-chat", { unchanged: true }]]);
+  assert.deepEqual(calls, []);
+  assert.equal(space.tabs[1].active, true);
 });
 
 test("a core-reset address reuse between menu capture and confirmation never stops the replacement", async () => {
