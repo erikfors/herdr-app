@@ -104,6 +104,18 @@ bookkeeping. Within the draft, agent launch requires the adapter rather than
 guessing argv, defaults, provenance or runtime settings. The existing v0 lifecycle
 fixtures prove controller behavior only, not the revised profile contract.
 
+The reviewed producer source at `c4c40d0cda434b546d2d7e1691547a0ee1b0512d`
+is imported without connecting dispatch. It supplies all five profile operations,
+independent model/connection memory and stable source-pane capture; the historical
+global-focus capture and missing #33/#34 implementation gates are resolved.
+Actual binding still needs an agreed inherited-versus-explicit native folder
+policy: prepared `native.folder` is currently explicit, which disables native
+follow/home fallback for inherited directories. The consumer must neither discard
+that prepared argument without agreement nor turn inheritance into a pinned path.
+Queued correlation-name cleanup also needs a safe consumer resolution: checking a
+snapshot name before enqueueing `tab.rename` is not atomic with a manual rename.
+No new resolver, core API, permission bypass or partial production binding is added.
+
 The source-only `settingsBinding` option on `configureChatLauncher` supplies a
 UI projection, not a second profile contract. `describe(captured, edits)` returns
 presentation fields (`value`, `label`, `state`, `options`), connection categories
@@ -112,7 +124,7 @@ its selected intent, source, status, editability and restriction message.
 `saveProjectDefaults(captured, edits, fields)` handles an explicit save and returns
 the agreed success/error envelope. **No production mapping is installed.** The
 projection never discovers models, builds argv or writes profile state itself.
-Its configured renderer blocks launch until the revised producer is integrated.
+Its configured renderer blocks launch until real adapter integration is complete.
 The older v0 lifecycle fixture path remains separate.
 
 `chat-profile-view.js` is the one pure v1 presentation projection:

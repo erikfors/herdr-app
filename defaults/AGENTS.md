@@ -219,15 +219,36 @@ Apply is temporary, Cancel discards edits, and an explicit project-default save
 uses the binding's selected fields. Model fields are opt-in for that save.
 `chat-profile-view.js` projects canonical v1 descriptions without retaining runtime
 paths/argv. Its caller keeps the original description and service identity outside
-the view DTO. Native binding, launch and persistence remain disconnected; connection
-details and project-default saves stay gated pending their producer contracts.
-Autopilot belongs only in Advanced and needs a supported engine seam.
+the view DTO. Native UI binding remains disconnected; connection details and
+project-default saves require the reviewed UI/binding integration.
+Autopilot belongs only in Advanced and stays gated until that integration.
 Runtime chat titles are a separate, inactive draft: eligible newly bound Copilot
 chats can cache their first subsequent useful intent title for display only.
 Native manual names always win; fallback remains neutral when origin or freshness
 is uncertain. This never automatically renames a native tab. Production activation,
 real Copilot propagation and file-backed reopen proof remain separate gates; see
 the title-policy section of `docs/conversations.md` in the source checkout.
+Launch-profile consumers use `mods/erik-conversations/profile-service.js` for
+read-only description and immutable argv preparation; dispatch remains native.
+Model metadata uses the target's installed Copilot SDK catalog protocol and
+requires Node there. Discovery failure is not an empty catalog. Autopilot is
+runtime mode, not permission bypass. This service activates no setup UI.
+Explicit defaults and successful-launch remembering use the same service:
+`saveLaunchDefaults` saves only named fields, `setRememberLastSetup` means
+model/reasoning only, and `recordSuccessfulProfileLaunch` needs the exact
+prepared snapshot plus verified native creation. Connections remember
+independently. Cancel and uncertain dispatch save nothing. Feature state stays
+in local `shared.json`, including for remote targets; workspace paths remain
+owned by the workspace. Consumers read `docs/launch-profiles.md` in the source
+repository before capturing source-pane context or integrating revisions,
+correlation and read-only schema rules. Source panes stay transient; ambiguous
+unfocused split tabs require a verified source ID or workspace-owner folder.
+Connection metadata lists configured MCP/plugin names on the captured target,
+not running health. Only validated opaque-ID intent belongs in profiles.
+MCP enable/disable requests are next-launch-only and remain subject to native
+policy; unknown policy is requested-policy-unverified, not connected/healthy.
+Plugin switches remain unsupported without isolated-launch proof.
+Additional MCP configuration augments configuration, never acts as an allowlist.
 Agents selects the workspace's direct tab by ID or launches it on first use.
 Pending launches are matched on workspace updates, including after reload.
 Draft launch proof (the original service and prepared snapshot) stays in RAM;
