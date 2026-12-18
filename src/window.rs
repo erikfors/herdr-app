@@ -7274,6 +7274,9 @@ mod tests {
             .args(["--exact", "window::tests::chat_menu_native", "--nocapture", "--test-threads=1"])
             .env("HERDR_APP_HOME", &home)
             .env("HC_SESSION", format!("fictional-chat-menu-{}", std::process::id()))
+            .env_remove("HC_SCOPE")
+            .env_remove("HC_TERMINAL_ID")
+            .env_remove("HC_TERMINAL_SOCKET")
             .env("HERDR_TEST_WINDOW", "chat_menu_native")
             .output().unwrap();
         if home.exists() { std::fs::remove_dir_all(&home).unwrap(); }

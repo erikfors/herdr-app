@@ -9,6 +9,7 @@ fn validate_home(home: &Path) -> Result<(), &'static str> {
     if home.exists() {
         let resolved = home.canonicalize().map_err(|_| "home must resolve")?;
         if resolved.parent() != Some(parent.as_path()) { return Err("home must not redirect"); }
+        if resolved.join(".git").exists() { return Err("home must be outside Git"); }
     }
     Ok(())
 }
@@ -34,7 +35,8 @@ fn unread_startup_shared_records_survive_reopen() {
             .env("HERDR_APP_HOME", &home)
             .env("HC_SESSION", format!("fictional-unread-{}", std::process::id()))
             .env("HERDR_UNREAD_PROOF", phase);
-        for key in ["HC_TERMINAL", "HC_ADDRESS", "HERDR_TERMINAL", "HERDR_PANE", "HERDR_TAB", "HERDR_SPACE"] {
+        for key in ["HC_TERMINAL", "HC_ADDRESS", "HC_SCOPE", "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET",
+            "HERDR_TERMINAL", "HERDR_PANE", "HERDR_TAB", "HERDR_SPACE"] {
             command.env_remove(key);
         }
         let output = command.output().unwrap();
