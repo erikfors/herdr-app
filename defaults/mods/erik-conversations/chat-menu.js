@@ -37,7 +37,8 @@ export class ChatMenu {
       { id: "edit", label: "Edit chat...", enabled: exists, reason: !exists ? reason : null,
         action: () => openOverlay({ mod: this.mod, kind: "dialog", width: 320, height: 300,
           props: { space: target.space, machine: target.machine, tab: target.tab } }) },
-      { id: "group", label: "New group...", enabled: exists && ready, reason,
+      { id: "group", label: "New group...", enabled: exists && ready,
+        reason: reason?.replace("rename", "group"),
         action: () => openOverlay({ mod: this.mod, kind: "dialog", width: 320, height: 146,
           props: { space: target.space, machine: target.machine, tab: target.tab, newGroup: true } }) },
       ...(exists && ready && this.report().state(tab) === "idle" ? [
