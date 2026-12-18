@@ -228,6 +228,10 @@ available when discovery fails, without silently clearing intent.
 Native UI binding remains disconnected; project-default saves require the real
 writer binding. Autopilot belongs only in Advanced and stays gated until that
 integration.
+An opt-in canonical UI bridge keeps original descriptions with their service
+outside copied views, seeds saved Remember preferences and restricts project
+saves to selected supported groups. Its shared ordering and prepare/record
+delegation are source-only; production/native dispatch remains disconnected.
 Runtime chat titles are a separate, inactive draft: eligible newly bound Copilot
 chats can cache their first subsequent useful intent title for display only.
 Native manual names always win; fallback remains neutral when origin or freshness

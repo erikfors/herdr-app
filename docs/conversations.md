@@ -115,6 +115,9 @@ that prepared argument without agreement nor turn inheritance into a pinned path
 Queued correlation-name cleanup also needs a safe consumer resolution: checking a
 snapshot name before enqueueing `tab.rename` is not atomic with a manual rename.
 No new resolver, core API, permission bypass or partial production binding is added.
+The conditional native-input proposal is on
+[#15](https://github.com/erikfors/herdr-app/issues/15#issuecomment-7828718984);
+it has no maintainer approval yet and is separate from the shared validation freeze.
 
 The source-only `settingsBinding` option on `configureChatLauncher` supplies a
 UI projection, not a second profile contract. `describe(captured, edits)` returns
@@ -126,6 +129,36 @@ the agreed success/error envelope. **No production mapping is installed.** The
 projection never discovers models, builds argv or writes profile state itself.
 Its configured renderer blocks launch until real adapter integration is complete.
 The older v0 lifecycle fixture path remains separate.
+
+`createChatProfileBinding(service)` in `chat-profile-binding.js` is the opt-in
+canonical v1 bridge, not another engine, editor or store. It has no native imports
+or dispatch. Each open draft/editor privately retains its original service
+description; stale, failed, superseded and closed owners cannot authorize new
+preparations or saves. The initial request omits preset so saved Agent selection
+can seed it. Model UI keys map through supplied option intents, never parsed IDs;
+explicit null reasoning, Autopilot and connection inheritance remain null.
+
+The bridge's `describe(captured, edits, owner?)` supplies the existing projection.
+`prepareLaunch(captured, edits, owner?)` returns the producer's original prepared
+value unchanged, including Terminal's omitted native argv and unresolved native
+folder policy. One synchronous allocator shared by bridge instances stays above
+both persisted `nextOrder` and the last process allocation per machine/project/preset.
+The caller retains that prepared snapshot with its creating bridge in RAM.
+`recordSuccessfulProfileLaunch` delegates unchanged to that service; only the
+native owner can supply verified creation. Reconstructed/reloaded proof is rejected.
+This bridge does not dispatch, replay or persist a launch snapshot.
+
+`saveProjectDefaults(captured, edits, groups, owner?)` saves only selected supported
+groups through the canonical writer; model/reasoning remain opt-in.
+`setRememberLastSetup(captured, boolean, owner?)` is an explicit immediate preference
+operation, not a checkbox callback. Main-form Remember remains staged until verified
+success. Canonical field/message/remedy errors remain actionable.
+The optional owner arguments are UI-only, not a producer schema or retention API.
+Tagged UI drafts seed saved Remember=false only after an accepted refresh and do
+not replace an existing staged choice. The single editor obtains its own accepted
+description before writes; Apply refreshes the parent instead of treating a cloned
+view as authority. `defaults.fields` is rechecked at save time; an empty list denies
+saves, while an absent list retains legacy fixture behavior.
 
 `chat-profile-view.js` is the one pure v1 presentation projection:
 `projectChatProfile(description, { draft?, rememberModel? })`. It consumes the

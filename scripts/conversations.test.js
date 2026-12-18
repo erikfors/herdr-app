@@ -309,6 +309,14 @@ test("canonical bridge prepares ordered exact RAM proof and remembers only throu
   assert.equal(lost.code, "invalid-success");
   assert.equal(f.writes, writes);
   assert.ok(!JSON.stringify([...f.store.values()]).includes("fictional-transient"));
+  const elevated = await f.service.prepareProfileLaunch({ description: next.value, draft: next.value.draft,
+    attemptId: "fictional-persisted-floor", order: 100 });
+  assert.equal((await f.service.recordSuccessfulProfileLaunch({ snapshot: elevated.value.snapshot,
+    native: { ...native, attemptId: "fictional-persisted-floor", tabId: "native-floor" } })).ok, true);
+  const floor = (await f.service.describeLaunchProfile({ machine: null, workspace: "bridge-orders" })).value.state.nextOrder;
+  const fresh = createChatProfileBinding(f.service);
+  await fresh.describe(f.captured);
+  assert.equal((await fresh.prepareLaunch(f.captured)).value.snapshot.order, floor + 1);
 });
 
 // Fictional fields follow docs/launch-profiles.md at producer a2d33bd.
