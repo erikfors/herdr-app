@@ -722,13 +722,12 @@ function profileFixture(remembered = []) {
 
 function canonicalProfileFixture(workspace = "s") {
   const store = new Map(), prepared = [], verified = [];
-  let writes = 0, unavailable = false;
+  let writes = 0, unavailable = false, folder = "/fictional-transient";
   const captured = { context: { machine: null, workspaceId: workspace }, source: null, name: "Fictional" };
   const host = {
     captureTarget: request => {
       if (unavailable) throw new Error("Fictional target unavailable");
-      return { machine: null, workspace, sourceTab: null, sourcePane: null,
-        folder: "/fictional-transient", ...request };
+      return { machine: null, workspace, sourceTab: null, sourcePane: null, ...request, folder };
     },
     readRuntime: async target => ({ installed: true, identity: target.preset, revision: "fictional-1",
       argv: target.preset === "shell" ? [] : [`fictional-${target.preset}`],
@@ -756,7 +755,7 @@ function canonicalProfileFixture(workspace = "s") {
     return result;
   } };
   return { service, host, store, captured, prepared, verified, get writes() { return writes; },
-    failTarget: value => { unavailable = value; } };
+    failTarget: value => { unavailable = value; }, setFolder: value => { folder = value; } };
 }
 
 test("canonical bridge inherits saved Agent and Remember false without writing or exposing launch context", async () => {
@@ -885,8 +884,7 @@ test("native setup rejects refreshed explicit-folder drift and dispatches matchi
       const space = { id: "s", active: true, machine: null, folder: "/native",
         tabs: [{ id: "source", active: true }] };
       let folder = "/original";
-      const captureTarget = f.host.captureTarget;
-      f.host.captureTarget = request => ({ ...captureTarget(request), folder });
+      f.setFolder(folder);
       const saveFolder = value => scope === "workspace"
         ? f.store.set(workspaceKey(space), { root: value })
         : f.store.set(chatFolderKey(space, "source"), value);
@@ -896,7 +894,7 @@ test("native setup rejects refreshed explicit-folder drift and dispatches matchi
         knownAgents: async () => [{ key: "copilot", installed: true, run: ["fictional-copilot"] }],
       });
       ui.click("new-chat"); await ui.settle();
-      if (changed) { folder = "/changed"; saveFolder(folder); }
+      if (changed) { folder = "/changed"; saveFolder(folder); f.setFolder(folder); }
       ui.click("chat-model"); await ui.settle();
       ui.click("chat-model-option-1"); await ui.settle();
       await ui.click("chat-submit"); await ui.settle();
