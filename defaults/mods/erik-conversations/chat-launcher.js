@@ -245,6 +245,14 @@ export class ChatLauncher {
         this.settings.view = copy(draft.view);
         this.settings.captured = this.captured;
         this.rememberModel = draft.edits.rememberModel;
+        if (this.settings.binding.protocol === "launch-profile-v1") cx.spawn(async cx => {
+          await this.settings.refresh();
+          if (!this.closed && !this.settings.error) {
+            this.agentKey = this.settings.view.agent.value;
+            this.rememberModel = this.settings.edits.rememberModel;
+          }
+          if (!this.closed) cx.notify();
+        });
         this.invalidateSettingsOwner();
       });
     }

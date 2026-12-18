@@ -1,14 +1,17 @@
 import { h_flex, v_flex, Checkbox } from "gpui-base";
 import { theme, openOverlay, closeOverlay, spaces, knownAgents } from "herdr";
 
-// UI-only projection boundary, NOT the producer's profile schema. No production
-// binding is installed until #14 supplies its agreed description/save mapping.
+// UI-only projection boundary, NOT the producer's profile schema.
+// The canonical bridge remains opt-in; production dispatch is disconnected.
 // describe(captured, edits) returns presentation fields/options and warnings.
 // saveProjectDefaults(captured, edits, fields) returns { ok, errors? }.
 let boundSettingsProjection = null;
 const editors = new Map();
 let nextEditor = 0;
 const clone = value => JSON.parse(JSON.stringify(value));
+const writableGroups = (view, selected) => !view || view.defaults?.state === "unavailable" ? [] :
+  view.defaults?.fields === undefined ? [...selected] :
+    Array.isArray(view.defaults.fields) ? [...selected].filter(field => view.defaults.fields.includes(field)) : [];
 
 export function configureChatSettings(binding) { boundSettingsProjection = binding ?? null; }
 export function chatSettingsBinding() { return boundSettingsProjection; }
@@ -130,8 +133,13 @@ export class ChatSettingsEditor {
     this.draft = new ChatSettingsDraft(this.entry.draft.captured, this.entry.draft.binding);
     this.draft.edits = clone(this.entry.draft.edits);
     this.draft.view = clone(this.entry.draft.view);
-    this.fields = new Set(["agent", "autopilot", "connections"]);
-    cx.spawn(async cx => { await this.refreshAgents(); cx.notify(); });
+    this.fields = new Set(writableGroups(this.draft.view, ["agent", "autopilot", "connections"]));
+    const canonical = this.draft.binding.protocol === "launch-profile-v1";
+    if (canonical) this.draft.loading = true;
+    cx.spawn(async cx => {
+      await Promise.all([this.refreshAgents(), ...(canonical ? [this.draft.refresh()] : [])]);
+      if (!this.closed) cx.notify();
+    });
   }
   async refreshAgents() {
     this.agents = [];
@@ -160,14 +168,17 @@ export class ChatSettingsEditor {
   }
   save(cx) {
     if (this.closed || this.entry?.draft.closed || this.busy || this.draft.loading || this.draft.error || !this.draft.view) return;
-    if (this.draft.view.defaults?.state === "unavailable") return;
+    const fields = writableGroups(this.draft.view, this.fields);
+    if (!fields.length) return;
     this.busy = true; this.error = null; this.saved = false;
     return cx.spawn(async cx => {
       try {
         if (!this.draft.binding.saveProjectDefaults) throw new Error("Project defaults integration pending.");
         const result = await this.draft.binding.saveProjectDefaults(this.draft.captured,
-          clone(this.draft.edits), [...this.fields]);
-        if (!result?.ok) throw new Error(result?.errors?.map(e => `${e.field ? `${e.field}: ` : ""}${e.message}`).join("\n") || "Project defaults were not saved.");
+          clone(this.draft.edits), fields, this.draft);
+        if (!result?.ok) throw new Error(result?.message
+          ? `${result.field ? `${result.field}: ` : ""}${result.message}${result.remedy ? ` ${result.remedy}` : ""}`
+          : result?.errors?.map(e => `${e.field ? `${e.field}: ` : ""}${e.message}`).join("\n") || "Project defaults were not saved.");
         if (!this.closed) this.saved = true;
       } catch (error) { if (!this.closed) this.error = String(error.message ?? error); }
       finally { this.busy = false; if (!this.closed) cx.notify(); }
@@ -182,7 +193,7 @@ export class ChatSettingsEditor {
       }).child("Advanced settings");
     if (!this.entry || this.entry.draft.closed) return form.child("Settings draft expired. Reopen Advanced settings.");
     const draft = this.draft, view = draft.view, enabled = !this.busy && !draft.loading;
-    const saveEnabled = enabled && view?.defaults?.state !== "unavailable";
+    const saveEnabled = enabled && !draft.error && writableGroups(view, this.fields).length > 0;
     const change = (field, value, cx) => { if (enabled) return draft.change(field, value, cx); };
     form.child(settingsChoice(this, "advanced-agent", "Agent", {
       state: enabled ? "ready" : "loading",
@@ -232,11 +243,13 @@ export class ChatSettingsEditor {
       cx.spawn(async cx => { await draft.refresh(); cx.notify(); }), cx, enabled));
     form.child(`Save defaults for project: ${draft.captured.name}`);
     if (view?.defaults?.message) form.child(view.defaults.message);
-    for (const [field, label] of [["agent", "Agent"], ["autopilot", "Autopilot"], ["connections", "Connections"], ["model", "Model and reasoning"]])
-      form.child(settingsToggle(`advanced-save-${field}`, label, this.fields.has(field), (value, cx) => {
+    for (const [field, label] of [["agent", "Agent"], ["autopilot", "Autopilot"], ["connections", "Connections"], ["model", "Model and reasoning"]]) {
+      const supported = writableGroups(view, [field]).length > 0;
+      form.child(settingsToggle(`advanced-save-${field}`, label, supported && this.fields.has(field), (value, cx) => {
         if (value) this.fields.add(field); else this.fields.delete(field);
         cx.notify();
-      }, saveEnabled));
+      }, enabled && !draft.error && supported));
+    }
     if (this.saved) form.child("Project defaults saved. Cancel will not undo this save.");
     return form.child(settingsButton("advanced-save", this.busy ? "Saving…" : "Save project defaults", cx => this.save(cx), cx, saveEnabled))
       .child(h_flex().gap(6)
