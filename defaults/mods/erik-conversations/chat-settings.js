@@ -171,7 +171,8 @@ export class ChatSettingsEditor {
     const change = (field, value, cx) => { if (enabled) return draft.change(field, value, cx); };
     form.child(settingsChoice(this, "advanced-agent", "Agent", {
       state: enabled ? "ready" : "loading",
-      options: (this.agents ?? []).filter(a => a.installed).map(a => ({ id: a.key, label: a.name ?? a.key })),
+      options: [...(this.agents ?? []).filter(a => a.installed && a.key !== "shell")
+        .map(a => ({ id: a.key, label: a.name ?? a.key })), { id: "shell", label: "Terminal" }],
     }, draft.edits.agent ?? view?.agent?.value, (value, cx) => change("agent", value, cx), cx));
     form.child(settingsChoice(this, "advanced-project", "Project", {
       state: enabled ? "ready" : "loading", options: spaces().map(s => ({ id: s.id, label: s.name ?? s.id })),
