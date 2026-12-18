@@ -89,6 +89,11 @@ export function createLaunchProfileStore(host) {
       for (const key of modelFields) provenance[key] = "remembered";
       remembered.model = { status: "ready" };
     }
+    if (workspace?.connectionSeed && workspace.connectionSeed.defaults === rev.connectionDefaults) {
+      if (workspace.connectionSeed.intent !== null) draft.connections = copy(workspace.connectionSeed.intent);
+      provenance.connections = "remembered";
+      remembered.connections = { status: "ready", intent: copy(workspace.connectionSeed.intent) };
+    }
     return { status, revisions: rev, rememberModel: workspace?.rememberModel ?? true,
       draft, provenance, remembered };
   }
@@ -177,7 +182,16 @@ export function createLaunchProfileStore(host) {
       }
       entry.receipts = [...(entry.receipts ?? []), { attemptId: snapshot.attemptId, tabId: native.tabId,
         order: snapshot.order }].slice(-64);
-      return { status: "recorded", model, connections: "unsupported" };
+      let connectionStatus = "recorded";
+      if (!connections(snapshot.connections)) connectionStatus = "unsupported";
+      else if (snapshot.revisions.connectionDefaults !== state.revisions.connectionDefaults ||
+          snapshot.revisions.connectionPreference !== state.revisions.connectionPreference) connectionStatus = "stale";
+      else if (snapshot.order <= (entry.connectionOrder ?? 0)) connectionStatus = "out-of-order";
+      if (connectionStatus === "recorded") {
+        entry.connectionOrder = snapshot.order;
+        entry.connectionSeed = { defaults: snapshot.revisions.connectionDefaults, intent: copy(snapshot.connections) };
+      }
+      return { status: "recorded", model, connections: connectionStatus };
     });
   }
   return { readState, defaultsAfter, save, setRemember, recordSuccess };
