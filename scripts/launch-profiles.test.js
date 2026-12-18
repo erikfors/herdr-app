@@ -21,7 +21,7 @@ test("Bob defaults to inherited model and default-on mode without changing the p
   const service = createLaunchProfileService(host());
   const described = await service.describeLaunchProfile({ workspace: "work", machine: "fictional" });
   assert.equal(described.ok, true);
-  assert.deepEqual(described.value.draft, { model: null, reasoning: null, autopilot: true });
+  assert.deepEqual(described.value.draft, { model: null, reasoning: null, autopilot: true, connections: null });
   const prepared = await service.prepareProfileLaunch({ description: described.value,
     draft: described.value.draft, attemptId: "attempt-1", order: 1 });
   assert.equal(prepared.ok, true);

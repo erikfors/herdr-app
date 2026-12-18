@@ -1,3 +1,5 @@
+import { describeConnections } from "./launch-connections.js";
+
 const copy = value => JSON.parse(JSON.stringify(value));
 const freeze = value => {
   if (value && typeof value === "object") {
@@ -32,9 +34,10 @@ export function createLaunchProfileService(host) {
     const state = await readState(target);
     const runtime = copy(await host.readRuntime(target));
     const models = await readCatalog(target, runtime);
+    const connections = await describeConnections(host, target, runtime);
     if (!same(host.captureTarget(target), target)) return failure("stale-target", "target", "Target changed.");
     const presetMode = hasFlag(runtime.argv, ["--mode", "--autopilot", "--plan"]);
-    const draft = { model: null, reasoning: null, autopilot: runtime.flags.mode && !presetMode ? true : null,
+    const draft = { model: null, reasoning: null, autopilot: runtime.flags.mode && !presetMode ? true : null, connections: null,
       ...state.draft };
     const issues = [];
     if (draft.model && (models.status !== "ready" || !models.models.some(model =>
@@ -42,8 +45,7 @@ export function createLaunchProfileService(host) {
       issues.push({ code: "model-unavailable", field: "model", message: "Choose an available model." });
     const result = success({ target, runtime, capabilities: { models,
       autopilot: { status: runtime.flags.mode ? "ready" : "unsupported", source: runtime.source, scope: "launch" },
-      mcp: { status: "unsupported", source: null, scope: "launch" },
-      plugins: { status: "unsupported", source: null, scope: "launch" } },
+      ...connections },
       draft, state, provenance: { model: "runtime", reasoning: "runtime",
         autopilot: presetMode ? "preset" : runtime.flags.mode ? "default" : "runtime", ...state.provenance }, issues });
     descriptions.add(result.value);
@@ -60,7 +62,7 @@ export function createLaunchProfileService(host) {
         (rememberModel !== undefined && typeof rememberModel !== "boolean"))
       return failure("invalid-request", "draft", "Invalid setup.");
     draft = copy(draft);
-    if (Object.keys(draft).some(key => !["model", "reasoning", "autopilot"].includes(key)))
+    if (Object.keys(draft).some(key => !["model", "reasoning", "autopilot", "connections"].includes(key)))
       return failure("unsupported", "draft", "Setting unavailable.");
     if (!same(host.captureTarget(description.target), description.target))
       return failure("stale-target", "target", "Target changed.");
