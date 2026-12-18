@@ -1140,6 +1140,55 @@ test("separate Advanced editor cancels draft edits but preserves a deliberate pr
   assert.ok(!calls.some(call => Array.isArray(call) && call[0] === "tab.new"));
 });
 
+test("Advanced save confirmation belongs only to the saved project fields and unchanged draft", async () => {
+  const calls = [], saves = [];
+  let release;
+  const ui = mount(null, [
+    { id: "a", name: "Alpha", active: true, machine: null, tabs: [] },
+    { id: "b", name: "Beta", active: false, machine: null, tabs: [] },
+  ], calls, new Map(), {
+    settingsBinding: {
+      describe: async (_captured, edits) => ({
+        agent: { value: "copilot", label: "Copilot" },
+        autopilot: { supported: true, value: edits.autopilot ?? true },
+      }),
+      saveProjectDefaults: async (captured, edits, fields) => {
+        saves.push({ project: captured.context.workspaceId, edits, fields });
+        if (captured.context.workspaceId === "b") await new Promise(resolve => { release = resolve; });
+        return { ok: true };
+      },
+    },
+    launchProfiles: profileFixture(),
+    knownAgents: async () => [{ key: "copilot", installed: true }],
+  });
+  const confirmation = "Project defaults saved. Cancel will not undo this save.";
+  ui.click("new-chat"); await ui.flush();
+  ui.click("chat-advanced-settings");
+  const editor = ui.openOverlay(); await editor.flush();
+  await editor.click("advanced-save"); await editor.flush();
+  assert.ok(editor.text.includes(confirmation));
+  editor.click("advanced-autopilot"); await editor.flush();
+  assert.ok(!editor.text.includes(confirmation), "editing settings invalidates the displayed save");
+  await editor.click("advanced-save"); await editor.flush();
+  assert.ok(editor.text.includes(confirmation));
+  editor.click("advanced-save-connections"); await editor.flush();
+  assert.ok(!editor.text.includes(confirmation), "changing save fields invalidates the displayed scope");
+  await editor.click("advanced-save"); await editor.flush();
+  editor.click("advanced-project"); await editor.flush();
+  editor.click("advanced-project-option-1"); await editor.flush();
+  assert.ok(editor.text.includes("Save defaults for project: Beta"));
+  assert.ok(!editor.text.includes(confirmation), "Alpha's save is not confirmation for Beta");
+
+  const saving = editor.click("advanced-save");
+  // A second event from the same retained snapshot can precede the busy render.
+  editor.click("advanced-autopilot");
+  release(); await saving; await editor.flush();
+  assert.ok(!editor.text.includes(confirmation), "late success cannot confirm a newer draft");
+  assert.deepEqual(saves.map(save => save.project), ["a", "a", "a", "b"]);
+  editor.click("advanced-cancel"); await ui.flush();
+  assert.ok(!calls.some(call => Array.isArray(call) && call[0] === "tab.new"));
+});
+
 test("Advanced project Apply recaptures only the explicit project and does not follow focus", async () => {
   const calls = [], descriptions = [];
   const a = { id: "a", name: "Alpha", machine: null, active: true, tabs: [{ id: "a-source", active: true }] };
