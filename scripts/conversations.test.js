@@ -376,6 +376,9 @@ test("settings projection renders supplied model choices and compatible reasonin
   assert.ok(ui.text.includes("MCPs: unknown"));
   assert.ok(ui.text.includes("Plugins: 1 selected"));
   assert.ok(ui.tips.some(t => t.includes("Fictional plugin")));
+  assert.ok(!ui.text.includes("Fictional plugin"));
+  ui.focus("chat-summary-plugins"); await ui.settle();
+  assert.ok(ui.text.includes("Fictional plugin"));
   ui.click("chat-remember-model"); await ui.settle();
   await ui.click("chat-submit"); await ui.settle();
   assert.ok(ui.text.includes("Settings launch integration pending. No chat was started."));
@@ -420,6 +423,38 @@ test("separate Advanced editor cancels draft edits but preserves a deliberate pr
   ui.click("chat-cancel");
   assert.equal(saves.length, 1);
   assert.ok(!calls.some(call => Array.isArray(call) && call[0] === "tab.new"));
+});
+
+test("Advanced project Apply recaptures only the explicit project and does not follow focus", async () => {
+  const calls = [], descriptions = [];
+  const a = { id: "a", name: "Alpha", machine: null, active: true, tabs: [{ id: "a-source", active: true }] };
+  const b = { id: "b", name: "Beta", machine: "remote", active: false, tabs: [{ id: "b-source", active: true }] };
+  const ui = mount(null, [a, b], calls, new Map(), {
+    launchProfiles: profileFixture(),
+    settingsBinding: { describe: async (captured, edits) => {
+      descriptions.push({ captured, edits: structuredClone(edits) });
+      return { agent: { value: edits.agent ?? "copilot", label: edits.agent ?? "Copilot" },
+        autopilot: { supported: true, value: true } };
+    } },
+    knownAgents: async ({ on }) => [{ key: on === "remote" ? "other" : "copilot", installed: true }],
+    machines: () => [{ name: null, layout: "ready" }, { name: "remote", layout: "ready" }],
+  });
+  ui.click("new-chat"); await ui.settle();
+  a.active = false; b.active = true; await ui.settle();
+  assert.ok(ui.text.includes("Project: Alpha"));
+  ui.click("chat-advanced-settings");
+  const editor = ui.openOverlay(); await editor.settle();
+  editor.click("advanced-project"); await editor.settle();
+  editor.click("advanced-project-option-1"); await editor.settle();
+  assert.deepEqual(descriptions.at(-1).captured.context, { machine: "remote", workspaceId: "b" });
+  assert.equal(descriptions.at(-1).captured.source, "b-source");
+  editor.click("advanced-agent"); await editor.settle();
+  editor.click("advanced-agent-option-0"); await editor.settle();
+  editor.click("advanced-apply"); await ui.settle();
+  assert.ok(ui.text.includes("Project: Beta"));
+  assert.ok(ui.text.includes("Agent: other"));
+  assert.ok(!ui.text.some(text => /folder|directory/i.test(text)));
+  assert.ok(!calls.some(call => Array.isArray(call)));
 });
 
 test("main setup keeps a connection summary with honest unavailable counts and hover names gate, not inline tools", async () => {
