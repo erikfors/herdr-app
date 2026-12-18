@@ -36,7 +36,8 @@ export function createLaunchProfileHost(host) {
       if (!Array.isArray(argv) || !argv.length || !argv.every(text)) throw Error("invalid preset");
       const base = { identity: JSON.stringify(argv), revision: null, installed: true, argv, flags: {}, source: "knownAgents" };
       // Wrappers/subcommands are still launchable, but their Copilot compatibility is unproven.
-      if (target.preset !== "copilot" || !/^copilot(?:\.exe|\.cmd|\.ps1)?$/i.test(argv[0].split(/[\\/]/).at(-1)))
+      if (target.preset !== "copilot" || !/^copilot(?:\.exe)?$/i.test(argv[0].split(/[\\/]/).at(-1)) ||
+          (argv.length > 1 && !argv[1].startsWith("-")))
         return base;
       try {
         const discovered = await metadata(target, argv[0], "inspect");

@@ -13,6 +13,8 @@ target `exec("node", ["-e", script, request], {on, cwd, timeout:20000})`.
 It uses only Node built-ins, not development `node_modules`. Node must already
 exist on the target. Missing Node or an unsupported wrapper leaves unchanged
 installed-preset launching available, with explicit customization unsupported.
+Custom `.cmd`/`.ps1` wrappers are never assumed equivalent to a neighboring
+Copilot executable. Linux musl/native package availability is unverified.
 No runtime home/environment replacement, credential reading or settings edit.
 All target executions retain the captured machine and effective folder.
 

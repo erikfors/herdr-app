@@ -11,18 +11,19 @@ function metadataMain() {
   const deadline = setTimeout(() => { owned?.kill(); process.exit(1); }, 15000);
   function resolve() {
     const command = request.command;
-    if (!text(command) || !/^copilot(?:\.exe|\.cmd|\.ps1)?$/i.test(path.basename(command)))
+    if (!text(command) || !/^copilot(?:\.exe)?$/i.test(path.basename(command)))
       throw Error("unsupported");
     const dirs = path.dirname(command) === "." ? (process.env.PATH || "").split(path.delimiter) : [path.dirname(command)];
     for (const dir of dirs) {
       const native = path.join(dir, process.platform === "win32" ? "copilot.exe" : "copilot");
-      if (fs.existsSync(native)) return { file: fs.realpathSync(native), prefix: [] };
-      if (process.platform !== "win32") continue;
-      const pkg = path.join(dir, "node_modules", "@github", "copilot");
+      const resolved = fs.existsSync(native) ? fs.realpathSync(native) : null;
+      if (resolved && !resolved.endsWith(".js")) return { file: resolved, prefix: [] };
+      const pkg = resolved ? path.dirname(resolved) : path.join(dir, "node_modules", "@github", "copilot");
       const manifest = path.join(pkg, "package.json");
       if (!fs.existsSync(manifest)) continue;
       const data = JSON.parse(fs.readFileSync(manifest, "utf8"));
-      if (data.name === "@github/copilot" && data.bin?.copilot === "npm-loader.js") {
+      if (data.name === "@github/copilot" && data.bin?.copilot === "npm-loader.js" &&
+          (!resolved || path.basename(resolved) === "npm-loader.js")) {
         const file = require.resolve(`@github/copilot-${process.platform}-${process.arch}`, { paths: [pkg] });
         return { file: fs.realpathSync(file), prefix: [] };
       }
