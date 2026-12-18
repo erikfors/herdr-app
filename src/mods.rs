@@ -2398,7 +2398,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "run scripts/check-launch-profile-store.ps1 with a fictional outside-Git profile"]
+    #[ignore = r"run scripts\check-launch-profile-store.ps1 with a fictional outside-Git profile"]
     fn launch_profile_shared_restart_proof() {
         let path = app_dir().join("shared.json");
         assert!(path.is_absolute(), "the resolved store must be absolute");
@@ -2421,10 +2421,14 @@ mod tests {
             "run the store-path guard before opening the resolved file");
         let expected: serde_json::Map<String, Value> =
             serde_json::from_str(&std::env::var("HERDR_PROFILE_PROOF_PAYLOAD").unwrap()).unwrap();
-        if std::env::var("HERDR_PROFILE_PROOF_MODE").as_deref() == Ok("write") {
+        let mode = std::env::var("HERDR_PROFILE_PROOF_MODE").unwrap();
+        if mode == "seed" || mode == "write" {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             for (key, value) in expected.clone() {
-                set_shared(key, value);
+                let feature = key == "erik-conversations.launch-profiles.v1";
+                if (mode == "write") == feature {
+                    set_shared(key, value);
+                }
             }
             finish_shared();
         } else {

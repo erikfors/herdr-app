@@ -313,6 +313,9 @@ accepted in memory, **not synchronous disk flush**; the API exposes no writer
 acknowledgment. The verifier checks actual close/reopen using Rust `app_dir`,
 `set_shared`, `finish_shared` and a fresh-process `shared` read of the actual
 JS-operation payload, then describes it again in JS.
+Separate processes first seed unrelated/unpublished/newer keys, then write only
+the feature record (explicit edited defaults plus independently remembered
+connection intent with model remembering off), then reopen and compare all keys.
 
 Run `scripts\check-launch-profile-store.ps1 -ProfileRoot <fresh-absolute-fictional-profile>`.
 It rejects Git ancestors (including ignored paths) and links before file access,
