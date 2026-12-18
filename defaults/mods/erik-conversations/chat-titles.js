@@ -14,12 +14,15 @@ function origin(space, tab) {
   const candidates = panes().filter(p => p.tab === tab.id);
   if (candidates.length !== 1) return null;
   const pane = candidates[0];
-  if (typeof pane.terminal !== "string" || pane.program?.key !== "copilot") return null;
+  if (typeof pane.pane !== "string" || !pane.pane || pane.pane.length > 512 ||
+      typeof pane.terminal !== "string" || !pane.terminal || pane.terminal.length > 512 ||
+      pane.program?.key !== "copilot") return null;
   const live = terminals().filter(t => t.address === pane.terminal);
   const reported = agents().filter(a => a.tab === tab.id);
   if (live.length !== 1 || reported.length !== 1) return null;
   const terminal = live[0], agent = reported[0];
-  const executable = terminal.argv?.[0]?.split(/[\\/]/).pop().toLowerCase().replace(/\.exe$/, "");
+  if (!Array.isArray(terminal.argv) || typeof terminal.argv[0] !== "string") return null;
+  const executable = terminal.argv[0].split(/[\\/]/).pop().toLowerCase().replace(/\.exe$/, "");
   if (terminal.state !== "live" || !Number.isSafeInteger(terminal.pid) || terminal.pid <= 0 ||
       !["copilot", "github-copilot"].includes(executable) || terminal.program?.key !== "copilot" ||
       (terminal.foreground != null && terminal.foreground.pid !== terminal.pid) ||

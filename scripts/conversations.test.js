@@ -985,7 +985,7 @@ test("runtime title: an enrolled Copilot chat displays only its first subsequent
   const live = { address: "t", state: "live", pid: 41, argv: ["copilot"], title: "Copilot", program: { key: "copilot" } };
   const agent = { address: "t", pane: "p", tab: "new", space: "s", title: "Copilot", program: { key: "copilot" } };
   const ui = mount(null, [space], calls, store, {
-    launchProfiles: profileFixture(), chatTitles: true,
+    launchProfiles: titleProfileFixture(), chatTitles: true,
     knownAgents: async () => [{ key: "copilot", installed: true }],
     panes: () => space.tabs.length ? [origin] : [],
     terminals: () => space.tabs.length ? [live] : [], agents: () => space.tabs.length ? [agent] : [],
@@ -1010,6 +1010,12 @@ test("runtime title: an enrolled Copilot chat displays only its first subsequent
   assert.equal(calls.filter(([cmd]) => cmd === "tab.rename").length, 1, "only launcher token cleanup");
 });
 
+function titleProfileFixture() {
+  return { ...profileFixture(), prepareProfileLaunch: async context => ({ ok: true, value: {
+    schemaVersion: 1, argv: ["copilot"], snapshot: { context, agentKey: "copilot" },
+  } }) };
+}
+
 async function titleFixture(options = {}) {
   const calls = [], store = options.store ?? new Map();
   const space = { id: "s", machine: null, active: true, tabs: [] };
@@ -1017,7 +1023,7 @@ async function titleFixture(options = {}) {
   const terminal = { address: "t", state: "live", pid: 41, argv: ["copilot"], title: "Copilot", program: { key: "copilot" } };
   const agent = { address: "t", pane: "p", tab: "new", space: "s", title: "Copilot", program: { key: "copilot" } };
   const host = {
-    launchProfiles: profileFixture(), chatTitles: true,
+    launchProfiles: titleProfileFixture(), chatTitles: true,
     knownAgents: async () => [{ key: "copilot", installed: true }],
     panes: () => space.tabs.length ? [pane] : [],
     terminals: () => options.existingOrigin || space.tabs.length ? [terminal] : [],
@@ -1088,7 +1094,7 @@ test("runtime title: saved receipts restore conservatively without enrolling com
 });
 
 test("runtime title: only the unique originating process can arm adoption, and replacement sessions retire it", async () => {
-  for (const kind of ["missing", "split", "mod", "wrong-space", "wrong-address", "unsupported", "missing-pid", "foreground"]) {
+  for (const kind of ["missing", "split", "mod", "wrong-space", "wrong-address", "unsupported", "missing-pid", "foreground", "malformed-argv"]) {
     let candidates = [];
     const f = await titleFixture({
       host: { panes: () => candidates },
@@ -1100,10 +1106,11 @@ test("runtime title: only the unique originating process can arm adoption, and r
         if (kind === "unsupported") terminal.program = { key: "shell" };
         if (kind === "missing-pid") delete terminal.pid;
         if (kind === "foreground") terminal.foreground = { pid: 99, argv: ["copilot"] };
+        if (kind === "malformed-argv") terminal.argv = [{}];
       },
     });
     candidates = [f.pane]; f.pane.terminal = f.agent.address = "t"; f.agent.space = "s";
-    f.terminal.program = { key: "copilot" }; f.terminal.pid = 41; delete f.terminal.foreground;
+    f.terminal.program = { key: "copilot" }; f.terminal.pid = 41; f.terminal.argv = ["copilot"]; delete f.terminal.foreground;
     f.title("A late title cannot reconstruct an origin"); await f.ui.settle();
     assert.ok(f.ui.text.includes("Chat 1"), kind);
     assert.ok(![...f.store.keys()].some(k => k.startsWith("erik-conversations.chat-title.")), kind);
@@ -1153,7 +1160,7 @@ test("runtime title: native manual ownership wins even at the cached text and is
 });
 
 test("runtime title: enrollment does not depend on profile remembrance and a later launch retains earlier caches", async () => {
-  const adapter = profileFixture();
+  const adapter = titleProfileFixture();
   adapter.recordSuccessfulProfileLaunch = async () => { throw new Error("fictional remember failure"); };
   const f = await titleFixture({ host: { launchProfiles: adapter } });
   assert.ok([...f.store.values()].some(value => value.status === "remember-failed"));
