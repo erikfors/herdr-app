@@ -82,7 +82,7 @@ function profileFixture(remembered = []) {
   };
 }
 
-// Fictional fields follow docs/launch-profiles.md at producer fc6ab9f.
+// Fictional fields follow docs/launch-profiles.md at producer a2d33bd.
 function v1ProfileDescription() {
   return {
     target: { machine: "fictional", workspace: "work", sourceTab: "source", preset: "copilot",
@@ -102,13 +102,193 @@ function v1ProfileDescription() {
       mcp: { status: "unsupported", source: null, scope: "launch" },
       plugins: { status: "unsupported", source: null, scope: "launch" },
     },
-    draft: { model: null, reasoning: null, autopilot: true },
+    draft: { model: null, reasoning: null, autopilot: true, connections: null },
     state: { status: "missing", revisions: {
       modelDefaults: 0, connectionDefaults: 0, modelPreference: 0, connectionPreference: 0,
     }, rememberModel: true, remembered: { model: { status: "missing" }, connections: { status: "missing" } } },
-    provenance: { model: "runtime", reasoning: "runtime", autopilot: "default" }, issues: [],
+    provenance: { model: "runtime", reasoning: "runtime", autopilot: "default" }, connectionProvenance: {}, issues: [],
   };
 }
+
+function v1ConnectionsDescription() {
+  const description = v1ProfileDescription();
+  Object.assign(description.runtime.flags, { mcpEnable: true, mcpDisable: true, builtinDisable: true });
+  description.capabilities.mcp = {
+    status: "ready", source: "copilot-mcp-list", scope: "launch", revision: "fictional-mcp-1",
+    entries: [
+      { id: "opaque-user", name: "Enabled MCP", source: "user", enabled: true, restriction: "unknown",
+        availability: "detected", connectivity: "unknown", control: "launch-only", actions: { enable: false, disable: true } },
+      { id: "opaque-disabled", name: "Disabled MCP", source: "workspace", enabled: false, restriction: "unknown",
+        availability: "detected", connectivity: "unknown", control: "launch-only", actions: { enable: true, disable: true } },
+      { id: "opaque-builtin", name: "Builtin MCP", source: "builtin", enabled: null, restriction: "unknown",
+        availability: "detected", connectivity: "unknown", control: "launch-only", actions: { enable: true, disable: true } },
+    ],
+    counts: { detected: 3, configuredEnabled: 1, configuredDisabled: 1, unknown: 1, healthy: null },
+  };
+  description.capabilities.plugins = {
+    status: "ready", source: "copilot-plugin-list", scope: "inherited", revision: "fictional-plugins-1",
+    entries: [{ id: "opaque-addon", name: "Fictional addon", source: "plugin", enabled: true, restriction: "unknown",
+      availability: "detected", connectivity: "unknown", control: "unsupported", actions: { enable: false, disable: false } }],
+    counts: { detected: 1, configuredEnabled: 1, configuredDisabled: 0, unknown: 0, healthy: null },
+  };
+  return description;
+}
+
+test("v1 connection presentation separates requested opaque-ID intent from configured state, policy and health", async () => {
+  const description = v1ConnectionsDescription();
+  description.draft.connections = { mcp: { enabled: ["opaque-disabled"], disabled: ["opaque-user"] },
+    builtins: null, plugins: { enabled: [], disabled: [] } };
+  description.connectionProvenance = {
+    "opaque-disabled": "requested-policy-unverified", "opaque-user": "requested-policy-unverified",
+  };
+  const before = structuredClone(description);
+  const view = projectChatProfile(description);
+  assert.equal(view.connections.mcp.state, "ready");
+  assert.deepEqual(view.connections.mcp.counts, { detected: 3, configuredEnabled: 1, configuredDisabled: 1, unknown: 1, healthy: null });
+  assert.deepEqual(view.connections.mcp.items.map(item => [item.id, item.selected, item.value, item.restriction]),
+    [["opaque-user", false, "disabled", "unknown"], ["opaque-disabled", true, "enabled", "unknown"],
+      ["opaque-builtin", null, null, "unknown"]]);
+  assert.equal(view.connections.plugins.items[0].editable, false);
+  assert.match(view.connections.mcp.message, /policy unverified/i);
+  const calls = [], store = new Map();
+  const ui = mount(null, [{ id: "work", machine: "fictional", active: true, tabs: [] }], calls, store, {
+    launchProfiles: profileFixture(), settingsBinding: { describe: async () => view },
+    knownAgents: async () => [{ key: "copilot", installed: true }],
+    machines: () => [{ name: "fictional", layout: "ready" }],
+  });
+  ui.click("new-chat"); await ui.flush();
+  assert.ok(ui.text.includes("MCPs: 1 selected + unknown · 3 detected"));
+  assert.ok(ui.text.includes("Plugins: 1 selected · 1 detected"));
+  assert.ok(ui.tips.some(tip => /Enabled MCP/.test(tip) && /Disabled MCP/.test(tip) &&
+    /Builtin MCP/.test(tip) && /policy unverified/i.test(tip) && /not.*health/i.test(tip)));
+  const renders = ui.renderCount;
+  assert.ok(!ui.visibleText.some(text => text.includes("Disabled MCP")));
+  ui.focus("chat-summary-mcp"); await ui.flush();
+  assert.ok(ui.visibleText.some(text => text.includes("Disabled MCP") && /enable requested/i.test(text)));
+  ui.focus("chat-summary-plugins"); await ui.flush();
+  assert.ok(!ui.visibleText.some(text => text.includes("Disabled MCP")));
+  assert.ok(ui.visibleText.some(text => text.includes("Fictional addon")));
+  assert.equal(ui.renderCount, renders);
+  assert.deepEqual(description, before);
+  assert.equal(store.size, 0);
+  assert.deepEqual(calls, []);
+});
+
+test("v1 Advanced stages canonical per-chat requests while policy restrictions and plugins remain locked", async () => {
+  const description = v1ConnectionsDescription();
+  description.capabilities.mcp.entries.push(
+    { id: "opaque-blocked", name: "Blocked MCP", source: "user", enabled: false, restriction: "blocked",
+      availability: "detected", connectivity: "unknown", control: "launch-only", actions: { enable: false, disable: false } },
+    { id: "opaque-required", name: "Required MCP", source: "workspace", enabled: true, restriction: "required",
+      availability: "detected", connectivity: "unknown", control: "launch-only", actions: { enable: false, disable: false } });
+  description.capabilities.mcp.counts = { detected: 5, configuredEnabled: 2, configuredDisabled: 2, unknown: 1, healthy: null };
+  const before = structuredClone(description), edits = [], calls = [], store = new Map();
+  const ui = mount(null, [{ id: "work", machine: "fictional", active: true, tabs: [] }], calls, store, {
+    launchProfiles: profileFixture(),
+    settingsBinding: { describe: async (_captured, draft) => {
+      edits.push(structuredClone(draft));
+      return projectChatProfile(description, { rememberModel: draft.rememberModel,
+        draft: { ...description.draft, ...(Object.hasOwn(draft, "connections") ? { connections: draft.connections } : {}) } });
+    } },
+    knownAgents: async () => [{ key: "copilot", installed: true }],
+    machines: () => [{ name: "fictional", layout: "ready" }],
+  });
+  ui.click("new-chat"); await ui.flush();
+  ui.click("chat-remember-model");
+  ui.click("chat-advanced-settings");
+  const editor = ui.openOverlay(); await editor.flush();
+  assert.ok(editor.text.some(text => /Blocked MCP.*policy blocked/i.test(text)));
+  assert.ok(editor.text.some(text => /Required MCP.*policy required/i.test(text)));
+  editor.click("advanced-connections"); await editor.flush();
+  const unchanged = edits.length;
+  for (const id of ["advanced-mcp-opaque-blocked", "advanced-mcp-opaque-required", "advanced-plugins-opaque-addon"]) {
+    editor.click(id); await editor.flush();
+  }
+  assert.equal(edits.length, unchanged);
+  editor.click("advanced-mcp-opaque-disabled"); await editor.flush();
+  assert.ok(editor.text.some(text => /Request enable.*policy unverified/i.test(text)));
+  editor.click("advanced-mcp-opaque-disabled-option-1"); await editor.flush();
+  assert.deepEqual(edits.at(-1).connections, { mcp: { enabled: ["opaque-disabled"], disabled: [] },
+    builtins: null, plugins: { enabled: [], disabled: [] } });
+  assert.equal(edits.at(-1).rememberModel, false, "connection requests do not depend on Remember model");
+  editor.click("advanced-builtins"); await editor.flush();
+  editor.click("advanced-builtins-option-1"); await editor.flush();
+  assert.deepEqual(edits.at(-1).connections, { mcp: { enabled: ["opaque-disabled"], disabled: [] },
+    builtins: "disabled", plugins: { enabled: [], disabled: [] } });
+  const afterBuiltins = edits.length;
+  editor.click("advanced-mcp-opaque-builtin"); await editor.flush();
+  editor.click("advanced-mcp-opaque-builtin-option-1"); await editor.flush();
+  assert.equal(edits.length, afterBuiltins, "cannot request a builtin enable while disabling builtins");
+  editor.click("advanced-mcp-opaque-user"); await editor.flush();
+  editor.click("advanced-mcp-opaque-user-option-1"); await editor.flush();
+  assert.equal(edits.length, afterBuiltins, "already-enabled configured rows do not advertise enable");
+  editor.click("advanced-mcp-opaque-user-option-2"); await editor.flush();
+  assert.deepEqual(edits.at(-1).connections.mcp.disabled, ["opaque-user"]);
+  editor.click("advanced-apply"); await ui.flush();
+  assert.ok(ui.text.includes("MCPs: 2 selected · 5 detected"));
+  assert.ok(ui.text.some(text => /policy unverified/i.test(text)));
+  assert.deepEqual(description, before);
+  assert.ok(!JSON.stringify(edits).includes("Disabled MCP"));
+  assert.deepEqual(calls.filter(Array.isArray), []);
+  assert.equal(store.size, 0);
+});
+
+test("v1 unavailable discovery preserves explicit intent and keeps model, reasoning and connection inheritance reachable", async () => {
+  for (const status of ["empty", "failed", "unsupported", "unknown"]) {
+    const description = v1ConnectionsDescription();
+    description.capabilities.models = { ...description.capabilities.models, status: status === "unknown" ? "failed" : status, models: [] };
+    const total = status === "empty" ? 0 : null;
+    description.capabilities.mcp = { ...description.capabilities.mcp, status, entries: [],
+      counts: { detected: total, configuredEnabled: total, configuredDisabled: total, unknown: total, healthy: null } };
+    description.draft = { model: { id: "removed-model", provider: null }, reasoning: "removed-effort", autopilot: null,
+      connections: { mcp: { enabled: ["removed-opaque"], disabled: ["another-opaque"] },
+        builtins: null, plugins: { enabled: [], disabled: [] } } };
+    const before = structuredClone(description), edits = [], calls = [], store = new Map();
+    const projected = projectChatProfile(description);
+    assert.deepEqual(projected.connections.mcp.items?.map(item => [item.id, item.selected]),
+      [["removed-opaque", true], ["another-opaque", false]], status);
+    assert.equal(projected.connections.mcp.counts.detected, total);
+    assert.equal(projected.connections.mcp.counts.healthy, null);
+    assert.equal(projected.connections.plugins.state, "ready", "one category failure must not erase the other");
+    const ui = mount(null, [{ id: "work", machine: "fictional", active: true, tabs: [] }], calls, store, {
+      launchProfiles: profileFixture(),
+      settingsBinding: { describe: async (_captured, draft) => {
+        edits.push(structuredClone(draft));
+        return projectChatProfile(description, { draft: { ...description.draft,
+          ...(Object.hasOwn(draft, "model") ? { model: draft.model } : {}),
+          ...(Object.hasOwn(draft, "reasoning") ? { reasoning: draft.reasoning } : {}),
+          ...(Object.hasOwn(draft, "connections") ? { connections: draft.connections } : {}) } });
+      } },
+      knownAgents: async () => [{ key: "copilot", installed: true }],
+      machines: () => [{ name: "fictional", layout: "ready" }],
+    });
+    ui.click("new-chat"); await ui.flush();
+    assert.ok(ui.text.includes("Model: removed-model"));
+    assert.ok(ui.text.includes(status === "empty" ? "MCPs: 1 selected · 0 detected" : `MCPs: ${status}`));
+    assert.ok(ui.tips.some(tip => tip.includes("removed-opaque") && /unavailable/i.test(tip)));
+    assert.ok(!Object.hasOwn(edits.at(-1), "connections"), "opening must not silently clear saved intent");
+    ui.click("chat-model"); await ui.flush();
+    ui.click("chat-model-option-0"); await ui.flush();
+    assert.equal(edits.at(-1).model, null);
+    assert.ok(ui.text.includes("Model: Inherit runtime"));
+    ui.click("chat-reasoning"); await ui.flush();
+    ui.click("chat-reasoning-option-0"); await ui.flush();
+    assert.equal(edits.at(-1).reasoning, null);
+    ui.click("chat-advanced-settings");
+    const editor = ui.openOverlay(); await editor.flush();
+    assert.ok(editor.text.some(text => text.includes("removed-opaque") && /unavailable/i.test(text)));
+    editor.click("advanced-connections"); await editor.flush();
+    editor.click("advanced-connections-inherit"); await editor.flush();
+    assert.equal(edits.at(-1).connections, null);
+    editor.click("advanced-apply"); await ui.flush();
+    assert.ok(ui.text.includes(status === "empty" ? "MCPs: 0 selected · 0 detected" : `MCPs: ${status}`),
+      "resetting intent must preserve the catalog's actual known/unknown state");
+    assert.ok(!ui.tips.some(tip => tip.includes("removed-opaque")));
+    assert.deepEqual(description, before);
+    assert.deepEqual(calls.filter(Array.isArray), []);
+    assert.equal(store.size, 0);
+  }
+});
 
 test("v1 presentation projects every supplied model and staged effort without exposing native context", () => {
   const description = v1ProfileDescription();
