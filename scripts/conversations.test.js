@@ -457,6 +457,30 @@ test("Advanced project Apply recaptures only the explicit project and does not f
   assert.ok(!calls.some(call => Array.isArray(call)));
 });
 
+test("unknown connection selections and unsupported controls remain warnings with optional details closed", async () => {
+  const calls = [];
+  const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, new Map(), {
+    launchProfiles: profileFixture(),
+    settingsBinding: { describe: async () => ({
+      model: { state: "discovery-failed" },
+      autopilot: { supported: false, message: "Autopilot unsupported for this engine." },
+      connections: { mcp: { state: "ready", items: [{ id: "u", name: "Undetermined MCP", selected: null }] },
+        plugins: { state: "ready", items: [{
+          id: "restricted", name: "Restricted plugin", selected: true, editable: false, status: "restart-required",
+        }] } },
+    }) },
+    knownAgents: async () => [{ key: "copilot", installed: true }],
+  });
+  ui.click("new-chat"); await ui.settle();
+  assert.ok(ui.text.includes("MCPs: unknown"));
+  assert.ok(ui.text.includes("Model: discovery-failed"));
+  ui.click("chat-advanced-settings");
+  const editor = ui.openOverlay(); await editor.settle();
+  assert.ok(editor.text.includes("Autopilot unsupported for this engine."));
+  assert.ok(editor.text.includes("Restricted plugin: restart-required"));
+  assert.ok(!editor.has("advanced-plugins-restricted"));
+});
+
 test("main setup keeps a connection summary with honest unavailable counts and hover names gate, not inline tools", async () => {
   const calls = [], remembered = [], store = new Map();
   const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, store, {
