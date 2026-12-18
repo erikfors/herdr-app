@@ -1019,6 +1019,7 @@ function titleProfileFixture() {
 async function titleFixture(options = {}) {
   const calls = [], store = options.store ?? new Map();
   const space = { id: "s", machine: null, active: true, tabs: [] };
+  const all = [space];
   const pane = { pane: "p", tab: "new", terminal: "t", title: "Copilot", program: { key: "copilot" } };
   const terminal = { address: "t", state: "live", pid: 41, argv: ["copilot"], title: "Copilot", program: { key: "copilot" } };
   const agent = { address: "t", pane: "p", tab: "new", space: "s", title: "Copilot", program: { key: "copilot" } };
@@ -1030,7 +1031,7 @@ async function titleFixture(options = {}) {
     agents: () => space.tabs.length ? [agent] : [],
     ...options.host,
   };
-  const open = props => mount(props, [space], calls, store, host);
+  const open = props => mount(props, all, calls, store, host);
   const ui = open();
   ui.click("new-chat"); await ui.settle();
   if (options.title) ui.input(0, options.title);
@@ -1041,7 +1042,7 @@ async function titleFixture(options = {}) {
   await ui.settle(); await ui.settle();
   tab.named = !!options.title; tab.name = options.title ?? "";
   await ui.settle();
-  return { ui, open, space, tab, pane, terminal, agent, calls, store, host,
+  return { ui, open, space, all, tab, pane, terminal, agent, calls, store, host,
     title(value) { pane.title = terminal.title = agent.title = value; } };
 }
 
@@ -1134,6 +1135,26 @@ test("runtime title: metadata returning after an origin gap establishes a fresh 
   assert.ok(f.ui.text.includes("Chat 1"));
   f.title("A new verified transition"); await f.ui.settle();
   assert.ok(f.ui.text.includes("A new verified transition"));
+});
+
+test("runtime title: a replacement observed after a metadata or machine gap permanently retires the verified origin", async () => {
+  for (const gap of ["source", "machine", "workspace"]) for (const cached of [false, true]) {
+    let layout = "ready";
+    const f = await titleFixture({ host: { machines: () => [{ name: null, layout }] } });
+    if (cached) { f.title("Original cached intent"); await f.ui.settle(); }
+    if (gap === "source") f.pane.tab = "unrelated";
+    else if (gap === "machine") layout = "unavailable";
+    else f.all.splice(0);
+    await f.ui.settle();
+    f.pane.tab = "new"; layout = "ready";
+    if (gap === "workspace") f.all.push(f.space);
+    f.terminal.pid = 42; f.title("Replacement intent"); await f.ui.settle();
+    f.terminal.pid = 41; f.title("Original PID returns"); await f.ui.settle();
+    f.title("A later intent must not revive the origin"); await f.ui.settle();
+    assert.ok(f.ui.text.includes("Chat 1"), `${gap}, cached=${cached}`);
+    assert.ok(f.open().text.includes("Chat 1"), "retirement survives reload");
+    assert.equal(f.calls.filter(([cmd]) => cmd === "tab.rename").length, 1, "only launcher cleanup");
+  }
 });
 
 test("runtime title: a terminal already present before dispatch is not a new chat's originating session", async () => {

@@ -74,17 +74,25 @@ export function reconcileChatTitles() {
   if (!active()) return;
   const present = new Set();
   for (const space of spaces()) {
-    if (!ready(space)) continue;
     for (const tab of space.tabs) {
-      const key = titleKey(space, tab), receipt = savedReceipt(space, tab), source = origin(space, tab);
+      const key = titleKey(space, tab), receipt = savedReceipt(space, tab);
       if (!receipt || receipt.manual || receipt.retired) continue;
       present.add(key);
+      if (!ready(space)) {
+        if (observations.has(key)) observations.set(key, null);
+        continue;
+      }
       if (tab.named && tab.name !== receipt.token) {
         setShared(key, { ...receipt, manual: true });
         observations.delete(key);
         continue;
       }
-      if (!source) { observations.delete(key); continue; }
+      const source = origin(space, tab);
+      if (!source) {
+        // Clear freshness without forgetting that this mount verified the origin.
+        if (observations.has(key)) observations.set(key, null);
+        continue;
+      }
       if (source.pane !== receipt.pane || source.terminal !== receipt.terminal || source.pid !== receipt.pid) {
         if (observations.has(key)) setShared(key, { ...receipt, retired: true });
         observations.delete(key);
@@ -95,12 +103,16 @@ export function reconcileChatTitles() {
       const previous = observations.get(key);
       observations.set(key, source.title);
       const title = usefulTitle(source.title, source);
-      if (tab.named || previous === undefined || source.title === previous || source.title === receipt.initialTitle ||
+      if (tab.named || previous == null || source.title === previous || source.title === receipt.initialTitle ||
           title === null) continue;
       setShared(key, { ...receipt, title });
     }
   }
-  for (const key of observations.keys()) if (!present.has(key)) observations.delete(key);
+  for (const key of observations.keys()) if (!present.has(key)) {
+    const receipt = shared(key);
+    if (receipt?.schemaVersion === 1 && !receipt.manual && !receipt.retired) observations.set(key, null);
+    else observations.delete(key);
+  }
 }
 
 export function chatDisplayTitle(space, tab) {

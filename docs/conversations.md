@@ -186,8 +186,11 @@ and manual/retirement flags, never argv or terminal text. Later launches do not
 replace earlier chats' records. Restoration validates the full scope and current
 original pane/address/PID; uncertain or unknown/newer records remain untouched.
 An empty restored receipt arms from a fresh baseline rather than adopting the
-reload snapshot. Metadata gaps similarly require a new baseline. An observed
-different origin/process retires a previously verified receipt. Process identity
+reload snapshot. Metadata gaps similarly require a new baseline, while retaining
+this mount's prior origin verification across missing sources, disconnected
+machines and temporarily absent workspaces. An observed different origin/process
+retires that receipt even after a gap; uncertain cold-restore metadata alone
+still leaves it untouched. Process identity
 is not an authenticated conversation ID: a missed restart/PID reuse cannot be
 proved away by these existing snapshots, so runtime continuity remains a native
 verification gate, not a fixture claim.
