@@ -7348,6 +7348,32 @@ mod tests {
             assert_eq!(this.model.focused_pane(), before);
             assert!(this.terms["pa"].focus.is_focused(window));
         });
+        crate::mods::set_shared("erik-conversations.direct.[\"s\",\"copilot\"]".into(),
+            json!({ "kind": "bound", "id": "b" }));
+        cx.simulate_mouse_down(at, gpui::MouseButton::Right, Default::default());
+        cx.simulate_mouse_up(at, gpui::MouseButton::Right, Default::default());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("down down enter");
+        cx.run_until_parked();
+        view.update(cx, |this, _| {
+            let overlay = this.overlays.last().expect("New group opens a name dialog");
+            let props = &this.copies[&overlay.slot].inst.props;
+            assert_eq!(props["tab"], "b");
+            assert_eq!(props["newGroup"], true);
+        });
+        cx.simulate_keystrokes("f i c t i o n a l enter");
+        cx.run_until_parked();
+        let groups = crate::mods::shared("erik-conversations.v1.s").expect("native input saves the existing chat group");
+        assert_eq!(groups[0]["name"], "fictional");
+        assert_eq!(groups[0]["members"], json!(["b"]));
+        assert_eq!(crate::mods::shared("erik-conversations.direct.[\"s\",\"copilot\"]"),
+            Some(json!({ "kind": "bound", "id": "b" })));
+        view.update(cx, |this, _| {
+            assert!(this.overlays.is_empty());
+            assert_eq!(this.model.active_tab().unwrap().id, "a");
+            assert_eq!(this.model.focused_pane(), before);
+            assert_eq!(this.model.spaces[0].tabs.iter().map(|tab| tab.id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        });
     }
 
     /// Runs `window::tests::<name>` alone in a test process of its own, on a

@@ -225,6 +225,28 @@ test("workspace and chat selection target existing identities, not new terminals
   assert.deepEqual(calls, [["space.select", { id: "a" }], ["tab.select", { id: "t" }]]);
 });
 
+test("New group wraps the clicked existing chat once and preserves native order and other groups", () => {
+  const calls = [], space = { id: "s", machine: null, active: true,
+    tabs: [{ id: "other", active: true }, { id: "clicked", named: true, name: "Fictional history" }] };
+  const original = structuredClone(space.tabs);
+  const store = new Map([["erik-conversations.v1.s", [
+    { id: 4, name: "Legacy", members: ["clicked", "other"], folded: true, tint: 2 },
+  ]]]);
+  const open = props => mount(props, [space], calls, store);
+  open().click("fold-4");
+  open().right("chat-clicked");
+  open(calls.pop().props).click("chat-action-group");
+  const form = open(calls.pop().props);
+  form.submit("Fictional project");
+  const groups = store.get("erik-conversations.v1.s");
+  assert.deepEqual(groups[0], { id: 4, name: "Legacy", members: ["other"], folded: false, tint: 2 });
+  assert.deepEqual(groups[1].members, ["clicked"]);
+  assert.equal(groups[1].name, "Fictional project");
+  assert.deepEqual(space.tabs, original);
+  assert.equal(open().text.filter(t => t === "Fictional history").length, 1);
+  assert.deepEqual(calls, []);
+});
+
 test("a renamed, collapsed group survives reload without changing terminal identities", () => {
   const calls = [], store = new Map();
   const space = { id: "a", active: true, tabs: [{ id: "x", named: true, name: "Alpha" }, { id: "y", named: true, name: "Beta" }] };
@@ -295,7 +317,94 @@ test("agent shortcuts select their direct session without taking over ordinary c
   sidebar.right("chat-direct");
   mount(calls.pop().props, [space], calls, store, host).click("chat-action-edit");
   const edit = mount(calls.pop().props, [space], calls, store, host);
-  assert.ok(!edit.has("standalone"));
+  assert.ok(edit.has("standalone"));
+});
+
+test("Bob and Clanker keep the same bound saved chat after grouping, folding and reload", async () => {
+  for (const key of ["copilot", "hermes"]) {
+    const calls = [], space = { id: "s", machine: null, active: true,
+      tabs: [{ id: "saved", named: true, name: "Fictional saved history" }, { id: "active", active: true }] };
+    const binding = `erik-conversations.direct.${JSON.stringify(["s", key])}`;
+    const record = { kind: "bound", id: "saved" };
+    const store = new Map([[binding, record]]);
+    const open = props => mount(props, [space], calls, store, {
+      knownAgents() { assert.fail("grouping or bound shortcut must not inspect or launch a runtime"); },
+    });
+    open().right("chat-saved");
+    open(calls.pop().props).click("chat-action-group");
+    open(calls.pop().props).submit("Fictional team");
+    const sidebar = open();
+    assert.ok(!sidebar.has(`fold-agent-${key}`));
+    assert.equal(sidebar.text.filter(t => t === "Fictional saved history").length, 1);
+    sidebar.click("fold-0");
+    assert.ok(!open().has("chat-saved"));
+    assert.equal(store.get("erik-conversations.v1.s")[0].folded, true);
+    await open({ part: "rail" }).click(`agent-${key}`);
+    assert.deepEqual(calls, [["tab.select", { id: "saved" }]]);
+    assert.deepEqual(store.get(binding), record);
+    assert.deepEqual(space.tabs.map(t => t.id), ["saved", "active"]);
+    calls.length = 0;
+    open().click("fold-0");
+    open().right("chat-saved");
+    open(calls.pop().props).click("chat-action-edit");
+    open(calls.pop().props).click("standalone");
+    assert.ok(open().has(`fold-agent-${key}`));
+    assert.deepEqual(store.get(binding), record);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test("cancelled, stale and disconnected grouping never changes groups or substitutes focus", () => {
+  const calls = [], space = { id: "s", machine: null, active: true,
+    tabs: [{ id: "clicked" }, { id: "active", active: true }] };
+  const groups = [{ id: 3, name: "Keep", members: ["active"], folded: true, tint: 1 }];
+  const store = new Map([["erik-conversations.v1.s", groups]]);
+  let connection = "ready";
+  const open = props => mount(props, [space], calls, store, {
+    machines: () => [{ name: null, layout: connection }],
+  });
+  const menu = () => {
+    open().right("chat-clicked");
+    return open(calls.pop().props);
+  };
+  const form = () => { menu().click("chat-action-group"); return open(calls.pop().props); };
+  const cancelled = form();
+  cancelled.click("cancel");
+  cancelled.submit("Cancelled");
+  const offline = form();
+  connection = "unavailable";
+  offline.submit("Offline");
+  menu().click("chat-action-group");
+  assert.deepEqual(calls, []);
+  connection = "ready";
+  const stale = form();
+  space.tabs.shift();
+  stale.submit("Stale");
+  assert.deepEqual(store.get("erik-conversations.v1.s"), groups);
+  assert.deepEqual(space.tabs.map(t => t.id), ["active"]);
+  assert.deepEqual(calls, []);
+});
+
+test("group membership recovery keeps existing groups and ignores malformed or duplicate members", () => {
+  const calls = [], space = { id: "s", machine: null, active: true,
+    tabs: [{ id: "a" }, { id: "b" }] };
+  const store = new Map([["erik-conversations.v1.s", [
+    null, { id: 1, name: "Legacy", members: ["b", "b", "missing", "a"], folded: true },
+    { id: 2, name: "Other", members: ["a"], folded: false, tint: 2 },
+  ]]]);
+  const open = props => mount(props, [space], calls, store);
+  open().click("fold-1");
+  open().right("chat-a");
+  open(calls.pop().props).click("chat-action-group");
+  const form = open(calls.pop().props);
+  form.submit("   ");
+  assert.equal(store.get("erik-conversations.v1.s").length, 2);
+  form.submit("Recovered");
+  form.submit("Duplicate submit");
+  const groups = store.get("erik-conversations.v1.s");
+  assert.deepEqual(groups.map(g => [g.id, g.name, g.members]),
+    [[1, "Legacy", ["b"]], [2, "Other", []], [3, "Recovered", ["a"]]]);
+  assert.deepEqual(calls, []);
 });
 
 test("a late direct tab binds after reload without a second launch", async () => {

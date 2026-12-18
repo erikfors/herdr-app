@@ -269,7 +269,7 @@ function groupsFor(space) {
 
 function dialog(space, options) {
   openOverlay({ mod: "erik-conversations", kind: "dialog", width: 320, height: options.tab ? 300 : 146,
-    props: { space: space.id, ...options } });
+    props: { space: space.id, machine: space.machine ?? null, ...options } });
 }
 
 function chat(space, tab, report, connection, expanded) {
@@ -326,14 +326,14 @@ export default class Conversations extends View {
       this.workspacePanel = new WorkspacePanel(p, cx, workspaceMod.mod);
       return;
     }
-    if (p?.space && !p.tab) {
-      this.input = InputState.new({ value: p.name ?? "", placeholder: "Tab name" });
+    if (p?.space && (!p.tab || p.newGroup)) {
+      this.input = InputState.new({ value: p.name ?? "", placeholder: p.newGroup ? "Group name" : "Tab name" });
       this.input.on("submit", () => this.save());
       this.input.focus();
     }
   }
 
-  close() { this.workspacePanel?.close(); this.chatMenu?.close(); }
+  close() { this.closed = true; this.workspacePanel?.close(); this.chatMenu?.close(); }
 
   availableShortcuts(space, cx) {
     return cx.spawn(async cx => {
@@ -419,11 +419,22 @@ export default class Conversations extends View {
   }
 
   save(target = null) {
-    const p = props(), space = spaces().find(s => s.id === p.space);
+    if (this.closed) return;
+    const p = props(), space = spaces().find(s => s.id === p.space &&
+      (!("machine" in p) || (s.machine ?? null) === p.machine));
     if (!space) return closeOverlay(p.overlay);
+    if (p.tab && !machines().some(m => m.name === (space.machine ?? null) && m.layout === "ready"))
+      return closeOverlay(p.overlay);
     const groups = groupsFor(space);
     if (p.tab) {
       if (!space.tabs.some(tab => tab.id === p.tab)) return closeOverlay(p.overlay);
+      if (p.newGroup) {
+        const name = this.input.value().trim();
+        if (!name) return;
+        const id = groups.reduce((next, g) => Math.max(next, g.id + 1), 0);
+        groups.push({ id, name, members: [], folded: false, tint: Math.floor(Math.random() * palette.length) });
+        target = id;
+      } else if (target != null && !groups.some(g => g.id === target)) return closeOverlay(p.overlay);
       for (const g of groups) {
         g.members = g.members.filter(id => id !== p.tab);
         if (g.id === target) g.members.push(p.tab);
@@ -450,12 +461,12 @@ export default class Conversations extends View {
     reconcileWorkspaceLaunches();
     reconcileUnread();
     const t = colors(), all = spaces(), p = props();
-    const space = all.find(s => p?.space ? s.id === p.space : s.active);
+    const space = all.find(s => p?.space ? s.id === p.space &&
+      (!("machine" in p) || (s.machine ?? null) === p.machine) : s.active);
     if (p?.space) {
       const form = v_flex().size_full().p(14).gap(8).text_size(13).text_color(t.foreground);
       if (!space) return form.child("Workspace unavailable");
-      if (p.tab) {
-        const direct = Array.from(shortcuts(space).keys()).some(key => directTab(space, key)?.id === p.tab);
+      if (p.tab && !p.newGroup) {
         form.id("targets").overflow_y_scrollbar()
         .child(button("rename-chat", "Rename chat", () => {
           closeOverlay(p.overlay);
@@ -465,12 +476,11 @@ export default class Conversations extends View {
           closeOverlay(p.overlay);
           openWorkspacePanel(workspaceMod.mod, "paths", space, p.tab);
         }));
-        if (direct) return form;
         return form.child("Move chat to")
         .child(button("standalone", "Standalone", () => this.save()))
         .children(groupsFor(space).map(g => button(`target-${g.id}`, g.name, () => this.save(g.id))));
       }
-      return form.child(p.group == null ? "New Tab" : "Rename Tab")
+      return form.child(p.newGroup ? "New group" : p.group == null ? "New Tab" : "Rename Tab")
         .child(Input.new(this.input).h(34).px(8).rounded(6).bg(t.background))
         .child(h_flex().justify_end().child(button("cancel", "Cancel", () => closeOverlay(p.overlay)))
           .child(button("save", "Save", () => this.save(), true)));
