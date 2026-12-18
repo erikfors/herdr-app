@@ -17,6 +17,21 @@ const host = overrides => ({
   ...overrides,
 });
 
+test("prepare compares revision values independently of host property order", async () => {
+  let reordered = false, preference = 0;
+  const service = createLaunchProfileService(host({ readState: async () => ({
+    rememberModel: true,
+    revisions: reordered ? { connectionPreference: preference, modelDefaults: 0 } :
+      { modelDefaults: 0, connectionPreference: preference },
+  }) }));
+  const { value: description } = await service.describeLaunchProfile(target);
+  reordered = true;
+  const request = { description, draft: description.draft, attemptId: "ordered-revisions", order: 1 };
+  assert.equal((await service.prepareProfileLaunch(request)).ok, true);
+  preference = 1;
+  assert.equal((await service.prepareProfileLaunch(request)).code, "stale-state");
+});
+
 test("Bob defaults to inherited model and default-on mode without changing the preset", async () => {
   const service = createLaunchProfileService(host());
   const described = await service.describeLaunchProfile({ workspace: "work", machine: "fictional" });

@@ -318,3 +318,17 @@ test("connection reset validates the inherited saved intent without blocking unr
     fields: { autopilot: false }, expectedRevisions: description.state.revisions })).ok, true);
   assert.equal((await describe(f)).value.draft.connections, null);
 });
+
+test("reordered expected revision fields save and prepare without a false stale conflict", async () => {
+  const f = fixture();
+  const { value: description } = await describe(f);
+  const reordered = Object.fromEntries(Object.entries(description.state.revisions).reverse());
+  const saved = await f.service.saveLaunchDefaults({ description, scope: "workspace",
+    fields: { autopilot: false }, expectedRevisions: reordered });
+  assert.equal(saved.ok, true);
+  const prepared = await prepare(f, 1);
+  assert.equal(prepared.ok, true);
+  assert.equal(prepared.value.snapshot.intent.autopilot, false);
+  assert.equal((await f.service.saveLaunchDefaults({ description, scope: "workspace",
+    fields: { autopilot: true }, expectedRevisions: reordered })).code, "stale-state");
+});
