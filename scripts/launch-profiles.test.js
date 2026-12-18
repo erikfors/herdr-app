@@ -64,7 +64,7 @@ test("prepare rejects stale targets, runtime changes and conflicting preset flag
   installed = { ...runtime, argv: ["copilot", "--mode=plan"] };
   const changed = await service.describeLaunchProfile(target);
   assert.equal((await service.prepareProfileLaunch({ description: changed.value,
-    draft: changed.value.draft, attemptId: "b", order: 2 })).code, "preset-conflict");
+    draft: { ...changed.value.draft, autopilot: true }, attemptId: "b", order: 2 })).code, "preset-conflict");
   assert.deepEqual((await service.prepareProfileLaunch({ description: changed.value,
     draft: { ...changed.value.draft, autopilot: null }, attemptId: "c", order: 3 })).value.argv,
   ["copilot", "--mode=plan"]);
@@ -218,4 +218,17 @@ test("configured command wrappers remain launchable without probing a different 
   assert.equal(probes, 0);
   assert.deepEqual(found.argv, ["C:\\custom\\copilot.cmd", "--configured"]);
   assert.equal(found.flags.model, undefined);
+});
+
+test("unchanged configured modes inherit the preset rather than conflict with default Autopilot", async () => {
+  for (const flags of [["--mode=plan"], ["--mode", "interactive"], ["--autopilot"], ["--plan"]]) {
+    const installed = { ...runtime, argv: ["copilot", ...flags] };
+    const service = createLaunchProfileService(host({ readRuntime: async () => installed }));
+    const { value: description } = await service.describeLaunchProfile(target);
+    assert.equal(description.draft.autopilot, null);
+    assert.equal(description.provenance.autopilot, "preset");
+    const prepared = await service.prepareProfileLaunch({ description, draft: description.draft,
+      attemptId: "unchanged", order: 1 });
+    assert.deepEqual(prepared.value.argv, installed.argv);
+  }
 });
