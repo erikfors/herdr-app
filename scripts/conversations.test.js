@@ -417,6 +417,28 @@ test("without an adapter ordinary Bob, Clanker and Terminal retain their working
   }
 });
 
+test("legacy New chat snapshots source folder on open and keeps A targeted after asynchronous focus moves to B", async () => {
+  const calls = [], store = new Map(), notices = [];
+  const a = { id: "a", machine: null, active: true, folder: "/native", tabs: [{ id: "source", active: true }] };
+  const b = { id: "b", machine: null, active: false, folder: "/other", tabs: [] };
+  store.set(workspaceKey(a), { root: "/captured-root" });
+  let release, focus = { space: "a", tab: "source", pane: "p", terminal: "one" };
+  const ui = mount(null, [a, b], calls, store, {
+    knownAgents: () => new Promise(resolve => { release = resolve; }),
+    focused: () => focus, notify: notice => notices.push(notice),
+  });
+  ui.click("new-chat"); await ui.settle();
+  store.set(workspaceKey(a), { root: "/changed-after-open" });
+  const pending = ui.click("copilot");
+  a.active = false; b.active = true; focus = { space: "b", tab: null, pane: null, terminal: null };
+  release([{ key: "copilot", installed: true, run: ["configured-copilot"] }]);
+  await pending; await ui.settle();
+  assert.deepEqual(calls, [["tab.new", { space: "a", argv: ["configured-copilot"],
+    folder: "/captured-root", focus: false }]]);
+  assert.deepEqual(notices, []);
+  assert.deepEqual([...store.keys()], [workspaceKey(a)]);
+});
+
 test("agent shortcuts select their direct session without taking over ordinary chats", async () => {
   const calls = [], store = new Map();
   const space = { id: "s", active: true, machine: null, tabs: [{ id: "other", index: 1 }] };
