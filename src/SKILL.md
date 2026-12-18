@@ -14,7 +14,10 @@ running agent. Start fresh and New chat open separate tabs, not resumed sessions
 New chat retains the native preset/Terminal choices until the draft profile setup
 is explicitly integrated. It captures source context and keeps native inherited
 folder fallback; changed/ambiguous inheritance requires reopening New chat.
-Draft profile integration and Remember semantics remain gated.
+Draft setup is title-first with read-only agent/project and no working-folder
+controls. Remember is model-only (including dependent reasoning); connection
+remembrance is independent. Real catalogs, revised profile semantics and the
+separate Advanced settings editor remain gated; legacy launches are unchanged.
 Use `space.select` and `tab.select` to show existing sessions; `layout.switch`
 with `name` set to `main` restores the stock view.
 

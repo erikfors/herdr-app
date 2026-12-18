@@ -87,10 +87,12 @@ an inactive split with different pane folders), creation is safely gated: reopen
 New chat from the intended context. It never silently pins a different path.
 
 The **draft setup pane**, separately accessible through an explicitly configured
-profile adapter (currently fixtures only), has an optional title and captured
-workspace, machine and effective folder. **More options** exposes a temporary
-folder, target-machine presets (including Bob/Copilot and Clanker/Hermes when
-reported), and Terminal. Cancel before dispatch creates nothing. A launch targets
+profile adapter (currently fixtures only), follows the
+[current owner requirements](https://github.com/erikfors/herdr-app/issues/15#issuecomment-7826068480):
+optional title first, then a read-only agent/project row with the existing project
+on the right. Setup has **no working-folder fields or controls**; captured workspace
+inheritance remains internal and existing path management stays outside setup.
+Cancel before dispatch creates nothing. A launch targets
 the original workspace even after focus moves; it does not select over newer focus.
 An unresolved dispatch is not retried automatically, including after reload.
 Unnamed chats return to the neutral native label; automatic titles are a later slice.
@@ -98,20 +100,35 @@ Unnamed chats return to the neutral native label; automatic titles are a later s
 The shared profile adapter is **not connected yet**. The production legacy launcher
 remains active; the draft setup does not replace it or reconcile dormant draft
 bookkeeping. Within the draft, agent launch requires the adapter rather than
-guessing argv, defaults, provenance or runtime settings. The
-`configureChatLauncher(adapter)` boundary consumes the agreed v0 fixture contract;
-its checks prove pane behavior, not real runtime support. Remember starts with the
-adapter's preference (On by default); edits are staged in memory and block submission
-until its persistence/reset contract is finalized. A remembering failure after
-confirmed native creation reports the settings error without starting another chat.
+guessing argv, defaults, provenance or runtime settings. The existing v0 lifecycle
+fixtures prove controller behavior only, not the revised profile contract.
+
+The main model/reasoning row is visibly unavailable until the finalized adapter
+provides **all actual account models and supported dependent reasoning options**.
+There is no illustrative catalog or pretend picker. **Remember model** starts On,
+applies only to the model and its dependent reasoning, and is staged in memory.
+Its Off intent currently blocks fixture submission rather than guessing new adapter
+fields. Connections remember independently by default through the profile engine,
+not through this checkbox; revised persistence/merge behavior remains an engine gate.
+The main MCP/plugin summary reserves counts and hover names, but honestly shows
+them unavailable until its exact contract exists; there is no inline tools expander.
+
+The footer **Advanced settings** requests the one separate editor through
+`configureChatLauncher(adapter, { openAdvancedSettings })`. This UI-owned hook receives
+the captured `{ machine, workspaceId }`; without it, the pane reports unavailable
+and opens nothing. It is not a second editor implementation. The actual editor,
+editable agent/project, explicit project-default saves and connection management
+belong to ticket 23. Autopilot is default-On and Advanced-only in the requirements;
+its supported runtime semantics also remain engine/23 gates. This draft adds no
+Autopilot flags, permission bypasses or global writes. Profile remembrance runs only
+after a positively correlated native creation; failure never starts another chat.
 Direct agent shortcuts remain separate and unchanged.
 
 The inline rendering is provisional and separable from the launcher/controller;
-the profile lane's experience comparison has not selected a final presentation.
+the profile lane's A-left preference is tentative and has not selected a final presentation.
 Source publication does not install or activate it in a personal setup.
-Expanded provenance is a read-only v0 contract preview, not a finalized profile editor.
 Draft inheritance uses the same captured-context guard and native omission semantics
-as the legacy route. Only explicit one-chat/saved paths undergo mandatory path validation;
+as the legacy route. Only explicit saved workspace/chat paths undergo mandatory path validation;
 an inherited directory disappearing is left to native safe home fallback.
 
 The launcher owns only additive `erik-conversations.chat-launch.v1.*` shared-state

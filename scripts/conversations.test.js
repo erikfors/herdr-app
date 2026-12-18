@@ -442,7 +442,7 @@ test("overlapping setup copies cannot overwrite an unresolved launch after async
 test("unknown profile schema is an honest integration error, not permission to launch defaults", async () => {
   const calls = [], store = new Map(), adapter = profileFixture();
   adapter.describeLaunchProfile = async () => ({ ok: true, value: {
-    schemaVersion: 2, effective: { agentKey: "copilot" }, rememberLastSetup: true,
+    schemaVersion: 2, effective: { agentKey: "copilot" },
   } });
   const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, store, {
     launchProfiles: adapter, knownAgents: async () => [{ key: "copilot", installed: true }],
