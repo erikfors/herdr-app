@@ -17,6 +17,15 @@ const copy = value => JSON.parse(JSON.stringify(value));
 const ready = context => machines().some(m => m.name === context.machine && m.layout === "ready");
 const launchKey = context => `erik-conversations.chat-launch.v1.${JSON.stringify([context.machine, context.workspaceId])}`;
 const saving = new Set();
+function profileDescription(result) {
+  if (!result.ok) throw new Error(result.errors.map(e => e.message).join("\n"));
+  const value = result.value;
+  if (value?.schemaVersion !== 1 || typeof value.effective?.agentKey !== "string" ||
+      typeof value.rememberLastSetup !== "boolean")
+    throw new Error("Unsupported launch-profile description. Expected contract v0 / schema 1.");
+  return value;
+}
+
 function pendingLaunch(context) {
   const value = shared(launchKey(context));
   if (value == null) return null;
@@ -103,11 +112,9 @@ export class ChatLauncher {
       try {
         this.choices = await knownAgents({ on: this.context.machine });
         if (this.adapter) {
-          const result = await this.adapter.describeLaunchProfile(this.context, {});
-          if (!result.ok) throw new Error(result.errors.map(e => e.message).join("\n"));
-          this.description = result.value;
-          this.agentKey = result.value.effective.agentKey;
-          this.remember = result.value.rememberLastSetup;
+          this.description = profileDescription(await this.adapter.describeLaunchProfile(this.context, {}));
+          this.agentKey = this.description.effective.agentKey;
+          this.remember = this.description.rememberLastSetup;
         }
         const launch = pendingLaunch(this.context);
         this.launch = launch;
@@ -146,10 +153,9 @@ export class ChatLauncher {
     return cx.spawn(async cx => {
       try {
         this.choices = await knownAgents({ on: this.context.machine });
-        const result = await this.adapter.describeLaunchProfile(this.context, { agentKey: key });
-        if (!result.ok) throw new Error(result.errors.map(e => e.message).join("\n"));
-        if (result.value.effective.agentKey !== key) throw new Error("Profile adapter changed the selected agent. Review setup again.");
-        this.description = result.value;
+        const description = profileDescription(await this.adapter.describeLaunchProfile(this.context, { agentKey: key }));
+        if (description.effective.agentKey !== key) throw new Error("Profile adapter changed the selected agent. Review setup again.");
+        this.description = description;
       } catch (error) { this.error = String(error.message ?? error); }
       this.state = "editing";
       if (!this.closed) cx.notify();
