@@ -1085,6 +1085,37 @@ test("runtime title: saved receipts restore conservatively without enrolling com
   assert.ok(restored.text.includes("A subsequent post-reload intent"));
 });
 
+test("runtime title: only the unique originating process can arm adoption, and replacement sessions retire it", async () => {
+  for (const kind of ["missing", "split", "mod", "wrong-space", "wrong-address", "unsupported", "missing-pid", "foreground"]) {
+    let candidates = [];
+    const f = await titleFixture({
+      host: { panes: () => candidates },
+      beforeBind({ pane, terminal, agent }) {
+        candidates = kind === "missing" ? [] : kind === "split" ? [pane, { ...pane, pane: "other", terminal: "other" }] : [pane];
+        if (kind === "mod") pane.terminal = null;
+        if (kind === "wrong-space") agent.space = "another";
+        if (kind === "wrong-address") agent.address = "another";
+        if (kind === "unsupported") terminal.program = { key: "shell" };
+        if (kind === "missing-pid") delete terminal.pid;
+        if (kind === "foreground") terminal.foreground = { pid: 99, argv: ["copilot"] };
+      },
+    });
+    candidates = [f.pane]; f.pane.terminal = f.agent.address = "t"; f.agent.space = "s";
+    f.terminal.program = { key: "copilot" }; f.terminal.pid = 41; delete f.terminal.foreground;
+    f.title("A late title cannot reconstruct an origin"); await f.ui.settle();
+    assert.ok(f.ui.text.includes("Chat 1"), kind);
+    assert.ok(![...f.store.keys()].some(k => k.startsWith("erik-conversations.chat-title.")), kind);
+  }
+  const f = await titleFixture();
+  f.terminal.pid = 42;
+  f.title("Replacement process title"); await f.ui.settle();
+  assert.ok(f.ui.text.includes("Chat 1"));
+  f.terminal.pid = 41;
+  f.title("Old PID appearing again cannot regain eligibility"); await f.ui.settle();
+  assert.ok(f.ui.text.includes("Chat 1"));
+  assert.ok(f.open().text.includes("Chat 1"), "retirement survives reload");
+});
+
 test("runtime title: native manual ownership wins even at the cached text and is never reclaimed", async () => {
   const f = await titleFixture();
   f.title("Fictional intent"); await f.ui.settle();

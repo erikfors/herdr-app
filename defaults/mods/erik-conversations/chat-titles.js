@@ -45,6 +45,7 @@ function savedReceipt(space, tab) {
       value.workspaceId !== space.id || value.tab !== tab.id || !id(value.token) ||
       !value.token.startsWith("Chat pending ") || !id(value.pane) || !id(value.terminal) ||
       !Number.isSafeInteger(value.pid) || value.pid <= 0 || typeof value.manual !== "boolean" ||
+      (value.retired !== undefined && typeof value.retired !== "boolean") ||
       typeof value.initialTitle !== "string" || value.initialTitle.length > 512 ||
       (value.title !== null && (typeof value.title !== "string" || usefulTitle(value.title, value) !== value.title))) return null;
   return value;
@@ -69,14 +70,19 @@ export function reconcileChatTitles() {
     if (!ready(space)) continue;
     for (const tab of space.tabs) {
       const key = titleKey(space, tab), receipt = savedReceipt(space, tab), source = origin(space, tab);
-      if (!receipt || receipt.manual) continue;
+      if (!receipt || receipt.manual || receipt.retired) continue;
       if (tab.named && tab.name !== receipt.token) {
         setShared(key, { ...receipt, manual: true });
         observations.delete(key);
         continue;
       }
-      if (receipt.title || !source ||
-          source.pane !== receipt.pane || source.terminal !== receipt.terminal || source.pid !== receipt.pid) continue;
+      if (!source) continue;
+      if (source.pane !== receipt.pane || source.terminal !== receipt.terminal || source.pid !== receipt.pid) {
+        setShared(key, { ...receipt, retired: true });
+        observations.delete(key);
+        continue;
+      }
+      if (receipt.title) continue;
       const previous = observations.get(key);
       observations.set(key, source.title);
       const title = usefulTitle(source.title, source);
@@ -94,7 +100,7 @@ export function chatDisplayTitle(space, tab) {
   if (tab.named) return tab.name;
   if (!active() || !ready(space)) return fallback;
   const receipt = savedReceipt(space, tab), source = origin(space, tab);
-  return receipt && !receipt.manual && source &&
+  return receipt && !receipt.manual && !receipt.retired && source &&
     source.pane === receipt.pane && source.terminal === receipt.terminal && source.pid === receipt.pid ?
     receipt.title ?? fallback : fallback;
 }
