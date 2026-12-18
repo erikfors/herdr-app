@@ -82,3 +82,20 @@ test("isolated intent uses only discovered literal names and pins an immutable I
   assert.deepEqual(result.value.snapshot.connections.mcp.enabled, ["opaque-literal"]);
   assert.ok(!JSON.stringify(result.value.snapshot.connections).includes("quotes'; $(literal)"));
 });
+
+test("stale remembered connections remain visible until explicitly changed or inherited", async () => {
+  const saved = intent([], ["missing-opaque"]);
+  const service = createLaunchProfileService(host({ readState: async () => ({
+    status: "ready", revisions: {}, rememberModel: false, draft: { connections: saved },
+    provenance: { connections: "remembered" }, remembered: { connections: { status: "stale" } },
+  }) }));
+  const { value: description } = await service.describeLaunchProfile(target);
+  assert.deepEqual(description.draft.connections, saved);
+  assert.equal(description.issues[0].code, "connection-unavailable");
+  assert.equal(description.provenance.connections, "remembered");
+  assert.equal((await prepare(service, description, saved)).code, "connection-unavailable");
+  const inherited = await prepare(service, description, null);
+  assert.equal(inherited.ok, true);
+  assert.equal(inherited.value.snapshot.connections, null);
+  assert.equal(inherited.value.snapshot.rememberModel, false);
+});
