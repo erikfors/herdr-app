@@ -407,7 +407,7 @@ test("separate Advanced editor cancels draft edits but preserves a deliberate pr
   ui.click("chat-advanced-settings");
   assert.equal(calls.at(-1).kind, "dialog");
   const editor = ui.openOverlay(); await editor.settle();
-  assert.ok(editor.text.includes("Autopilot: On"));
+  assert.ok(editor.text.includes("☑ Autopilot: On"));
   editor.click("advanced-autopilot"); await editor.settle();
   await editor.click("advanced-save"); await editor.settle();
   assert.deepEqual(saves, [{
@@ -418,7 +418,7 @@ test("separate Advanced editor cancels draft edits but preserves a deliberate pr
   editor.click("advanced-cancel"); await ui.settle();
   ui.click("chat-advanced-settings");
   const reopened = ui.openOverlay(); await reopened.settle();
-  assert.ok(reopened.text.includes("Autopilot: On"));
+  assert.ok(reopened.text.includes("☑ Autopilot: On"));
   reopened.click("advanced-cancel");
   ui.click("chat-cancel");
   assert.equal(saves.length, 1);
@@ -1139,10 +1139,12 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   const text = [], tips = [], inputs = [];
   let view, stopped = 0;
   function element() {
-    let id;
+    let id, checked = false;
     const el = new Proxy({}, { get: (_, key) => (...args) => {
       if (key === "id") id = args[0];
       if (key === "on_click") events.set(id, args[0]);
+      if (key === "checked") checked = args[0];
+      if (key === "on_change") events.set(id, (_event, cx) => args[0](!checked, cx));
       if (key === "on_mouse_down" && args[0] === "right") events.set(`right:${id}`, args[1]);
       if (key === "on_key_down") events.set(`key:${id}`, args[0]);
       if (key === "track_focus") handles.set(id, args[0]);
@@ -1164,6 +1166,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
       inputs.push(input);
       return input;
     } },
+    Checkbox: { new: id => runtimeHost.element().id(id) },
     View: class {}, div: (...args) => runtimeHost.element(...args), svg: (...args) => runtimeHost.element(...args),
     v_flex: (...args) => runtimeHost.element(...args), h_flex: (...args) => runtimeHost.element(...args),
     props: () => props, spaces: () => spaces, panes: () => [], focused: () => null,

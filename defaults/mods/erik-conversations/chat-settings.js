@@ -1,4 +1,4 @@
-import { h_flex, v_flex } from "gpui-base";
+import { h_flex, v_flex, Checkbox } from "gpui-base";
 import { theme, openOverlay, closeOverlay, spaces, knownAgents } from "herdr";
 
 // UI-only projection boundary, NOT the producer's profile schema. No production
@@ -22,6 +22,13 @@ export function settingsButton(id, label, action, cx, enabled = true) {
     })
     .when(enabled, el => el.cursor_pointer().hover(s => s.bg(t.hover)))
     .on_click(() => { if (enabled) return action(); }).child(label);
+}
+
+export function settingsToggle(id, label, checked, action, enabled = true) {
+  const t = theme();
+  return Checkbox.new(id).id(id).h(28).px(7).rounded(5).checked(checked).disabled(!enabled)
+    .text_color(enabled ? t.foreground : t.muted).tab_index(0).accessibility_label(label)
+    .on_change(action).child(`${checked ? "☑" : "☐"} ${label}`);
 }
 
 export function settingsChoice(owner, id, label, field, value, change, cx) {
@@ -169,8 +176,9 @@ export class ChatSettingsEditor {
     form.child(settingsChoice(this, "advanced-project", "Project", {
       state: enabled ? "ready" : "loading", options: spaces().map(s => ({ id: s.id, label: s.name ?? s.id })),
     }, draft.captured.context.workspaceId, value => this.changeProject(value, cx), cx));
-    form.child(settingsButton("advanced-autopilot", `Autopilot: ${(draft.edits.autopilot ?? view?.autopilot?.value) === true ? "On" : "Off"}`,
-      () => change("autopilot", !(draft.edits.autopilot ?? view?.autopilot?.value)), cx,
+    const autopilot = draft.edits.autopilot ?? view?.autopilot?.value;
+    form.child(settingsToggle("advanced-autopilot", `Autopilot: ${autopilot === true ? "On" : autopilot === false ? "Off" : "unknown"}`,
+      autopilot === true, (value, cx) => draft.change("autopilot", value, cx),
       enabled && view?.autopilot?.supported === true).tooltip("Native mode; does not bypass permission policy."));
     if (view?.autopilot?.supported !== true) form.child(view?.autopilot?.message ?? "Autopilot unsupported or unavailable.");
     form.child(settingsButton("advanced-connections", "Change connections", () => {
@@ -196,10 +204,10 @@ export class ChatSettingsEditor {
       cx.spawn(async cx => { await draft.refresh(); cx.notify(); }), cx, enabled));
     form.child(`Save defaults for project: ${draft.captured.name}`);
     for (const [field, label] of [["agent", "Agent"], ["autopilot", "Autopilot"], ["connections", "Connections"], ["model", "Model and reasoning"]])
-      form.child(settingsButton(`advanced-save-${field}`, `${this.fields.has(field) ? "☑" : "☐"} ${label}`, () => {
-        if (this.fields.has(field)) this.fields.delete(field); else this.fields.add(field);
+      form.child(settingsToggle(`advanced-save-${field}`, label, this.fields.has(field), (value, cx) => {
+        if (value) this.fields.add(field); else this.fields.delete(field);
         cx.notify();
-      }, cx, enabled));
+      }, enabled));
     if (this.saved) form.child("Project defaults saved. Cancel will not undo this save.");
     return form.child(settingsButton("advanced-save", this.busy ? "Saving…" : "Save project defaults", () => this.save(cx), cx, enabled))
       .child(h_flex().gap(6)

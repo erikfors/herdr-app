@@ -1,7 +1,7 @@
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { spaces, panes, machines, knownAgents, run, theme, shared, setShared, focused } from "herdr";
 import { workspaceLaunchFolder, validateWorkspaceFolder } from "./workspace-actions.js";
-import { configureChatSettings, chatSettingsBinding, ChatSettingsDraft, settingsButton, settingsChoice, connectionSummary, openChatSettings } from "./chat-settings.js";
+import { configureChatSettings, chatSettingsBinding, ChatSettingsDraft, settingsButton, settingsToggle, settingsChoice, connectionSummary, openChatSettings } from "./chat-settings.js";
 
 let profileAdapter = null;
 let advancedSettingsOpener = null;
@@ -325,10 +325,10 @@ export class ChatLauncher {
           draft.edits.model ?? view?.model?.value, value => draft.change("model", value, cx), cx))
         .child(settingsChoice(draft, "chat-reasoning", "Reasoning", editing ? view?.reasoning : null,
           draft.edits.reasoning ?? view?.reasoning?.value, value => draft.change("reasoning", value, cx), cx))
-        .child(settingsButton("chat-remember-model", `${this.rememberModel ? "☑" : "☐"} Remember model`, () => {
-          this.rememberModel = !this.rememberModel;
+        .child(settingsToggle("chat-remember-model", "Remember model", this.rememberModel, (value, cx) => {
+          this.rememberModel = value;
           draft.edits.rememberModel = this.rememberModel; cx.notify();
-        }, cx, editing).tooltip("Model and reasoning only. Connections remember independently after confirmed creation.")))
+        }, editing).tooltip("Model and reasoning only. Connections remember independently after confirmed creation.")))
       .child(h_flex().flex_wrap().gap(5)
         .child(connectionSummary("mcp", view?.connections?.mcp, this.summaryHandles.mcp, cx))
         .child(connectionSummary("plugins", view?.connections?.plugins, this.summaryHandles.plugins, cx)));
