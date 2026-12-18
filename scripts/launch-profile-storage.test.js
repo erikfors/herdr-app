@@ -13,11 +13,12 @@ const catalog = { status: "ready", revision: "catalog-1", models: [
 ] };
 function fixture(initial = {}) {
   const values = structuredClone(initial);
-  let writes = 0, fail = false, currentCatalog = structuredClone(catalog);
+  let writes = 0, fail = false, nativeVerified = true, currentCatalog = structuredClone(catalog);
   const host = {
     captureTarget: request => ({ ...target, ...request }),
     readRuntime: async () => structuredClone(runtime),
     readCatalog: async () => structuredClone(currentCatalog),
+    verifyNativeCreation: async () => nativeVerified,
     shared: key => structuredClone(values[key] ?? null),
     setShared: (key, value) => {
       if (fail) throw Error("fictional write failure");
@@ -27,7 +28,7 @@ function fixture(initial = {}) {
   };
   const service = createStoredLaunchProfileService(host);
   return { service, values, host, get writes() { return writes; }, fail: () => { fail = true; },
-    catalog: value => { currentCatalog = value; } };
+    catalog: value => { currentCatalog = value; }, nativeVerified: value => { nativeVerified = value; } };
 }
 const describe = (f, overrides = {}) => f.service.describeLaunchProfile({ ...target, ...overrides });
 async function prepare(f, order, changes = {}, rememberModel, overrides = {}) {
@@ -222,4 +223,14 @@ test("queued explicit saves capture their fields before awaiting validation", as
   assert.equal((await describe(f)).value.draft.autopilot, false);
   assert.ok(Object.isFrozen(result));
   assert.ok(Object.isFrozen(result.value));
+});
+
+test("a matching-looking native receipt still needs the native owner's positive reconciliation", async () => {
+  const f = fixture();
+  const { value: { snapshot } } = await prepare(f, 1);
+  f.nativeVerified(false);
+  assert.equal((await f.service.recordSuccessfulProfileLaunch({ snapshot, native: created(snapshot) })).code, "invalid-success");
+  assert.equal(f.writes, 0);
+  f.nativeVerified(true);
+  assert.equal((await f.service.recordSuccessfulProfileLaunch({ snapshot, native: created(snapshot) })).value.model, "recorded");
 });
