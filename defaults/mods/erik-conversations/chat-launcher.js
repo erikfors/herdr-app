@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
-import { spaces, panes, machines, knownAgents, run, theme, shared, setShared } from "herdr";
+import { spaces, panes, machines, knownAgents, run, theme, shared, setShared, focused } from "herdr";
 import { workspaceLaunchFolder, workspaceRoot, validateWorkspaceFolder } from "./workspace-actions.js";
 
 let profileAdapter = null;
@@ -71,6 +71,7 @@ export class ChatLauncher {
   constructor(space, cx) {
     this.context = { machine: space.machine ?? null, workspaceId: space.id };
     this.source = space.tabs.find(t => t.active)?.id ?? null;
+    this.sourceFocus = focused();
     this.workspaceName = space.name ?? space.id;
     this.adapter = profileAdapter;
     const resolved = workspaceLaunchFolder(space, this.source);
@@ -101,6 +102,7 @@ export class ChatLauncher {
         }
         const launch = pendingLaunch(this.context);
         this.launch = launch;
+        this.error = launch?.error ?? null;
         this.state = launch && ["pending", "created"].includes(launch.status) ? "dispatched" : "editing";
       } catch (error) {
         this.error = String(error.message ?? error);
@@ -156,7 +158,10 @@ export class ChatLauncher {
         if (this.closed) return;
         const target = this.target();
         const source = target.tabs.find(t => t.id === this.source);
-        const focus = target.active === true && (this.source === null || source?.active === true);
+        const now = focused();
+        const unchanged = !this.sourceFocus || ["space", "tab", "pane", "terminal", "shown", "agent"]
+          .every(key => this.sourceFocus[key] === now?.[key]);
+        const focus = target.active === true && (this.source === null || source?.active === true) && unchanged;
         this.launch = {
           schemaVersion: 1, status: "pending",
           token: `Chat pending ${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,

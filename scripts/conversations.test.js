@@ -682,7 +682,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
       return input;
     } },
     View: class {}, div: element, svg: element, v_flex: element, h_flex: element,
-    props: () => props, spaces: () => spaces, panes: () => [],
+    props: () => props, spaces: () => spaces, panes: () => [], focused: () => null,
     terminals: () => [], agents: () => [], knownAgents: async () => [],
     machines: () => [{ name: null, layout: "ready" }], theme: () => ({}),
     window: () => ({ platform: "linux" }), settings: () => ({}), home: () => "/home/test",
