@@ -27,6 +27,7 @@ export class ChatLauncher {
     this.folder = "folder" in resolved ? resolved.folder :
       panes().find(p => p.tab === this.source && p.focused)?.cwd ||
       panes().find(p => p.tab === this.source)?.cwd || space.folder || "";
+    this.explicitFolder = "folder" in resolved || Boolean(this.folder);
     const root = workspaceLaunchFolder(space, null);
     this.folderLabel = "folder" in resolved && resolved.folder !== root.folder ? "Chat override" :
       !("folder" in root) ? "Legacy workspace inheritance" :
@@ -76,7 +77,7 @@ export class ChatLauncher {
     if (this.closed || this.state !== "editing") return;
     this.state = "validating";
     this.error = null;
-    const title = this.title.value().trim(), folder = this.path.value().trim();
+    const title = this.title.value().trim(), folder = this.path.value().trim() || this.folder;
     const key = this.agentKey, remember = this.remember;
     return cx.spawn(async cx => {
       try {
@@ -85,6 +86,8 @@ export class ChatLauncher {
           throw new Error("Remember preference changes await the profile contract. Restore the inherited choice to launch.");
         let prepared = null;
         if (key !== "shell") {
+          if (!this.choices.some(agent => agent.key === key && agent.installed))
+            throw new Error("Selected agent is not installed on the target machine.");
           if (!this.adapter || !this.description) throw new Error("Profile integration pending. Agent launch unavailable.");
           const result = await this.adapter.prepareProfileLaunch(this.context, { agentKey: key });
           if (!result.ok) throw new Error(result.errors.map(e => e.message).join("\n"));
@@ -105,7 +108,7 @@ export class ChatLauncher {
         };
         this.state = "dispatched";
         run("tab.new", { space: this.context.workspaceId, ...(prepared ? { argv: prepared.argv } : {}),
-          ...(folder ? { folder } : this.folder === "" ? { folder: "" } : {}),
+          ...(folder || this.explicitFolder ? { folder } : {}),
           name: this.launch.token, focus });
       } catch (error) {
         this.error = String(error.message ?? error);

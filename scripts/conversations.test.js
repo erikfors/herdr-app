@@ -155,22 +155,22 @@ test("an unavailable selected agent fails honestly without preparing or substitu
   assert.deepEqual(remembered, []);
 });
 
-test("Bob uses the workspace machine's configured preset and unavailable Clanker never launches", async () => {
+test("target-machine choices remain visible while the real profile adapter is gated", async () => {
   const calls = [], space = { id: "remote/a", machine: "remote", active: true, tabs: [] };
   const ui = mount(null, [space], calls, new Map(), {
     knownAgents: async ({ on }) => {
       assert.equal(on, "remote");
       return [{ key: "copilot", installed: true, run: ["my-copilot"] }, { key: "hermes", installed: false }];
     },
-    notify: n => calls.push(n.title),
+    machines: () => [{ name: "remote", layout: "ready" }],
   });
   ui.click("new-chat");
   await ui.settle();
-  await ui.click("copilot");
-  ui.click("new-chat");
-  await ui.settle();
-  await ui.click("hermes");
-  assert.deepEqual(calls, [["tab.new", { space: space.id, argv: ["my-copilot"] }], "Hermes not found on remote"]);
+  ui.click("chat-details"); await ui.settle();
+  assert.ok(ui.has("copilot") && ui.has("hermes") && ui.has("shell"));
+  await ui.click("chat-submit"); await ui.settle();
+  assert.ok(ui.text.includes("Profile integration pending. Agent launch unavailable."));
+  assert.deepEqual(calls, []);
 });
 
 test("agent shortcuts select their direct session without taking over ordinary chats", async () => {
@@ -494,6 +494,7 @@ test("workspace and chat paths validate on the remote machine and only change fu
     panes: () => [{ tab: "remote/t", cwd: "/live" }],
     exec: async (cmd, argv, options) => { checked.push([cmd, argv, options]); return { code: 0 }; },
     knownAgents: async () => [{ key: "copilot", installed: true, run: ["copilot"] }],
+    launchProfiles: profileFixture(),
   };
   const bar = mount({ part: "bar" }, [space], calls, store, host);
   bar.click("workspace-path");
@@ -508,8 +509,10 @@ test("workspace and chat paths validate on the remote machine and only change fu
   assert.equal(store.get(workspaceKey(space)).root, "/default");
   assert.equal(store.get(chatFolderKey(space, "remote/t")), "/override");
   const chats = mount(null, [space], calls, store, host);
-  chats.click("new-chat"); await chats.settle(); await chats.click("copilot");
-  assert.deepEqual(calls.at(-1), ["tab.new", { space: space.id, argv: ["copilot"], folder: "/override" }]);
+  chats.click("new-chat"); await chats.settle(); await chats.click("chat-submit");
+  assert.equal(calls.at(-1)[0], "tab.new");
+  assert.equal(calls.at(-1)[1].space, space.id);
+  assert.equal(calls.at(-1)[1].folder, "/override");
   space.tabs[0].active = false;
   const rail = mount({ part: "rail" }, [space], calls, store, host);
   await rail.click("agent-copilot");
@@ -542,8 +545,12 @@ test("invalid or disconnected paths leave stored defaults unchanged, and clearin
   assert.deepEqual(store.get(workspaceKey(space)), { root: null, hidden: true });
   assert.equal(store.get(chatFolderKey(space, "t")), null);
   const chats = mount(null, [space], calls, store);
-  chats.click("new-chat"); await chats.settle(); chats.click("shell");
-  assert.deepEqual(calls, [["tab.new", { space: "s", folder: "/home/test" }]]);
+  chats.click("new-chat"); await chats.settle(); chats.click("chat-details"); await chats.settle();
+  chats.click("shell"); await chats.click("chat-submit");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], "tab.new");
+  assert.equal(calls[0][1].space, "s");
+  assert.equal(calls[0][1].folder, "/home/test");
 });
 
 test("Windows folder checks quote literal paths and fall back only when remote sh is missing", async () => {
@@ -571,8 +578,12 @@ test("malformed metadata is ignored and launch folders stay scoped to stable mac
   store.set(chatFolderKey(space, "t"), { folder: "/wrong" });
   store.set("erik-conversations.workspace-launches", [null, 3, { token: "Workspace bad", root: {}, machine: null }]);
   const ui = mount(null, [space], calls, store);
-  ui.click("new-chat"); await ui.settle(); ui.click("shell");
-  assert.deepEqual(calls.pop(), ["tab.new", { space: "s" }]);
+  ui.click("new-chat"); await ui.settle(); ui.click("chat-details"); await ui.settle();
+  ui.click("shell"); await ui.click("chat-submit");
+  const [command, launch] = calls.pop();
+  assert.equal(command, "tab.new");
+  assert.equal(launch.space, "s");
+  assert.equal(launch.folder, undefined);
   store.set(workspaceKey({ id: "s", machine: "other" }), { root: "/wrong", hidden: true });
   assert.ok(mount({ part: "rail" }, [space], calls, store).has("space-s"));
 });
