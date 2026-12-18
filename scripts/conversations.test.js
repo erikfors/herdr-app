@@ -164,6 +164,37 @@ test("v1 model restrictions stay visible but unavailable and ambiguous identitie
   assert.deepEqual(calls, []);
 });
 
+test("v1 reasoning distinguishes inherited unknown absent and runtime-restricted effort choices", () => {
+  const description = v1ProfileDescription();
+  let view = projectChatProfile(description);
+  assert.equal(view.model.value, null);
+  assert.equal(view.model.label, "Inherit runtime");
+  assert.equal(view.reasoning.value, null);
+  assert.deepEqual(view.reasoning.options.map(option => option.id), [null]);
+  description.draft = { model: { id: "fictional-a", provider: "first" }, reasoning: null, autopilot: null };
+  description.provenance.autopilot = "preset";
+  description.capabilities.models.models[0].efforts = null;
+  view = projectChatProfile(description);
+  assert.equal(view.reasoning.state, "unknown");
+  assert.match(view.reasoning.message, /unknown/i);
+  assert.deepEqual(view.reasoning.options.map(option => option.id), [null]);
+  assert.equal(view.autopilot.value, null);
+  assert.equal(view.autopilot.provenance, "preset");
+  description.capabilities.models.models[0].efforts = [];
+  view = projectChatProfile(description);
+  assert.equal(view.reasoning.state, "ready");
+  assert.match(view.reasoning.message, /no explicit/i);
+  description.capabilities.models.models[0].efforts = ["low", "high"];
+  description.runtime.reasoningValues = ["low"];
+  view = projectChatProfile(description);
+  assert.deepEqual(view.reasoning.options.map(option => [option.id, option.disabled]),
+    [[null, false], ["low", false], ["high", true]]);
+  description.draft.reasoning = "obsolete";
+  view = projectChatProfile(description);
+  assert.equal(view.reasoning.value, "obsolete");
+  assert.match(view.reasoning.message, /selected reasoning.*unavailable/i);
+});
+
 test("chat setup dispatches once to its captured target and remembers only the exact native match", async () => {
   const calls = [], remembered = [], validations = [];
   const a = { id: "a", machine: null, active: true, folder: "/project",
