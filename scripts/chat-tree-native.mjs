@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync, copyFileSync } from "node:fs";
 import { dirname, join, parse, resolve } from "node:path";
@@ -37,6 +37,35 @@ const names = [...source.matchAll(/^export (?:async )?(?:function|class|const) (
 const { createTreeRuntime, controlChatTree } = new Function(source.replace(/^import .*;$/gm, "")
   .replace(/^export /gm, "") + `\nreturn {${names.join(",")}};`)();
 const owned = new Set(), controlCalls = [];
+const layoutProof = process.argv.includes("--layout-proof");
+let rpc;
+function connectRpc() {
+  const child = spawn(core, ["connect", "--session", env.HC_SESSION], { env, cwd: home, windowsHide: true });
+  const pending = new Map();
+  let buffer = "", next = 0;
+  child.stdout.on("data", data => {
+    buffer += data;
+    let newline;
+    while ((newline = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, newline); buffer = buffer.slice(newline + 1);
+      let response;
+      try { response = JSON.parse(line); } catch { continue; }
+      const entry = pending.get(response.id);
+      if (!entry) continue;
+      pending.delete(response.id); clearTimeout(entry.timer);
+      if (response.error) entry.reject(new Error(JSON.stringify(response.error)));
+      else entry.resolve(response.result);
+    }
+  });
+  child.stderr.on("data", () => {});
+  const call = (method, params) => new Promise((resolve, reject) => {
+    const id = next++;
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`Isolated RPC ${method} timed out.`)); }, 3000);
+    pending.set(id, { resolve, reject, timer });
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+  });
+  return { call, close() { child.stdin.end(); child.kill(); } };
+}
 let started = false;
 try {
   invoke(core, ["server", "start", "--json"]);
@@ -50,21 +79,42 @@ process.stdin.resume();
 process.stdin.on("data", data => { if (data.includes(27) || data.includes(3)) report("idle"); });
 report("working"); setInterval(() => {}, 1000);`);
   const agent = join(home, "fake-agent.cjs");
-  const start = (name, parent, visible = false) => {
+  const start = (name, parent, visible = false, tab) => {
     const args = ["run", "--bg", "--no-notify", "--name", name,
       ...(parent ? ["--parent", parent, "--outlive-parent"] : ["--no-parent"]),
       ...(visible ? ["--label", "herdr.space=fictional-other-space"] : []),
+      ...(tab ? ["--keep", "--label", "herdr.space=fictional-space", "--label", `herdr.tab=${tab}`] : []),
       process.execPath, agent];
     const terminal = hc(args);
     assert.match(terminal.address, /^t[0-9a-z]+$/);
     owned.add(terminal.address);
     return terminal.address;
   };
-  const root = start("fictional-tree-root");
-  const visible = start("fictional-tree-visible", root, true);
+  const root = start("fictional-tree-root", null, false, layoutProof ? "fictional-root" : undefined);
+  const visible = start("fictional-tree-visible", root, true, layoutProof ? "fictional-mixed" : undefined);
   const hidden = start("fictional-tree-hidden", visible);
   const outliving = start("fictional-tree-outliving", hidden);
-  const unrelated = start("fictional-tree-unrelated");
+  const unrelated = start("fictional-tree-unrelated", null, false, layoutProof ? "fictional-mixed" : undefined);
+  const independent = layoutProof ? start("fictional-tree-independent", null, false, "fictional-root") : null;
+  let nativeLayout;
+  if (layoutProof) {
+    rpc = connectRpc();
+    const hello = await rpc.call("hello", {});
+    assert.ok(hello.methods.includes("doc.set"));
+    const pane = (id, terminal) => ({ id, type: "block", content: { terminal } });
+    nativeLayout = { spaces: [{ id: "fictional-space", name: "Fictional", folder: "", tabs: [
+      { id: "fictional-root", name: "Root", root: { id: "root-row", type: "row", children: [
+        pane("fictional-p1", root), pane("fictional-independent", independent),
+      ] } },
+      { id: "fictional-mixed", name: "Mixed", root: { id: "mixed-row", type: "row", children: [
+        pane("fictional-p2", visible), pane("fictional-p3", unrelated),
+        { id: "fictional-mod", type: "block", content: { mod: "fictional-readonly" } },
+      ] } },
+    ] }] };
+    const document = await rpc.call("doc.get", { name: "herdr-app" });
+    await rpc.call("doc.set", { name: "herdr-app", version: document.version, value: nativeLayout });
+    assert.deepEqual((await rpc.call("doc.get", { name: "herdr-app" })).value, nativeLayout);
+  }
   const paneRows = [
     { pane: "fictional-p1", tab: "fictional-root", terminal: root },
     { pane: "fictional-p2", tab: "fictional-mixed", terminal: visible },
@@ -101,6 +151,32 @@ report("working"); setInterval(() => {}, 1000);`);
   assert.equal(forced.complete, true, JSON.stringify(forced));
   for (const address of [root, visible, hidden, outliving]) assert.equal(hc(["get", address]).state, "finished");
   assert.equal(hc(["get", unrelated]).state, "live");
+  if (layoutProof) {
+    const observe = async predicate => {
+      let value;
+      for (let i = 0; i < 15; i++) {
+        value = (await rpc.call("doc.get", { name: "herdr-app" })).value;
+        if (predicate(value)) return value;
+        await new Promise(r => setTimeout(r, 100));
+      }
+      assert.fail(`Native automatic-cleanup condition did not settle: ${JSON.stringify(value)}`);
+    };
+    const nodes = value => {
+      const result = [];
+      const walk = node => { if (!node) return; result.push(node); for (const child of node.children ?? []) walk(child); };
+      for (const space of value?.spaces ?? []) for (const tab of space.tabs) walk(tab.root);
+      return result;
+    };
+    let cleaned = await observe(value => !nodes(value).some(n => n.content?.terminal === root || n.content?.terminal === visible));
+    assert.ok(nodes(cleaned).some(n => n.id === "fictional-p3" && n.content?.terminal === unrelated));
+    assert.ok(nodes(cleaned).some(n => n.id === "fictional-mod" && n.content?.mod === "fictional-readonly"));
+    assert.ok(nodes(cleaned).some(n => n.content?.terminal === independent));
+    hc(["kill", independent]);
+    cleaned = await observe(value => !value.spaces.some(s => s.tabs.some(t => t.id === "fictional-root")));
+    assert.ok(cleaned.spaces.some(s => s.tabs.some(t => t.id === "fictional-mixed")));
+    console.log(JSON.stringify({ nativeAutomaticPaneCleanup: true, rootTabRemoved: true,
+      mixedTerminalPreserved: true, mixedModPreserved: true, appWasClosed: true }));
+  }
   const close = await controlChatTree("close", target, { confirmed: true }, runtime);
   assert.equal(close.complete, false);
   assert.match(close.gaps.join(" "), /atomic.*membership/);
@@ -117,6 +193,7 @@ export default class extends View { render() { return div().child("Fictional tre
   console.log(JSON.stringify({ stopped: stopped.members.length, forced: forced.members.length,
     unrelatedPreserved: true, nativeModCheck: true, closeBlocked: true, structuralAppProof: "pending" }));
 } finally {
+  rpc?.close();
   if (started) invoke(core, ["server", "stop", "--json"]);
   process.chdir(parent);
   rmSync(name, { recursive: true, force: true });
