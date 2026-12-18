@@ -1,5 +1,6 @@
 import { h_flex, v_flex, Checkbox } from "gpui-base";
 import { theme, openOverlay, closeOverlay, spaces, knownAgents } from "herdr";
+import { formatProfileError } from "./profile-helpers.js";
 
 // UI-only projection boundary, NOT the producer's profile schema.
 // The canonical bridge remains opt-in; production dispatch is disconnected.
@@ -183,7 +184,7 @@ export class ChatSettingsEditor {
         const result = await this.draft.binding.saveProjectDefaults(this.draft.captured,
           clone(this.draft.edits), fields, this.draft);
         if (!result?.ok) throw new Error(result?.message
-          ? `${result.field ? `${result.field}: ` : ""}${result.message}${result.remedy ? ` ${result.remedy}` : ""}`
+          ? formatProfileError(result)
           : result?.errors?.map(e => `${e.field ? `${e.field}: ` : ""}${e.message}`).join("\n") || "Project defaults were not saved.");
         if (!this.closed && scope === this.saveScope()) this.saved = scope;
       } catch (error) { if (!this.closed) this.error = String(error.message ?? error); }

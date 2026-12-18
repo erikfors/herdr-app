@@ -1956,35 +1956,17 @@ test("native mod clones keep every workspace overlay in the personal copy withou
 });
 
 test("runtime title: an enrolled Copilot chat displays only its first subsequent useful title without renaming", async () => {
-  const calls = [], store = new Map();
-  const space = { id: "s", machine: null, active: true, tabs: [] };
-  const origin = { pane: "p", tab: "new", terminal: "t", title: "Copilot", program: { key: "copilot" } };
-  const live = { address: "t", state: "live", pid: 41, argv: ["copilot"], title: "Copilot", program: { key: "copilot" } };
-  const agent = { address: "t", pane: "p", tab: "new", space: "s", title: "Copilot", program: { key: "copilot" } };
-  const ui = mount(null, [space], calls, store, {
-    launchProfiles: titleProfileFixture(), chatTitles: true,
-    knownAgents: async () => [{ key: "copilot", installed: true }],
-    panes: () => space.tabs.length ? [origin] : [],
-    terminals: () => space.tabs.length ? [live] : [], agents: () => space.tabs.length ? [agent] : [],
-  });
-  ui.click("new-chat"); await ui.settle();
-  await ui.click("chat-submit"); await ui.settle();
-  const token = calls[0][1].name;
-  const tab = { id: "new", named: true, name: token, index: 1, panes: 1 };
-  space.tabs.push(tab);
-  await ui.settle(); await ui.settle();
-  assert.deepEqual(calls.at(-1), ["tab.rename", { id: "new", name: "" }]);
-  tab.named = false; tab.name = "";
-  await ui.settle();
-  assert.ok(ui.text.includes("Chat 1"));
-  origin.title = live.title = agent.title = "Repair fictional parser";
-  await ui.settle();
-  assert.ok(ui.text.includes("Repair fictional parser"));
-  origin.title = live.title = agent.title = "Later intent must not replace it";
-  await ui.settle();
-  assert.ok(ui.text.includes("Repair fictional parser"));
-  assert.ok(!ui.text.includes("Later intent must not replace it"));
-  assert.equal(calls.filter(([cmd]) => cmd === "tab.rename").length, 1, "only launcher token cleanup");
+  const f = await titleFixture();
+  assert.deepEqual(f.calls.at(-1), ["tab.rename", { id: "new", name: "" }]);
+  assert.ok(f.ui.text.includes("Chat 1"));
+  f.title("Repair fictional parser");
+  await f.ui.settle();
+  assert.ok(f.ui.text.includes("Repair fictional parser"));
+  f.title("Later intent must not replace it");
+  await f.ui.settle();
+  assert.ok(f.ui.text.includes("Repair fictional parser"));
+  assert.ok(!f.ui.text.includes("Later intent must not replace it"));
+  assert.equal(f.calls.filter(([cmd]) => cmd === "tab.rename").length, 1, "only launcher token cleanup");
 });
 
 function titleProfileFixture() {
@@ -2299,7 +2281,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   };
   const moduleExports = overrides.moduleExports ?? {};
   if (mod === "erik-conversations" && !overrides.moduleExports) {
-    for (const file of ["workspace-actions.js", "chat-settings.js", "chat-launcher.js", "chat-titles.js"]) {
+    for (const file of ["profile-helpers.js", "workspace-actions.js", "chat-settings.js", "chat-launcher.js", "chat-titles.js"]) {
       const module = read(`mods/erik-conversations/${file}`);
       const names = [...module.matchAll(/^export (?:async )?(?:const|function|class) (\w+)/gm)].map(m => m[1]);
       const src = module.replace(/^import .*;$/gm, "").replace(/^export /gm, "") + `\nreturn { ${names.join(", ")} };`;

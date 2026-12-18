@@ -13,3 +13,6 @@ export const hasConnectionPreset = argv => hasPresetFlag(argv, [
   "--config-dir", "--plugin-dir", "--additional-mcp-config",
   "--enable-mcp-server", "--disable-mcp-server", "--disable-builtin-mcps",
 ]);
+
+export const formatProfileError = result =>
+  `${result.field ? `${result.field}: ` : ""}${result.message}${result.remedy ? ` ${result.remedy}` : ""}`;

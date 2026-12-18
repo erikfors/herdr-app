@@ -1,11 +1,11 @@
 import { projectChatProfile } from "./chat-profile-view.js";
+import { formatProfileError } from "./profile-helpers.js";
 
 const owns = (value, key) => Object.hasOwn(value, key);
 const lastAllocated = new Map();
 let nextAttempt = 0;
 const failure = (code, field, message, remedy = null) => ({ ok: false, code, field, message, remedy });
-const asError = result => Object.assign(new Error(
-  `${result.field ? `${result.field}: ` : ""}${result.message}${result.remedy ? ` ${result.remedy}` : ""}`),
+const asError = result => Object.assign(new Error(formatProfileError(result)),
 { code: result.code, field: result.field, remedy: result.remedy, result });
 
 function stagedDraft(entry, edits) {
