@@ -11,6 +11,9 @@ app's normalized live parents. Visible, hidden and outliving children are not
 excluded. Stop/Force stop require an explicit captured pane-terminal root.
 They never use incidental focus. A machine identity change prevents control
 of its replacement.
+Captured creation timestamps are checked against every refreshed pre-command
+record, including explicit `get` results, and subsequent result reconciliation.
+Replacements remain untouched/unknown rather than becoming the captured member.
 
 Stop uses explicit, status-aware `interrupt`; Force stop requires confirmation
 and explicitly kills each live member. The warning must explain that panes
@@ -28,6 +31,9 @@ by terminal identity. The native app removes exited/killed terminal panes with
 its own membership checks, retaining unrelated terminal/mod panes in mixed
 child tabs. A native isolated observer verified that behavior and the shared
 document write on reopening the app after the kills.
+The confirmed independent-root set stays fixed. New roots entering the tab
+after confirmation are preserved and reported as a membership change; only
+descendants proven through captured, unchanged ancestry extend the tree.
 
 Core alone retains the layout document while the app is closed; the guide's
 “even if Herdr was closed” behavior is reconciliation on reopening, not immediate

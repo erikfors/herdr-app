@@ -122,7 +122,12 @@ export async function controlChatTree(action, target, options = {}, runtime = cr
     const currentSpace = snapshot.spaces.find(s => s.id === target.space && (s.machine ?? null) === target.machine);
     const currentTab = currentSpace?.tabs.some(t => t.id === target.tab);
     const currentPanes = snapshot.panes.filter(p => p.tab === target.tab && p.terminal);
-    const captured = currentTab && (action === "close" || currentPanes.every(p => target.terminals.includes(p.terminal)))
+    const membership = currentPanes.every(p => target.terminals.includes(p.terminal)
+      || action === "close" && provenDescendant(p.terminal));
+    if (action === "close" && !membership && !result.gaps.includes("Captured chat membership changed: uncaptured independent root.")) {
+      result.gaps.push("Captured chat membership changed: uncaptured independent root.");
+    }
+    const captured = currentTab && membership
       && (action === "close" || rootControlled || currentPanes.some(p => p.terminal === options.root));
     if (!captured && !(rootControlled && !currentTab && currentPanes.length === 0)) {
       if (!result.gaps.includes("Captured chat ownership changed.")) result.gaps.push("Captured chat ownership changed.");
@@ -144,6 +149,28 @@ export async function controlChatTree(action, target, options = {}, runtime = cr
     for (const child of snapshot.terminals) if (child.parent === address) add(child.address);
   };
   for (const root of roots) add(root);
+  const sameCreation = (member, current) => {
+    const captured = target.created?.[member.address] ?? member.created_ms;
+    if (current && (current.address !== member.address || captured != null && current.created_ms !== captured)) {
+      member.identityChanged = true;
+      member.error = "Captured terminal creation identity changed.";
+      const gap = `${member.address}: ${member.error}`;
+      if (!result.gaps.includes(gap)) result.gaps.push(gap);
+    }
+    return !member.identityChanged;
+  };
+  const provenDescendant = address => {
+    const seen = new Set();
+    while (!seen.has(address)) {
+      seen.add(address);
+      const current = snapshot.terminals.find(t => t.address === address);
+      const captured = ledger.get(address);
+      if (captured) return sameCreation(captured, current);
+      if (!current?.parent) return false;
+      address = current.parent;
+    }
+    return false;
+  };
   const attempted = new Set();
   for (let wave = 0; wave < 4; wave++) {
     if (expired()) break;
@@ -162,6 +189,7 @@ export async function controlChatTree(action, target, options = {}, runtime = cr
         let current = snapshot.terminals.find(t => t.address === member.address);
         if (!current) current = await runtime.command("get", member.address, remaining());
         if (expired()) break;
+        if (!sameCreation(member, current)) { attempted.add(member.address); continue; }
         if (roots.has(member.address) && current?.state === "finished") rootControlled = true;
         if (current?.state === "live" || current?.state === "running") {
           const response = await runtime.command(action === "stop" ? "interrupt" : "kill", member.address, remaining());
@@ -184,10 +212,7 @@ export async function controlChatTree(action, target, options = {}, runtime = cr
     if (expired()) break;
     result.gaps.push(...(snapshot.gaps ?? []).filter(g => !result.gaps.includes(g)));
     const size = ledger.size;
-    if (action === "close") for (const pane of snapshot.panes) {
-      if (pane.tab === target.tab && pane.terminal) { roots.add(pane.terminal); add(pane.terminal); }
-    }
-    for (const row of snapshot.terminals) if (ledger.has(row.parent)) add(row.address);
+    for (const row of snapshot.terminals) if (ledger.has(row.parent) && provenDescendant(row.address)) add(row.address);
     for (const member of ledger.values()) {
       if (expired()) { member.outcome = "unknown"; continue; }
       let current;
@@ -199,6 +224,7 @@ export async function controlChatTree(action, target, options = {}, runtime = cr
       } catch (error) { member.error = String(error); }
       if (expired()) { member.outcome = "unknown"; continue; }
       member.observed = current ?? null;
+      if (!sameCreation(member, current)) { member.outcome = "unknown"; continue; }
       const status = typeof current?.status === "string" ? current.status : current?.status?.state;
       const uncertain = ["spawn_pending", "holder_lost", "stopped_by_restart", "server_stop"].includes(current?.reason);
       member.outcome = uncertain || !attempted.has(member.address) && current?.state !== "finished" ? "unknown"
@@ -226,8 +252,17 @@ export async function controlChatTree(action, target, options = {}, runtime = cr
         break;
       }
       if (duplicate()) break;
+      const replaced = [...ledger.values()].filter(member =>
+        !sameCreation(member, snapshot.terminals.find(t => t.address === member.address)));
+      if (replaced.length) {
+        for (const member of replaced) member.outcome = "unknown";
+        result.unknown = result.members.filter(m => m.outcome === "unknown").map(m => m.address);
+        result.observedComplete = false;
+        break;
+      }
       const before = ledger.size;
-      for (const row of snapshot.terminals) if (ledger.has(row.parent) && !ledger.has(row.address)) add(row.address);
+      for (const row of snapshot.terminals) if (ledger.has(row.parent) && !ledger.has(row.address)
+        && provenDescendant(row.address)) add(row.address);
       if (ledger.size !== before) {
         result.members = [...ledger.values()];
         result.unknown = result.members.filter(m => m.outcome === "unknown").map(m => m.address);
@@ -250,9 +285,8 @@ export async function controlChatTree(action, target, options = {}, runtime = cr
       const rootPanes = snapshot.panes.filter(p => p.tab === target.tab);
       if (rootPanes.some(p => p.terminal && !inScope.has(p.terminal))) {
         result.gaps.push("New root appeared during structural reconciliation; root tab left open.");
-        for (const p of rootPanes) if (p.terminal && !inScope.has(p.terminal)) add(p.terminal);
-        result.members = [...ledger.values()];
-        result.unknown = result.members.filter(m => m.outcome === "unknown").map(m => m.address);
+        result.unknown = [...new Set([...result.unknown,
+          ...rootPanes.filter(p => p.terminal && !inScope.has(p.terminal)).map(p => p.terminal)])];
         result.observedComplete = false;
         break;
       }

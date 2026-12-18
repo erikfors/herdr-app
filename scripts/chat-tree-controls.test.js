@@ -243,6 +243,87 @@ test("ownership changes before the first command and duplicate ancestry never au
   }
 });
 
+test("every lifecycle dispatch rejects root and descendant creation replacements from refreshed snapshots or get", async () => {
+  const { controlChatTree } = adapter();
+  for (const action of ["stop", "force", "close"]) for (const change of ["root", "descendant", "get"]) {
+    const rows = [{ address: "t1", parent: null, created_ms: 1, state: change === "descendant" ? "finished" : "live" }];
+    if (change === "descendant") rows.push({ address: "t2", parent: "t1", created_ms: 2, state: "live" });
+    const f = fixture(rows);
+    f.target.created = { t1: 1 };
+    let reads = 0;
+    const initial = f.runtime.snapshot;
+    f.runtime.snapshot = async () => {
+      reads++;
+      if (change === "root" && reads > 1) rows[0].created_ms = 99;
+      if (change === "descendant" && reads > 2) rows[1].created_ms = 99;
+      const s = await initial();
+      if (change === "get" && reads > 1) s.terminals = [];
+      return s;
+    };
+    const command = f.runtime.command;
+    f.runtime.command = async (operation, address) => operation === "get"
+      ? { address, parent: null, created_ms: 99, state: "live" } : command(operation, address);
+    const result = await controlChatTree(action, f.target, { root: "t1", confirmed: true }, f.runtime);
+    assert.deepEqual(f.calls.filter(c => ["interrupt", "kill"].includes(c[0])), [], `${action}/${change}`);
+    assert.equal(result.complete, false, `${action}/${change}`);
+    assert.ok(result.unknown.includes(change === "descendant" ? "t2" : "t1"), `${action}/${change}`);
+    assert.match(result.gaps.join(" "), /creation identity changed/);
+  }
+});
+
+test("Close preserves uncaptured independent roots appearing after confirmation and expands only proven descendants", async () => {
+  const { controlChatTree } = adapter();
+  for (const change of ["before-dispatch", "after-root", "reconcile", "descendant"]) {
+    const rows = [{ address: "t1", parent: null, created_ms: 1, state: "live" },
+      { address: "t2", parent: "t1", created_ms: 2, state: "live" }, { address: "other", parent: null, state: "live" }];
+    const f = fixture(rows);
+    f.target.created = { t1: 1 };
+    let added = false, reads = 0;
+    const appear = () => {
+      if (added) return;
+      added = true;
+      if (change === "descendant") rows.push({ address: "late-child", parent: "t2", created_ms: 3, state: "live" });
+      else rows.push({ address: "new-root", parent: null, created_ms: 3, state: "live" },
+        { address: "new-child", parent: "new-root", created_ms: 4, state: "live", die_with_parent: false });
+    };
+    const initial = f.runtime.snapshot;
+    f.runtime.snapshot = async () => {
+      reads++;
+      if (change === "before-dispatch" && reads === 2 || change === "reconcile" && reads === 4) appear();
+      const s = await initial();
+      s.panes = s.panes.filter(p => rows.find(t => t.address === p.terminal)?.state === "live");
+      if (added) {
+        const address = change === "descendant" ? "late-child" : "new-root";
+        if (rows.find(t => t.address === address).state === "live") s.panes.push({ pane: "new-pane", tab: "t", terminal: address });
+      }
+      s.spaces[0].tabs = s.panes.some(p => p.tab === "t") ? [{ id: "t" }, { id: "child-tab" }] : [{ id: "child-tab" }];
+      return s;
+    };
+    const command = f.runtime.command;
+    f.runtime.command = async (...args) => {
+      const response = await command(...args);
+      if (args[0] === "kill" && args[1] === "t1" && ["after-root", "descendant"].includes(change)) appear();
+      return response;
+    };
+    f.runtime.closeTab = async captured => f.calls.push(["tab.close", captured.tab]);
+    const result = await controlChatTree("close", f.target, { confirmed: true }, f.runtime);
+    const killed = f.calls.filter(c => c[0] === "kill").map(c => c[1]);
+    if (change === "descendant") {
+      assert.deepEqual(killed, ["t1", "t2", "late-child"]);
+      assert.equal(result.complete, true);
+    } else {
+      assert.deepEqual(killed, change === "before-dispatch" ? [] : change === "after-root" ? ["t1"] : ["t1", "t2"], change);
+      assert.equal(rows.find(t => t.address === "new-root").state, "live", change);
+      assert.equal(rows.find(t => t.address === "new-child").state, "live", change);
+      assert.equal(result.complete, false, change);
+      assert.match(result.gaps.join(" "), /membership changed|uncaptured independent root/);
+      assert.ok(result.members.every(m => !["new-root", "new-child"].includes(m.address)), change);
+    }
+    assert.equal(rows.find(t => t.address === "other").state, "live");
+    assert.ok(!f.calls.some(c => c[0] === "tab.close"));
+  }
+});
+
 test("spawn-pending loss and an unprocessed last-wave idle child are unknown, never full-tree success", async () => {
   const { controlChatTree } = adapter();
   const lost = fixture([{ address: "t1", state: "finished", reason: "spawn_pending" }]);

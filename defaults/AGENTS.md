@@ -235,10 +235,11 @@ core-reported descendant, including visible, hidden and outliving children;
 the displayed child count is not the destructive scope. Stop requests
 status-aware graceful interruption and never silently forces a survivor.
 Captured creation identities, when reported, reject reused root addresses
-between opening the menu and confirming an action.
+between opening the menu and confirming an action and before each lifecycle
+dispatch. A replacement record stays untouched and the result incomplete.
 Force stop confirms destructive consequences: programs end, panes or the chat
 may disappear, and no retained visible transcript is guaranteed.
-Close confirms the whole clicked tab, all its independent roots and their
+Close confirms the whole clicked tab, all its captured independent roots and their
 descendants before ending active work. Native terminal-exit cleanup removes
 descendant panes while unrelated terminal/mod panes in mixed tabs stay.
 Only the confirmed root tab may receive an explicit tab close if still present.
@@ -247,6 +248,8 @@ members, survivors, failures, unknowns and remaining panes/tabs; offline,
 unsupported, timed-out or unverified cleanup stays incomplete, not “closed.”
 New unproven terminal membership during cleanup also stays incomplete; no
 additional root is guessed into the destructive scope.
+An independent root appearing after confirmation is preserved and reported as
+a membership change; only proven descendants extend the confirmed tree.
 Click the disclosure arrow to the left of the live child count, or the count
 itself, to expand or fold children without selecting the parent. Chats with
 no children have no disclosure control.
