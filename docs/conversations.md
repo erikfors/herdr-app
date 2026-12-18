@@ -148,6 +148,11 @@ inheritance removes only that row's override; “Inherit runtime connections”
 stages canonical null for the whole connection selection. Conflicting builtin
 requests, ambiguous identities and source-reported preset conflicts remain
 unavailable; final preparation validation still belongs to the producer.
+Unavailable selected IDs remain explicit, labeled unavailable placeholders rather
+than invented discoveries. Inherit-only row choices and the global null reset stay
+reachable through Advanced even after failed/unsupported discovery; resetting
+does not claim the catalog recovered. Model/reasoning inheritance likewise remains
+selectable with unavailable metadata. Nothing is cleared merely by opening setup.
 Project-default saving stays unavailable until #33 supplies the writer contract.
 No service import, native binding, persistence operation or production activation
 is added by this projection; its current tests use only canonical fictional inputs.

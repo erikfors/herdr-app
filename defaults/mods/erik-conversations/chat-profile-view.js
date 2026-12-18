@@ -21,17 +21,36 @@ function connectionIntent(intent, kind, id, value) {
 function connectionView(kind, capability, intent, runtime, conflict) {
   const label = kind === "mcp" ? "MCP" : "Plugin";
   const known = ["ready", "empty"].includes(capability.status) && Array.isArray(capability.entries);
-  if (known) {
-    const items = capability.entries.map((row, index) => {
+  const state = known ? "ready" : ["ready", "empty"].includes(capability.status) ? "unknown" : capability.status;
+  const discoveryMessage = state === "unsupported" ? `${label} customization unsupported.` :
+    state === "failed" ? `${label} discovery failed.` :
+    state === "stale" ? `${label} discovery stale. Refresh setup.` : `${label} details unavailable.`;
+  const entries = capability.entries ?? [];
+  const missing = [...new Set([...(intent?.[kind]?.enabled ?? []), ...(intent?.[kind]?.disabled ?? [])])]
+    .filter(id => !entries.some(row => row.id === id));
+  // Placeholders retain unusable requests, never discovered catalog entries.
+  const rows = [...entries, ...missing.map(id => ({
+    id, name: `${label} request ${id} (unavailable)`, source: "unknown", enabled: null,
+    restriction: "unknown", availability: "unavailable", connectivity: "unknown", control: "unsupported",
+  }))];
+  const counts = {
+    detected: known ? capability.counts?.detected ?? null : null,
+    configuredEnabled: known ? capability.counts?.configuredEnabled ?? null : null,
+    configuredDisabled: known ? capability.counts?.configuredDisabled ?? null : null,
+    unknown: known ? capability.counts?.unknown ?? null : null, healthy: null,
+  };
+  if (Array.isArray(capability.entries) || missing.length) {
+    const items = rows.map((row, index) => {
       const value = intent?.[kind]?.enabled.includes(row.id) ? "enabled" :
         intent?.[kind]?.disabled.includes(row.id) ? "disabled" : null;
       const selected = value === "enabled" ? true : value === "disabled" ||
         kind === "mcp" && row.source === "builtin" && intent?.builtins === "disabled" ? false : row.enabled;
       const restricted = ["blocked", "required"].includes(row.restriction);
-      const ambiguous = capability.entries.some((other, otherIndex) => otherIndex !== index &&
+      const ambiguous = rows.some((other, otherIndex) => otherIndex !== index &&
         (other.id === row.id || other.name.toLowerCase() === row.name.toLowerCase()));
       const locked = !runtime.installed ? "Preset unavailable." : conflict ??
         (restricted ? `Policy ${row.restriction}; session changes locked.` :
+          !known ? discoveryMessage :
           row.control !== "launch-only" || row.availability !== "detected" ? "Session controls unsupported." :
           ambiguous ? "Ambiguous connection identity." : null);
       const options = kind === "mcp" ? [
@@ -46,51 +65,44 @@ function connectionView(kind, capability, intent, runtime, conflict) {
         }),
       ] : undefined;
       return {
-        id: row.id, name: row.name, source: row.source, restriction: row.restriction,
+        id: row.id, name: row.name, source: row.source, restriction: row.restriction, availability: row.availability,
         connectivity: row.connectivity, configured: row.enabled, selected, value,
         options, editable: options?.some(option => !option.disabled) ?? false,
         status: value === null ? kind === "mcp" && row.source === "builtin" && intent?.builtins === "disabled"
           ? "Disabled by per-chat builtin request"
           : `Inherited · configured ${row.enabled === null ? "unknown" : row.enabled ? "on" : "off"}` :
           `${value === "enabled" ? "Enable" : "Disable"} requested · policy ${row.restriction === "unknown" ? "unverified" : row.restriction}`,
-        message: restricted ? `Policy ${row.restriction}; session changes locked.` :
+        message: row.availability === "unavailable" ? "Selected request unavailable. Inherit runtime to clear." :
+          restricted ? `Policy ${row.restriction}; session changes locked.` :
           kind === "plugins" ? "Plugin session controls unsupported." : null,
       };
     });
     const unverified = items.some(item => item.value !== null && item.restriction === "unknown");
-    const builtinMessage = !runtime.installed ? "Preset unavailable." : conflict ??
+    const builtinMessage = !runtime.installed ? "Preset unavailable." : !known ? discoveryMessage : conflict ??
       (!runtime.flags.builtinDisable ? "Builtin session control unsupported." :
-        capability.entries.some(row => row.source === "builtin" && row.restriction === "required")
+        entries.some(row => row.source === "builtin" && row.restriction === "required")
           ? "Policy requires a builtin connection." :
-          capability.entries.some(row => row.source === "builtin" && intent?.mcp.enabled.includes(row.id))
+          entries.some(row => row.source === "builtin" && intent?.mcp.enabled.includes(row.id))
             ? "Conflicts with a builtin enable request." : null);
-    return { state: "ready", source: capability.source, scope: capability.scope, items,
+    return { state, source: capability.source, scope: capability.scope, items,
       inheritSupported: kind === "mcp",
       builtins: kind === "mcp" ? {
-        state: "ready", value: intent?.builtins ?? null,
+        state, value: intent?.builtins ?? null,
         options: [
           { id: null, label: "Inherit runtime", intent: connectionIntent(intent, "builtins", null, null), disabled: false },
           { id: "disabled", label: "Request disable", intent: connectionIntent(intent, "builtins", null, "disabled"),
             disabled: builtinMessage !== null, message: builtinMessage },
         ],
       } : undefined,
-      counts: {
-        detected: capability.counts?.detected ?? null,
-        configuredEnabled: capability.counts?.configuredEnabled ?? null,
-        configuredDisabled: capability.counts?.configuredDisabled ?? null,
-        unknown: capability.counts?.unknown ?? null, healthy: null,
-      },
-      message: kind === "plugins" ? "Plugin session controls unsupported; health unknown." :
+      counts,
+      message: (!known ? discoveryMessage : kind === "plugins" ? "Plugin session controls unsupported; health unknown." :
         unverified ? "MCP requests: policy unverified; health unknown." :
-          "MCP configured state and requested intent; health unknown.",
+          "MCP configured state and requested intent; health unknown.") +
+        (missing.length ? " Selected requests unavailable; inherit runtime to clear." : ""),
     };
   }
-  const state = ["ready", "empty"].includes(capability.status) ? "unknown" : capability.status;
-  const message = state === "unsupported" ? `${label} customization unsupported.` :
-    state === "failed" ? `${label} discovery failed.` :
-    state === "stale" ? `${label} discovery stale. Refresh setup.` :
-    `${label} details unavailable.`;
-  return { state, source: capability.source, scope: capability.scope, message };
+  return { state, source: capability.source, scope: capability.scope, message: discoveryMessage,
+    counts, inheritSupported: kind === "mcp" };
 }
 
 export function projectChatProfile(description, staged = {}) {

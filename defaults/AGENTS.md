@@ -223,6 +223,8 @@ the view DTO. Connection entries/counts now follow the canonical #34 contract:
 opaque-ID requests are not policy clearance or health; plugins are informational
 and blocked/required MCP restrictions stay locked. Advanced stages per-chat MCP
 requests without changing global configuration or depending on Remember model.
+Unavailable selections stay visible; explicit runtime-inheritance reset remains
+available when discovery fails, without silently clearing intent.
 Native binding, launch and
 persistence remain disconnected; project-default saves await the writer contract.
 Autopilot belongs only in Advanced and needs a supported engine seam.

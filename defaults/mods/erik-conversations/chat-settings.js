@@ -53,7 +53,7 @@ export function connectionSummary(kind, category, handle, cx) {
   const known = category?.state === "ready" && Array.isArray(category.items);
   const unknown = known && category.items.some(item => typeof item.selected !== "boolean");
   const selected = known ? category.items.filter(item => item.selected) : [];
-  const names = known ? category.items.filter(item => category.counts || item.selected || typeof item.selected !== "boolean")
+  const names = known || category?.items?.length ? category.items.filter(item => category.counts || item.selected || typeof item.selected !== "boolean")
     .map(item => category.counts ? `${item.name} (${item.status})` :
       `${item.name}${typeof item.selected !== "boolean" ? " (unknown)" : ""}`).join(", ") || "None selected" :
     category?.message ?? "Discovery unavailable";
