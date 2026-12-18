@@ -54,8 +54,7 @@ const saving = new Set();
 function profileDescription(result) {
   if (!result.ok) throw new Error(result.errors.map(e => e.message).join("\n"));
   const value = result.value;
-  if (value?.schemaVersion !== 1 || typeof value.effective?.agentKey !== "string" ||
-      typeof value.rememberLastSetup !== "boolean")
+  if (value?.schemaVersion !== 1 || typeof value.effective?.agentKey !== "string")
     throw new Error("Unsupported launch-profile description. Expected contract v0 / schema 1.");
   return value;
 }
@@ -114,7 +113,7 @@ export function reconcileChatLaunches(cx) {
         setShared(launchKey(context), { ...launch, status: "completed" });
       } catch (error) {
         setShared(launchKey(context), { ...launch, status: "remember-failed",
-          error: `Chat created; setup was not remembered: ${error.message ?? error}. Do not launch again.` });
+          error: `Chat created; profile remembrance failed: ${error.message ?? error}. Do not launch again.` });
       } finally { saving.delete(identity); cx.notify(); }
     });
   }
@@ -129,7 +128,7 @@ export class ChatLauncher {
     this.adapter = profileAdapter;
     this.title = InputState.new({ value: "", placeholder: "Optional chat title" });
     this.agentKey = "copilot";
-    this.remember = true;
+    this.rememberModel = true;
     this.state = "loading";
     this.choices = [];
     this.title.on("submit", (_e, cx) => this.submit(cx));
@@ -139,7 +138,6 @@ export class ChatLauncher {
         if (this.adapter) {
           this.description = profileDescription(await this.adapter.describeLaunchProfile(this.context, {}));
           this.agentKey = this.description.effective.agentKey;
-          this.remember = this.description.rememberLastSetup;
         }
         const launch = pendingLaunch(this.context);
         this.launch = launch;
@@ -172,15 +170,15 @@ export class ChatLauncher {
     this.state = "validating";
     this.error = null;
     const title = this.title.value().trim();
-    const key = this.agentKey, remember = this.remember;
+    const key = this.agentKey, rememberModel = this.rememberModel;
     return cx.spawn(async cx => {
       try {
         this.target();
         const pending = pendingLaunch(this.context);
         if (pending && ["pending", "created"].includes(pending.status))
           throw new Error("Creation pending — do not retry. Native confirmation required.");
-        if (this.description && remember !== this.description.rememberLastSetup)
-          throw new Error("Remember preference changes await the profile contract. Restore the inherited choice to launch.");
+        if (!rememberModel)
+          throw new Error("Model-only Remember changes await the revised profile contract. Connections remember independently; no chat was started.");
         let prepared = null;
         if (key !== "shell") {
           if (!this.choices.some(agent => agent.key === key && agent.installed))
@@ -240,15 +238,18 @@ export class ChatLauncher {
       .child(h_flex().items_center().justify_between().gap(8)
         .tooltip(`Machine: ${this.context.machine ?? "Local"}`)
         .child(`Agent: ${agent?.name ?? this.agentKey}`)
-        .child(`Project: ${this.workspaceName}`));
+        .child(`Project: ${this.workspaceName}`))
+      .child(h_flex().items_center().flex_wrap().gap(8)
+        .child("Model: unavailable — account catalog pending")
+        .child("Reasoning: unavailable — model capabilities pending")
+        .child(button("chat-remember-model", `Remember model: ${this.rememberModel ? "On" : "Off"}`, () => {
+          if (this.state !== "editing") return;
+          this.rememberModel = !this.rememberModel; cx.notify();
+        }).tooltip("Remember this model and dependent reasoning only. Connections remember independently by default through the profile engine; revised persistence contract pending.")));
     if (!this.adapter) form.child("Profile integration pending. Agent launch unavailable.");
     if (this.agentKey === "shell") form.child("Terminal setup remembering awaits the profile contract.");
     if (this.error) form.child(this.error);
-    return form.child(button("chat-remember", `Remember my last setup: ${this.remember ? "On" : "Off"}`, () => {
-      if (this.state !== "editing") return;
-      this.remember = !this.remember; cx.notify();
-    }))
-      .child("Remember changes pending profile contract")
+    return form.child("Model controls and independent connection remembrance await the revised profile contract.")
       .child(this.state === "loading" ? "Checking setup..." : this.state === "validating" ? "Validating..." :
         this.state === "dispatched" ? "Creation pending — do not retry. Native confirmation required." :
         this.state === "created" ? "Chat created" : "Review setup")

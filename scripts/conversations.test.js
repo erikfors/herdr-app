@@ -68,7 +68,7 @@ test("draft setup puts title first and agent then project in a read-only row wit
 function profileFixture(remembered = []) {
   return {
     describeLaunchProfile: async () => ({ ok: true, value: {
-      schemaVersion: 1, savedDefaults: {}, rememberedSelection: null, rememberLastSetup: true,
+      schemaVersion: 1, savedDefaults: {}, rememberedSelection: null,
       effective: { agentKey: "copilot" }, provenance: {}, capabilities: {},
     } }),
     prepareProfileLaunch: async context => ({ ok: true, value: {
@@ -314,7 +314,7 @@ test("remember failure reports the settings error without retrying launch or usi
   await ui.settle(); await ui.settle(); await ui.settle();
   assert.equal(received.length, 1);
   assert.equal(received[0].snapshot.model, "fixture-model");
-  assert.ok(ui.text.some(text => text.includes("setup was not remembered: Fictional store unavailable")));
+  assert.ok(ui.text.some(text => text.includes("profile remembrance failed: Fictional store unavailable")));
   await ui.click("chat-submit");
   const reloaded = mount(null, [space], calls, store, host);
   await reloaded.settle();
