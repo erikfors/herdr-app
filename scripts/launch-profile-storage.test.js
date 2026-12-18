@@ -25,12 +25,13 @@ const connectionIntent = (enabled = [], disabled = []) => ({ mcp: { enabled, dis
   plugins: { enabled: [], disabled: [] } });
 function fixture(initial = {}) {
   const values = structuredClone(initial);
-  let writes = 0, fail = false, nativeVerified = true, currentCatalog = structuredClone(catalog);
+  let writes = 0, fail = false, nativeVerified = true, currentCatalog = structuredClone(catalog),
+    currentConnections = structuredClone(connectionCatalog);
   const host = {
     captureTarget: request => ({ ...target, ...request }),
     readRuntime: async () => structuredClone(runtime),
     readCatalog: async () => structuredClone(currentCatalog),
-    readConnections: async () => structuredClone(connectionCatalog),
+    readConnections: async () => structuredClone(currentConnections),
     verifyNativeCreation: async () => nativeVerified,
     shared: key => structuredClone(values[key] ?? null),
     setShared: (key, value) => {
@@ -41,7 +42,8 @@ function fixture(initial = {}) {
   };
   const service = createStoredLaunchProfileService(host);
   return { service, values, host, get writes() { return writes; }, fail: () => { fail = true; },
-    catalog: value => { currentCatalog = value; }, nativeVerified: value => { nativeVerified = value; } };
+    catalog: value => { currentCatalog = value; }, nativeVerified: value => { nativeVerified = value; },
+    connections: value => { currentConnections = value; } };
 }
 const describe = (f, overrides = {}) => f.service.describeLaunchProfile({ ...target, ...overrides });
 async function prepare(f, order, changes = {}, rememberModel, overrides = {}) {
@@ -296,4 +298,23 @@ test("category saves skip stale memory independently and retain the attempt-orde
   assert.equal(reopened.value.state.nextOrder, 11);
   assert.equal(reopened.value.draft.model.id, "fictional-a");
   assert.equal(reopened.value.draft.connections, null);
+});
+
+test("connection reset validates the inherited saved intent without blocking unrelated settings", async () => {
+  const f = fixture();
+  let { value: description } = await describe(f);
+  await f.service.saveLaunchDefaults({ description, scope: "app",
+    fields: { connections: connectionIntent(["opaque-a"]) }, expectedRevisions: description.state.revisions });
+  ({ value: description } = await describe(f));
+  await f.service.saveLaunchDefaults({ description, scope: "workspace",
+    fields: { connections: null }, expectedRevisions: description.state.revisions });
+  const changed = structuredClone(connectionCatalog);
+  changed.mcp.entries.shift();
+  f.connections(changed);
+  ({ value: description } = await describe(f));
+  assert.equal((await f.service.saveLaunchDefaults({ description, scope: "workspace",
+    reset: ["connections"], expectedRevisions: description.state.revisions })).code, "connection-unavailable");
+  assert.equal((await f.service.saveLaunchDefaults({ description, scope: "workspace",
+    fields: { autopilot: false }, expectedRevisions: description.state.revisions })).ok, true);
+  assert.equal((await describe(f)).value.draft.connections, null);
 });
