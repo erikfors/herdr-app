@@ -177,3 +177,18 @@ test("partial model saves validate dependent saved effort, while resets restore 
     else assert.equal(isolated.draft.model, null);
   }
 });
+
+test("connection inheritance remembers independently when model memory is off and its fence goes stale", async () => {
+  const f = fixture();
+  const { value: { snapshot } } = await prepare(f, 1, {}, false);
+  let { value: description } = await describe(f);
+  await f.service.setRememberLastSetup({ description, rememberModel: false,
+    expectedRevisions: description.state.revisions });
+  const result = await f.service.recordSuccessfulProfileLaunch({ snapshot, native: created(snapshot) });
+  assert.equal(result.value.model, "stale");
+  assert.equal(result.value.connections, "recorded");
+  description = (await describe(f)).value;
+  assert.equal(description.state.remembered.model.status, "missing");
+  assert.equal(description.state.remembered.connections.status, "ready");
+  assert.equal(description.state.remembered.connections.intent, null);
+});

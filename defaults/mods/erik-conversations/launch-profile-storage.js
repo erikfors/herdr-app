@@ -14,10 +14,12 @@ const keysOnly = (value, keys) => object(value) && Object.keys(value).every(key 
 const text = value => typeof value === "string" && value.length > 0 && value.length <= 4096 &&
   !/[\x00-\x1f\x7f]/.test(value);
 const natural = value => Number.isSafeInteger(value) && value >= 0;
-const ids = value => value === null || (Array.isArray(value) && value.length <= 1024 &&
-  value.every(text) && new Set(value).size === value.length);
-const connections = value => keysOnly(value, ["mcp", "plugins"]) &&
-  Object.hasOwn(value, "mcp") && Object.hasOwn(value, "plugins") && ids(value.mcp) && ids(value.plugins);
+const ids = value => Array.isArray(value) && value.length <= 1024 &&
+  value.every(text) && new Set(value).size === value.length;
+const switches = value => keysOnly(value, ["enabled", "disabled"]) && ids(value.enabled) &&
+  ids(value.disabled) && !value.enabled.some(id => value.disabled.includes(id));
+const connections = value => value === null || (keysOnly(value, ["mcp", "builtins", "plugins"]) &&
+  switches(value.mcp) && switches(value.plugins) && [null, "disabled"].includes(value.builtins));
 const model = value => value === null || (keysOnly(value, ["id", "provider"]) &&
   text(value.id) && (value.provider === null || text(value.provider)));
 const validFields = fields => keysOnly(fields, defaultFields) && Object.entries(fields).every(([key, value]) =>
