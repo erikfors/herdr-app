@@ -77,7 +77,9 @@ export function metadataFixture({ platform = "win32", command = "copilot", prese
           process, Buffer, setTimeout, clearTimeout,
           require: name => {
             if (name === "node:child_process") return { spawn };
-            if (name === "node:path") return path;
+            if (name === "node:path") return {
+              ...path, resolve: (...parts) => path.resolve(cwd, ...parts),
+            };
             if (name === "node:crypto") return { createHash };
             if (name === "node:fs") return {
               existsSync: file => binaries.has(path.resolve(cwd, file)),
