@@ -44,6 +44,41 @@ test("a renamed, collapsed group survives reload without changing terminal ident
   assert.deepEqual(calls, []);
 });
 
+test("New chat opens compact setup using the captured profile without creating or remembering", async () => {
+  const calls = [], remembered = [], space = { id: "s", machine: null, active: true, folder: "/project", tabs: [] };
+  const ui = mount(null, [space], calls, new Map(), {
+    launchProfiles: profileFixture(remembered),
+    knownAgents: async () => [{ key: "copilot", name: "Copilot", installed: true, run: ["copilot"] }],
+  });
+  ui.click("new-chat");
+  await ui.settle();
+  assert.ok(ui.text.includes("Title (optional)"));
+  assert.ok(ui.text.includes("Machine: Local"));
+  assert.ok(ui.text.includes("Effective folder: /project"));
+  assert.ok(ui.text.includes("Remember my last setup: On"));
+  assert.ok(ui.text.includes("Profile: copilot"));
+  assert.ok(!ui.has("chat-folder"));
+  ui.click("chat-cancel");
+  assert.deepEqual(calls, []);
+  assert.deepEqual(remembered, []);
+});
+
+function profileFixture(remembered = []) {
+  return {
+    describeLaunchProfile: async () => ({ ok: true, value: {
+      schemaVersion: 1, savedDefaults: {}, rememberedSelection: null, rememberLastSetup: true,
+      effective: { agentKey: "copilot" }, provenance: {}, capabilities: {},
+    } }),
+    prepareProfileLaunch: async context => ({ ok: true, value: {
+      schemaVersion: 1, argv: ["my-copilot"], snapshot: { context, agentKey: "copilot" },
+    } }),
+    recordSuccessfulProfileLaunch: (context, launch) => {
+      remembered.push({ context, ...launch });
+      return { ok: true, value: { remembered: true } };
+    },
+  };
+}
+
 test("Bob uses the workspace machine's configured preset and unavailable Clanker never launches", async () => {
   const calls = [], space = { id: "remote/a", machine: "remote", active: true, tabs: [] };
   const ui = mount(null, [space], calls, new Map(), {
@@ -518,7 +553,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     window: () => ({ platform: "linux" }), settings: () => ({}), home: () => "/home/test",
     exec: async () => ({ code: 0 }), pickFolder: async () => null,
     shared: key => store.get(key), setShared: (key, value) => store.set(key, structuredClone(value)),
-    run: (...args) => calls.push(args),
+    run: (...args) => { calls.push(args); return null; },
     ...overrides,
   };
   if (mod === "erik-conversations") {
@@ -526,6 +561,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     const names = [...module.matchAll(/^export (?:async )?(?:const|function|class) (\w+)/gm)].map(m => m[1]);
     const src = module.replace(/^import .*;$/gm, "").replace(/^export /gm, "") + `\nreturn { ${names.join(", ")} };`;
     Object.assign(host, new Function(...Object.keys(host), src)(...Object.values(host)));
+    if (host.ChatLauncher && overrides.launchProfiles) host.configureChatLauncher(overrides.launchProfiles);
   }
   const src = transform(read(`mods/${mod}/main.js`)).replace(/^import .*;$/gm, "").replace("export default class", "return class");
   const Mod = new Function(...Object.keys(host), src)(...Object.values(host));
