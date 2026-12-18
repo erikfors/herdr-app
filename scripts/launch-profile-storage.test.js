@@ -192,3 +192,20 @@ test("connection inheritance remembers independently when model memory is off an
   assert.equal(description.state.remembered.connections.status, "ready");
   assert.equal(description.state.remembered.connections.intent, null);
 });
+
+test("explicit saved Agent seeds selection but neither memory nor reset resurrects an old agent", async () => {
+  const f = fixture();
+  let { value: description } = await describe(f, { preset: "shell" });
+  assert.equal((await f.service.saveLaunchDefaults({ description, scope: "workspace",
+    fields: { agent: "shell" }, expectedRevisions: description.state.revisions })).ok, true);
+  const request = { machine: target.machine, workspace: target.workspace, sourceTab: null, folder: target.folder };
+  description = (await f.service.describeLaunchProfile(request)).value;
+  assert.equal(description.target.preset, "shell");
+  assert.equal(description.provenance.agent, "workspace");
+  assert.equal((await describe(f, { preset: "copilot" })).value.target.preset, "copilot");
+  assert.equal((await describe(f, { workspace: "different" })).value.target.preset, "copilot");
+  assert.equal((await f.service.saveLaunchDefaults({ description, scope: "workspace",
+    reset: ["agent"], expectedRevisions: description.state.revisions })).ok, true);
+  assert.equal((await f.service.describeLaunchProfile(request)).value.target.preset, "copilot");
+  assert.equal((await describe(f)).value.state.remembered.model.status, "missing");
+});
