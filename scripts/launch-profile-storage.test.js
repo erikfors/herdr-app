@@ -272,3 +272,28 @@ test("opaque connection choices remember with model off and remembered inheritan
   assert.equal(description.draft.connections, null);
   assert.equal(description.state.remembered.connections.intent, null);
 });
+
+test("category saves skip stale memory independently and retain the attempt-order floor after restart", async () => {
+  const f = fixture();
+  const first = (await prepare(f, 1, { model: { id: "fictional-b", provider: null } })).value.snapshot;
+  let { value: description } = await describe(f);
+  await f.service.saveLaunchDefaults({ description, scope: "workspace",
+    fields: { connections: connectionIntent([], ["opaque-a"]) }, expectedRevisions: description.state.revisions });
+  const result = await f.service.recordSuccessfulProfileLaunch({ snapshot: first, native: created(first) });
+  assert.equal(result.value.model, "recorded");
+  assert.equal(result.value.connections, "stale");
+  const pending = (await prepare(f, 10)).value.snapshot;
+  ({ value: description } = await describe(f));
+  await f.service.saveLaunchDefaults({ description, scope: "workspace",
+    fields: { model: { id: "fictional-a", provider: null } }, expectedRevisions: description.state.revisions });
+  ({ value: description } = await describe(f));
+  await f.service.saveLaunchDefaults({ description, scope: "workspace",
+    fields: { connections: null }, expectedRevisions: description.state.revisions });
+  const skipped = await f.service.recordSuccessfulProfileLaunch({ snapshot: pending, native: created(pending) });
+  assert.equal(skipped.value.model, "stale");
+  assert.equal(skipped.value.connections, "stale");
+  const reopened = await createStoredLaunchProfileService(f.host).describeLaunchProfile(target);
+  assert.equal(reopened.value.state.nextOrder, 11);
+  assert.equal(reopened.value.draft.model.id, "fictional-a");
+  assert.equal(reopened.value.draft.connections, null);
+});
