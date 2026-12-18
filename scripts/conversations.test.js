@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { projectChatProfile } from "../defaults/mods/erik-conversations/chat-profile-view.js";
 
 const read = path => readFileSync(new URL("../defaults/" + path, import.meta.url), "utf8");
 
@@ -80,6 +81,56 @@ function profileFixture(remembered = []) {
     },
   };
 }
+
+// Fictional fields follow docs/launch-profiles.md at producer fc6ab9f.
+function v1ProfileDescription() {
+  return {
+    target: { machine: "fictional", workspace: "work", sourceTab: "source", preset: "copilot",
+      folder: "C:\\Fictional project" },
+    runtime: { identity: "fictional-runtime", revision: "v1", installed: true,
+      executable: "C:\\Fictional runtime\\copilot.exe", argv: ["copilot"],
+      flags: { model: true, reasoning: true, mode: true }, source: "fictional-help" },
+    capabilities: {
+      models: { status: "ready", source: "fictional-models.list", scope: "target-account", revision: "catalog",
+        models: [
+          { id: "fictional-a", provider: "first", label: "Fictional A", efforts: ["low", "high"],
+            available: true, restriction: "enabled" },
+          { id: "fictional-b", provider: "second", label: "Fictional B", efforts: ["max"],
+            available: true, restriction: "unconfigured" },
+        ] },
+      autopilot: { status: "ready", source: "fictional-help", scope: "launch" },
+      mcp: { status: "unsupported", source: null, scope: "launch" },
+      plugins: { status: "unsupported", source: null, scope: "launch" },
+    },
+    draft: { model: null, reasoning: null, autopilot: true },
+    state: { status: "missing", revisions: {
+      modelDefaults: 0, connectionDefaults: 0, modelPreference: 0, connectionPreference: 0,
+    }, rememberModel: true, remembered: { model: { status: "missing" }, connections: { status: "missing" } } },
+    provenance: { model: "runtime", reasoning: "runtime", autopilot: "default" }, issues: [],
+  };
+}
+
+test("v1 presentation projects every supplied model and staged effort without exposing native context", () => {
+  const description = v1ProfileDescription();
+  const before = structuredClone(description);
+  const view = projectChatProfile(description, {
+    draft: { model: { id: "fictional-b", provider: "second" }, reasoning: "max", autopilot: false },
+    rememberModel: false,
+  });
+  assert.deepEqual(view.model.options.map(option => option.label),
+    ["Inherit runtime", "Fictional A (first)", "Fictional B (second)"]);
+  assert.deepEqual(view.model.options[2].intent, { id: "fictional-b", provider: "second" });
+  assert.equal(view.model.value, view.model.options[2].id);
+  assert.deepEqual(view.reasoning.options.map(option => option.id), [null, "max"]);
+  assert.equal(view.reasoning.value, "max");
+  assert.equal(view.autopilot.value, false);
+  assert.equal(view.rememberModel, false);
+  assert.deepEqual(view.context, { machine: "fictional", workspace: "work", sourceTab: "source", preset: "copilot" });
+  assert.equal(view.agent.editable, false);
+  assert.equal(view.project.editable, false);
+  assert.ok(!JSON.stringify(view).includes("C:\\\\Fictional"));
+  assert.deepEqual(description, before);
+});
 
 test("chat setup dispatches once to its captured target and remembers only the exact native match", async () => {
   const calls = [], remembered = [], validations = [];
