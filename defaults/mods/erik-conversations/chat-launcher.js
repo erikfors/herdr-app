@@ -60,6 +60,13 @@ const copy = value => JSON.parse(JSON.stringify(value));
 const ready = context => machines().some(m => m.name === context.machine && m.layout === "ready");
 const launchKey = context => `erik-conversations.chat-launch.v1.${JSON.stringify([context.machine, context.workspaceId])}`;
 const saving = new Set();
+// The original service and prepared snapshot are transient proof, never shared state.
+const launchProofs = new Map();
+const proofKey = (context, token) => JSON.stringify([context.machine, context.workspaceId, token]);
+const remembranceFailure = "Chat created; profile remembrance failed. Staged preferences may not have been applied. Do not launch again.";
+const proofLoss = "Chat created, but launch proof was lost after reload. Model and connection remembrance were skipped; staged preferences were not applied. Do not launch again.";
+const ledgerFields = new Set(["schemaVersion", "status", "token", "title", "agentKey",
+  "beforeTerminals", "before", "tab", "requiresProof", "error", "snapshot"]);
 function terminalBaseline() {
   const ids = [...new Set([...terminals().map(t => t.address), ...panes().map(p => p.terminal).filter(Boolean)])];
   return ids.length <= 512 && ids.every(id => typeof id === "string" && id.length > 0 && id.length <= 512) ? ids : null;
@@ -78,10 +85,25 @@ function pendingLaunch(context) {
   if (value == null) return null;
   if (value.schemaVersion !== 1 || typeof value.token !== "string" || !value.token.startsWith("Chat pending ") ||
       typeof value.title !== "string" || !Array.isArray(value.before) || !value.before.every(id => typeof id === "string") ||
-      !["pending", "created", "completed", "remember-failed"].includes(value.status) ||
+      Object.keys(value).some(key => !ledgerFields.has(key)) ||
+      (value.requiresProof !== undefined && typeof value.requiresProof !== "boolean") ||
+      (value.agentKey != null && typeof value.agentKey !== "string") ||
+      (value.beforeTerminals != null && (!Array.isArray(value.beforeTerminals) ||
+        !value.beforeTerminals.every(id => typeof id === "string"))) ||
+      !["pending", "created", "completed", "remember-failed", "proof-lost"].includes(value.status) ||
       (value.status !== "pending" && typeof value.tab !== "string"))
     throw new Error("Unrecognized pending launch state. It was not overwritten; inspect it before starting another chat.");
-  return value;
+  const safe = {
+    schemaVersion: 1, status: value.status, token: value.token, title: value.title, before: value.before,
+    requiresProof: value.requiresProof ?? Boolean(value.snapshot),
+  };
+  if (typeof value.tab === "string") safe.tab = value.tab;
+  if (value.agentKey != null) safe.agentKey = value.agentKey;
+  if (value.beforeTerminals != null) safe.beforeTerminals = value.beforeTerminals;
+  if (value.status === "remember-failed") safe.error = remembranceFailure;
+  if (value.status === "proof-lost") safe.error = proofLoss;
+  if (JSON.stringify(value) !== JSON.stringify(safe)) setShared(launchKey(context), safe);
+  return safe;
 }
 
 export function chatLaunchTitle(space, tab) {
@@ -94,8 +116,15 @@ export function chatLaunchTitle(space, tab) {
   return null;
 }
 
+export function chatLaunchWarning(space) {
+  if (!profileAdapter && !launchProofs.size) return null;
+  try {
+    return pendingLaunch({ machine: space.machine ?? null, workspaceId: space.id })?.error ?? null;
+  } catch { return null; }
+}
+
 export function reconcileChatLaunches(cx) {
-  if (!profileAdapter) return;
+  if (!profileAdapter && !launchProofs.size) return;
   for (const space of spaces()) {
     const context = { machine: space.machine ?? null, workspaceId: space.id };
     if (!ready(context)) continue;
@@ -118,24 +147,29 @@ export function reconcileChatLaunches(cx) {
     const tab = space.tabs.find(t => t.id === launch.tab);
     if (!tab) continue;
     if (tab.named && tab.name === launch.token) run("tab.rename", { id: tab.id, name: launch.title });
-    if (!launch.snapshot) {
+    if (!launch.requiresProof) {
       setShared(launchKey(context), { ...launch, status: "completed" });
       continue;
     }
     const identity = JSON.stringify([context.machine, context.workspaceId, tab.id, launch.token]);
-    if (!profileAdapter || saving.has(identity)) continue;
+    const key = proofKey(context, launch.token), proof = launchProofs.get(key);
+    if (!proof) {
+      setShared(launchKey(context), { ...launch, status: "proof-lost", error: proofLoss });
+      continue;
+    }
+    if (saving.has(identity)) continue;
     saving.add(identity);
     cx.spawn(async cx => {
       try {
-        const result = await profileAdapter.recordSuccessfulProfileLaunch(context, {
-          launchId: identity, snapshot: copy(launch.snapshot),
+        const result = await proof.adapter.recordSuccessfulProfileLaunch(context, {
+          launchId: identity, snapshot: proof.snapshot,
         });
-        if (!result.ok) throw new Error(result.errors.map(e => e.message).join("\n"));
+        if (!result.ok) throw new Error(remembranceFailure);
         setShared(launchKey(context), { ...launch, status: "completed" });
-      } catch (error) {
+      } catch {
         setShared(launchKey(context), { ...launch, status: "remember-failed",
-          error: `Chat created; profile remembrance failed: ${error.message ?? error}. Do not launch again.` });
-      } finally { saving.delete(identity); cx.notify(); }
+          error: remembranceFailure });
+      } finally { saving.delete(identity); launchProofs.delete(key); cx.notify(); }
     });
   }
 }
@@ -252,7 +286,6 @@ export class ChatLauncher {
           if (prepared.schemaVersion !== 1 || !Array.isArray(prepared.argv) || !prepared.argv.length ||
               !prepared.argv.every(arg => typeof arg === "string") || !prepared.snapshot)
             throw new Error("Profile adapter returned an invalid prepared launch.");
-          prepared = copy(prepared);
         }
         const requested = this.captured.folder;
         if ("folder" in requested) await validateWorkspaceFolder(requested.folder, this.context.machine);
@@ -267,9 +300,11 @@ export class ChatLauncher {
           schemaVersion: 1, status: "pending",
           token: `Chat pending ${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
           title, agentKey: key, beforeTerminals: terminalBaseline(),
-          snapshot: prepared?.snapshot ?? null, before: target.tabs.map(t => t.id),
+          requiresProof: prepared !== null, before: target.tabs.map(t => t.id),
         };
         setShared(launchKey(this.context), this.launch);
+        if (prepared) launchProofs.set(proofKey(this.context, this.launch.token),
+          { adapter: this.adapter, snapshot: prepared.snapshot });
         this.state = "dispatched";
         run("tab.new", { space: this.context.workspaceId, ...(prepared ? { argv: prepared.argv } : {}),
           ...folder,
@@ -286,7 +321,7 @@ export class ChatLauncher {
   reconcile(cx) {
     if (this.state !== "dispatched") return;
     const launch = pendingLaunch(this.context);
-    if (launch && ["completed", "remember-failed"].includes(launch.status)) {
+    if (launch && ["completed", "remember-failed", "proof-lost"].includes(launch.status)) {
       this.state = "created";
       this.error = launch.error ?? null;
     }

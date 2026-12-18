@@ -184,11 +184,20 @@ an inherited directory disappearing is left to native safe home fallback.
 
 The launcher owns only additive `erik-conversations.chat-launch.v1.*` shared-state
 records, scoped by machine/workspace and then correlated native tab identity.
-They retain a non-secret prepared snapshot and pending/success/error status so
-reload never causes an automatic retry. Unknown records are preserved and block
-new attempts rather than being overwritten. A temporary native name is correlation,
+They retain only attempt/correlation/native identities, requested title and status,
+never raw profile snapshots, argv, executable or launch folder. The original service
+and exact prepared snapshot remain in RAM for that attempt's success operation.
+Recognized older draft records drop raw snapshots without treating them as proof.
+After a proof-losing reload, only adequate native correlation can confirm creation:
+both model and connection remembrance are skipped, staged preferences are not applied,
+and Chats shows a warning. Reload never reprepares or automatically retries a launch.
+Safe persistence/replay/order contracts remain with #33; no snapshot is manufactured.
+Unknown records are preserved and block new attempts rather than being overwritten.
+A temporary native name is correlation,
 not manual title ownership; after a unique match it becomes the requested title
 or the neutral native label. Manual names observed afterwards are preserved.
+Correlation cleanup checks the observed native name; the display-only title policy
+adds no atomic rename guarantee.
 Profile keys remain exclusively owned by the profile adapter.
 
 The mount suite uses fictional in-memory shared-state fixtures. Native `check`

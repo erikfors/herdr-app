@@ -457,6 +457,67 @@ test("chat setup dispatches once to its captured target and remembers only the e
   assert.ok(!calls.some(([cmd]) => cmd === "tab.select" || cmd === "space.select"));
 });
 
+test("asynchronous creation retains its original service and exact snapshot after adapter replacement", async () => {
+  const calls = [], recorded = [], replacementRecords = [];
+  const snapshot = Object.freeze({ agentKey: "copilot", model: "fixture-model" });
+  const space = { id: "s", active: true, machine: null, tabs: [] };
+  let release;
+  const adapter = profileFixture();
+  adapter.prepareProfileLaunch = async () => {
+    await new Promise(resolve => { release = resolve; });
+    return { ok: true, value: { schemaVersion: 1, argv: ["my-copilot"], snapshot } };
+  };
+  adapter.recordSuccessfulProfileLaunch = function (_context, launch) {
+    recorded.push({ service: this, snapshot: launch.snapshot });
+    return { ok: true };
+  };
+  const ui = mount(null, [space], calls, new Map(), {
+    launchProfiles: adapter, knownAgents: async () => [{ key: "copilot", installed: true }],
+  });
+  ui.click("new-chat"); await ui.settle();
+  const dispatched = ui.click("chat-submit");
+  ui.configureLaunchProfiles(profileFixture(replacementRecords));
+  release(); await dispatched;
+  space.tabs.push({ id: "native", name: calls[0][1].name, named: true });
+  await ui.settle(); await ui.settle();
+  assert.equal(recorded.length, 1);
+  assert.strictEqual(recorded[0].service, adapter);
+  assert.strictEqual(recorded[0].snapshot, snapshot);
+  assert.deepEqual(replacementRecords, []);
+  assert.equal(calls.filter(([command]) => command === "tab.new").length, 1);
+});
+
+test("launch bookkeeping excludes raw snapshots and private native context including recorder errors", async () => {
+  const calls = [], writes = [], store = new Map(), marker = "fictional-private-launch-context";
+  const snapshot = Object.freeze({ version: 1,
+    target: Object.freeze({ folder: `C:\\${marker}` }),
+    runtime: Object.freeze({ executable: `C:\\${marker}\\cli.exe`, argv: Object.freeze(["cli", marker]) }),
+    intent: Object.freeze({ model: null, reasoning: null, autopilot: true }),
+  });
+  const space = { id: "s", active: true, machine: null, tabs: [] };
+  const adapter = profileFixture();
+  adapter.prepareProfileLaunch = async () => ({ ok: true, value: {
+    schemaVersion: 1, argv: ["my-copilot", marker], snapshot,
+  } });
+  adapter.recordSuccessfulProfileLaunch = () => ({ ok: false,
+    errors: [{ code: "storage-invalid", message: marker }] });
+  const ui = mount(null, [space], calls, store, {
+    launchProfiles: adapter, knownAgents: async () => [{ key: "copilot", installed: true }],
+    setShared(key, value) { writes.push(structuredClone(value)); store.set(key, structuredClone(value)); },
+  });
+  ui.click("new-chat"); await ui.settle(); await ui.click("chat-submit");
+  space.tabs.push({ id: "native", name: calls[0][1].name, named: true });
+  await ui.settle(); await ui.settle();
+  assert.ok(writes.length > 1);
+  const allowed = new Set(["schemaVersion", "status", "token", "title", "agentKey",
+    "beforeTerminals", "before", "tab", "requiresProof", "error"]);
+  assert.ok(writes.every(record => Object.keys(record).every(key => allowed.has(key))));
+  assert.ok(!JSON.stringify(writes).includes(marker));
+  assert.ok(!JSON.stringify([...store.values()]).includes(marker));
+  assert.ok(ui.text.some(text => /remembrance failed/i.test(text)));
+  assert.equal(calls.filter(([command]) => command === "tab.new").length, 1);
+});
+
 test("dismissing setup during validation creates nothing and never records a successful launch", async () => {
   const calls = [], remembered = [];
   let release;
@@ -491,6 +552,50 @@ test("an unavailable selected agent fails honestly without preparing or substitu
   assert.deepEqual(remembered, []);
 });
 
+test("proof-losing reload skips both remembrance categories without preparation or redispatch", async () => {
+  const calls = [], writes = [], store = new Map();
+  const a = { id: "a", active: true, machine: null, tabs: [] };
+  const b = { id: "b", active: false, machine: null, tabs: [] };
+  let preparations = 0;
+  const adapter = profileFixture();
+  adapter.prepareProfileLaunch = async () => {
+    preparations++;
+    return { ok: true, value: { schemaVersion: 1, argv: ["my-copilot"],
+      snapshot: Object.freeze({ model: "fixture-model", rememberModel: true }) } };
+  };
+  adapter.recordSuccessfulProfileLaunch = () => {
+    writes.push("model", "connections");
+    return { ok: true };
+  };
+  const host = { launchProfiles: adapter, knownAgents: async () => [{ key: "copilot", installed: true }] };
+  const ui = mount(null, [a, b], calls, store, host);
+  ui.click("new-chat"); await ui.settle(); await ui.click("chat-submit");
+  const token = calls[0][1].name;
+  const reloadedStore = new Map(JSON.parse(JSON.stringify([...store])));
+  const restored = mount(null, [a, b], calls, reloadedStore, host);
+  restored.click("new-chat"); await restored.settle(); await restored.click("chat-submit");
+  restored.click("chat-cancel"); await restored.settle();
+  b.tabs.push({ id: "other-workspace", named: true, name: token });
+  a.tabs.push({ id: "native", named: true, name: token }, { id: "ambiguous", named: true, name: token });
+  await restored.settle();
+  assert.ok([...reloadedStore.values()].every(value => value.status === "pending" && !value.tab));
+  assert.deepEqual(writes, []);
+  a.tabs.pop();
+  await restored.settle(); await restored.settle();
+  assert.ok(restored.text.some(text => /model and connection remembrance were skipped/i.test(text)));
+  assert.ok(restored.text.some(text => /staged preferences were not applied/i.test(text)));
+  assert.deepEqual(writes, []);
+  assert.equal(preparations, 1);
+  assert.equal(calls.filter(([command]) => command === "tab.new").length, 1);
+  a.tabs[0].name = "My manual rename";
+  const again = mount(null, [a, b], calls, reloadedStore, host);
+  await again.settle();
+  assert.ok(again.text.includes("My manual rename"));
+  assert.ok(again.text.some(text => /staged preferences were not applied/i.test(text)));
+  assert.equal(calls.filter(([command]) => command === "tab.rename").length, 1);
+  assert.deepEqual(writes, []);
+});
+
 test("pending chat reload reconciles late identity once without relaunching or overwriting a manual rename", async () => {
   const calls = [], remembered = [], store = new Map();
   const space = { id: "s", active: true, machine: null, folder: "/project", tabs: [] };
@@ -510,7 +615,8 @@ test("pending chat reload reconciles late identity once without relaunching or o
   await restored.settle();
   const again = mount(null, [space], calls, store, host);
   await again.settle();
-  assert.equal(remembered.length, 1);
+  assert.equal(remembered.length, 0);
+  assert.ok(again.text.some(text => /staged preferences were not applied/i.test(text)));
   assert.equal(calls.filter(([cmd]) => cmd === "tab.new").length, 1);
   assert.equal(calls.filter(([cmd]) => cmd === "tab.rename").length, 1);
   assert.deepEqual(calls.at(-1), ["tab.rename", { id: "late-native", name: "" }]);
@@ -630,8 +736,8 @@ test("ambiguous inherited pane folders stay internal and block unsafe submission
   assert.equal(store.size, 0);
 });
 
-test("remember failure reports the settings error without retrying launch or using a mutated profile snapshot", async () => {
-  const calls = [], received = [], store = new Map(), snapshot = { agentKey: "copilot", model: "fixture-model" };
+test("remember failure reports safely without retrying launch or replacing the exact profile snapshot", async () => {
+  const calls = [], received = [], store = new Map(), snapshot = Object.freeze({ agentKey: "copilot", model: "fixture-model" });
   const space = { id: "s", active: true, machine: null, folder: "/project", tabs: [] };
   const adapter = profileFixture();
   adapter.prepareProfileLaunch = async () => ({ ok: true,
@@ -643,12 +749,11 @@ test("remember failure reports the settings error without retrying launch or usi
   const host = { launchProfiles: adapter, knownAgents: async () => [{ key: "copilot", installed: true }] };
   const ui = mount(null, [space], calls, store, host);
   ui.click("new-chat"); await ui.settle(); await ui.click("chat-submit");
-  snapshot.model = "changed-after-dispatch";
   space.tabs.push({ id: "native", name: calls[0][1].name, named: true });
   await ui.settle(); await ui.settle(); await ui.settle();
   assert.equal(received.length, 1);
-  assert.equal(received[0].snapshot.model, "fixture-model");
-  assert.ok(ui.text.some(text => text.includes("profile remembrance failed: Fictional store unavailable")));
+  assert.strictEqual(received[0].snapshot, snapshot);
+  assert.ok(ui.text.some(text => text.includes("profile remembrance failed.")));
   await ui.click("chat-submit");
   const reloaded = mount(null, [space], calls, store, host);
   await reloaded.settle();
@@ -929,7 +1034,8 @@ test("uncertain native dispatch stays pending across reopen and reconciles late 
   assert.deepEqual(remembered, []);
   space.tabs.push({ id: "native", named: true, name: calls[0][1].name });
   await reloaded.settle(); await reloaded.settle();
-  assert.equal(remembered.length, 1);
+  assert.equal(remembered.length, 0);
+  assert.ok(reloaded.text.some(text => /staged preferences were not applied/i.test(text)));
   assert.equal(calls.filter(([cmd]) => cmd === "tab.new").length, 1);
 });
 
@@ -1896,6 +2002,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   }
   return { text, tips, get visibleText() { return materialized(snapshot).text; }, get renderCount() { return renderCount; },
   get inputCount() { return inputs.length; }, get stopped() { return stopped; }, has: id => events.has(id),
+  configureLaunchProfiles: adapter => host.configureChatLauncher(adapter),
   settle: () => flush(true), flush: () => flush(), openOverlay() {
     const options = calls.at(-1);
     return mount({ ...options.props, overlay: `overlay-${calls.length}` }, spaces, calls, store,

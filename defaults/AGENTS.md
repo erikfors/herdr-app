@@ -236,6 +236,10 @@ real Copilot propagation and file-backed reopen proof remain separate gates; see
 the title-policy section of `docs/conversations.md` in the source checkout.
 Agents selects the workspace's direct tab by ID or launches it on first use.
 Pending launches are matched on workspace updates, including after reload.
+Draft launch proof (the original service and prepared snapshot) stays in RAM;
+raw snapshots, argv, executables and launch folders are never saved in its ledger.
+If reload loses that proof, confirmed creation skips both model and connection
+remembrance, applies no staged preferences and shows a warning; it never reprepares.
 An unresolved launch or missing saved tab never triggers an automatic retry.
 Saved chat means no matching live program is confirmed. Start fresh requires
 confirmation and opens a separate session without closing the old tab.

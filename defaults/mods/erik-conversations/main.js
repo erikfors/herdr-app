@@ -2,7 +2,7 @@ import { View, div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { props, spaces, panes, machines, agents, terminals, theme, run, notify, shared, setShared, openOverlay, closeOverlay, knownAgents } from "herdr";
 import { WorkspacePanel, workspaceHidden, workspaceRoot, workspaceLaunchFolder, reconcileWorkspaceLaunches, openWorkspacePanel, setWorkspaceHidden } from "./workspace-actions.js";
-import { ChatLauncher, reconcileChatLaunches, hasLaunchProfileAdapter, captureChatLaunchContext, chatLaunchFolderArgs, chatLaunchFocus } from "./chat-launcher.js";
+import { ChatLauncher, reconcileChatLaunches, chatLaunchWarning, hasLaunchProfileAdapter, captureChatLaunchContext, chatLaunchFolderArgs, chatLaunchFocus } from "./chat-launcher.js";
 import { reconcileChatTitles, chatDisplayTitle } from "./chat-titles.js";
 import { ChatSettingsEditor } from "./chat-settings.js";
 
@@ -495,6 +495,7 @@ export default class Conversations extends View {
     const groups = groupsFor(space);
     const grouped = new Set(groups.flatMap(g => g.members));
     const connection = connections.get(space.machine);
+    const launchWarning = chatLaunchWarning(space);
     const row = tab => chat(space, tab, report, connection, this.expanded);
     const list = column.id(`chats-${space.id}`).overflow_y_scrollbar()
       .child(div().px(7).py(6).font_semibold().truncate().child("Chats"))
@@ -507,6 +508,7 @@ export default class Conversations extends View {
         }).h(38).flex_1().justify_center().bg(t.solid).text_color(t.solid_foreground).font_semibold())
         .child(button("new-group", "+ Tab", () => dialog(space, {})).h(38)))
       .when(Boolean(this.chatLauncher && !this.chatLauncher.closed), el => el.child(this.chatLauncher.render(cx)))
+      .when(Boolean(launchWarning && (!this.chatLauncher || this.chatLauncher.closed)), el => el.child(launchWarning))
       .when(Boolean(this.creating), el => {
         const choice = (key, label) => button(key, label, (_, cx) => {
           if (!this.creating) return;
