@@ -1,5 +1,7 @@
+import { connectionMetadata } from "./connection-metadata.js";
+
 // Runs on the captured machine using Node built-ins; no development dependencies.
-function metadataMain() {
+function metadataMain(readConnections) {
   const { spawn } = require("node:child_process");
   const fs = require("node:fs"), path = require("node:path"), crypto = require("node:crypto");
   const hash = value => crypto.createHash("sha256").update(value).digest("hex");
@@ -118,12 +120,24 @@ function metadataMain() {
         return lines.slice(i, j).join("\n");
       };
       const mode = section("--mode");
+      const listHelp = async kind => {
+        if (!new RegExp("^\\s*" + kind + "\\s", "m").test(help)) return false;
+        try { return (await output(runtime, ["--no-auto-update", kind, "list", "--help"])).includes("--json"); }
+        catch { return false; }
+      };
       const reasoningValues = /\[possible values:\s*([^\]]+)\]/.exec(section("--reasoning-effort"))?.[1]
         .split(",").map(value => value.trim()) ?? [];
       return { identity, executable, revision, flags: { model: !!section("--model"),
         reasoning: reasoningValues.length > 0, mode: mode.includes("interactive") && mode.includes("autopilot"),
-        noAutoUpdate: !!section("--no-auto-update") },
+        noAutoUpdate: !!section("--no-auto-update"), mcpEnable: !!section("--enable-mcp-server"),
+        mcpDisable: !!section("--disable-mcp-server"), builtinDisable: !!section("--disable-builtin-mcps"),
+        mcpList: await listHelp("mcp"), pluginList: await listHelp("plugin") },
         reasoningValues };
+    }
+    if (request.operation === "connections") {
+      if (request.expectedIdentity !== identity || !text(request.expectedRevision))
+        return { identity, revision: null };
+      return { identity, revision: request.expectedRevision, connections: await readConnections(runtime, output, request) };
     }
     if (request.operation !== "catalog") throw Error("operation");
     if (request.expectedIdentity !== identity || !text(request.expectedRevision))
@@ -145,4 +159,4 @@ function metadataMain() {
   });
 }
 
-export const copilotMetadataScript = `(${metadataMain.toString()})()`;
+export const copilotMetadataScript = `(${metadataMain.toString()})(${connectionMetadata.toString()})`;
