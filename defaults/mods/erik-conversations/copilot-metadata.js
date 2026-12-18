@@ -22,8 +22,10 @@ function metadataMain() {
       const manifest = path.join(pkg, "package.json");
       if (!fs.existsSync(manifest)) continue;
       const data = JSON.parse(fs.readFileSync(manifest, "utf8"));
-      if (data.name === "@github/copilot" && data.bin?.copilot === "npm-loader.js")
-        return { file: process.execPath, prefix: [path.join(pkg, "npm-loader.js")] };
+      if (data.name === "@github/copilot" && data.bin?.copilot === "npm-loader.js") {
+        const file = require.resolve(`@github/copilot-${process.platform}-${process.arch}`, { paths: [pkg] });
+        return { file: fs.realpathSync(file), prefix: [] };
+      }
     }
     throw Error("unavailable");
   }

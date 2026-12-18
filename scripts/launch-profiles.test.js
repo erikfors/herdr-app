@@ -90,23 +90,6 @@ test("native adapter keeps target execution and maps the complete SDK catalog wi
     },
   });
 
-  test("saved state is pinned and snapshot revisions fence independent remember categories", async () => {
-    const state = { status: "ready", revisions: { modelDefaults: 4, connectionDefaults: 7,
-      modelPreference: 2, connectionPreference: 1 }, rememberModel: false,
-      draft: { model: null, reasoning: null, autopilot: false },
-      provenance: { autopilot: "workspace" }, remembered: { model: { status: "missing" },
-        connections: { status: "ready", intent: { mcp: ["opaque-server"], plugins: [] } } } };
-    const service = createLaunchProfileService(host({ readState: () => state }));
-    const { value: description } = await service.describeLaunchProfile(target);
-    const input = { description, draft: description.draft, attemptId: "unique", order: 6 };
-    const { value: prepared } = await service.prepareProfileLaunch(input);
-    assert.equal(prepared.snapshot.rememberModel, false);
-    assert.deepEqual(prepared.snapshot.revisions, state.revisions);
-    assert.equal(prepared.snapshot.order, 6);
-    state.revisions.modelDefaults = 5;
-    assert.equal(prepared.snapshot.revisions.modelDefaults, 4);
-    assert.equal((await service.prepareProfileLaunch(input)).code, "stale-state");
-  });
   const service = createLaunchProfileService(adapter);
   const { value: description } = await service.describeLaunchProfile({ machine: "fictional", workspace: "work" });
   assert.deepEqual(description.capabilities.models.models.map(m => m.label), ["Fiction A", "Fiction B", "Fiction C"]);
@@ -114,4 +97,22 @@ test("native adapter keeps target execution and maps the complete SDK catalog wi
   assert.equal(description.capabilities.models.models[2].efforts, null);
   assert.ok(calls.every(call => call.command === "node" && call.options.on === "fictional"));
   assert.ok(calls.every(call => call.options.cwd === "/fictional" && call.options.timeout <= 20000));
+});
+
+test("saved state is pinned and snapshot revisions fence independent remember categories", async () => {
+  const state = { status: "ready", revisions: { modelDefaults: 4, connectionDefaults: 7,
+    modelPreference: 2, connectionPreference: 1 }, rememberModel: false,
+    draft: { model: null, reasoning: null, autopilot: false },
+    provenance: { autopilot: "workspace" }, remembered: { model: { status: "missing" },
+      connections: { status: "ready", intent: { mcp: ["opaque-server"], plugins: [] } } } };
+  const service = createLaunchProfileService(host({ readState: () => state }));
+  const { value: description } = await service.describeLaunchProfile(target);
+  const input = { description, draft: description.draft, attemptId: "unique", order: 6 };
+  const { value: prepared } = await service.prepareProfileLaunch(input);
+  assert.equal(prepared.snapshot.rememberModel, false);
+  assert.deepEqual(prepared.snapshot.revisions, state.revisions);
+  assert.equal(prepared.snapshot.order, 6);
+  state.revisions.modelDefaults = 5;
+  assert.equal(prepared.snapshot.revisions.modelDefaults, 4);
+  assert.equal((await service.prepareProfileLaunch(input)).code, "stale-state");
 });

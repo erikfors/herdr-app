@@ -29,7 +29,8 @@ The [MCP guide](https://github.com/microsoft/copilot-sdk/blob/3132daea73787cd9ee
 attaches MCP servers to sessions, not model catalog reads.
 
 The helper resolves the configured Copilot executable or the official npm
-package's validated launcher, never a shell command string. It first obtains
+package's validated native entry (resolved without loading package code), never
+a shell command string. It first obtains
 `--no-auto-update --help` and `--no-auto-update --version`. Only documented
 installed flags enable overrides. For a catalog read it starts its own headless
 stdio process, sends only `connect` and `models.list`, requires SDK protocol 4,
@@ -38,9 +39,92 @@ No `session.create`, `session.resume`, `session.send`, plugin, hook, install,
 configuration or permission RPC is sent. Runtime stderr is discarded.
 Authentication remains inside the installed runtime.
 
-The planned authorized live proof is the same shipped helper's catalog operation,
-printing **only** success/count/readiness, never raw metadata or diagnostics.
+An authorized local metadata read of the shipped helper returned 23 catalog
+entries, 21 with advertised reasoning arrays. Only success/count/readiness was
+printed, never raw metadata or diagnostics. No inference/session was requested;
+the owned headless process exited. Remote runtime support remains target-specific.
 Fictional tests are not proof that the installed runtime implements this protocol,
 returns the complete actual catalog, or refrains from startup side effects.
-Until observed/proven, actual discovery acceptance stays open. Native mod,
-visual behavior and native-creation correlation are separate, still-open gates.
+Installed extension help says eager extensions start with a session; manifest
+extensions start on first tool/canvas/command use. None is requested here.
+Native mod, visual behavior and native-creation correlation are separate,
+still-open gates. A changed helper still needs its affected verification.
+
+## Consumer contract (version 1)
+
+`describeLaunchProfile({machine:null|string, workspace, sourceTab?, preset?})`
+defaults `preset` to `copilot` (Bob); `shell` means Terminal. Supply a stable
+workspace and machine, not the current focus. `sourceTab` pins the workspace
+owner's chat-folder override. The workspace owner resolves paths; the service
+captures explicit effective `folder`, falling back to that tab's focused pane
+cwd then workspace folder, matching native `folder_for`. Empty folder means the
+target machine's home.
+
+Every result is deeply frozen:
+
+- `{ok:true, value}` or `{ok:false, code, message, field, remedy}`.
+- Description value: `{target,runtime,capabilities,draft,state,provenance,issues}`.
+  Keep the original description object with its service instance; preparation
+  rejects reconstructed descriptions. No serialization or persistence of it.
+- `target:{machine,workspace,sourceTab,preset,folder}`.
+- `draft:{model:null|{id,provider:null|string},reasoning:null|string,
+  autopilot:null|boolean}`. Null means runtime inheritance, never disabled.
+  Initial supported Bob Autopilot is true. Explicit false adds `--mode
+  interactive`; true adds `--mode autopilot`. Configured arguments remain
+  unchanged. Existing conflicting flags require inheritance or an explicit
+  preset edit elsewhere. Neither mode grants permissions.
+- `capabilities.models:{status,source,scope,revision,models}`. Status is `ready`,
+  `empty`, `unsupported`, `stale` or `failed`. Ready entries carry
+  `{id,provider,label,efforts:null|string[],available,restriction}`.
+  Null efforts means unknown; empty means no explicit efforts. Disabled/unknown
+  policies remain visible but not selectable. Duplicate CLI IDs are ambiguous
+  even across providers because the CLI cannot select a provider separately.
+- `capabilities.autopilot`, `.mcp`, `.plugins` use `{status,source,scope}`.
+  MCP/plugins are currently explicitly unsupported; #34 extends them, retaining
+  opaque IDs and the same category readiness/provenance convention.
+
+The single injected `readState(target)` returns one copied value per read:
+
+```js
+{
+  status: "missing", // #33: ready / malformed / newer (read-only)
+  revisions: {
+    modelDefaults: 0, connectionDefaults: 0,
+    modelPreference: 0, connectionPreference: 0
+  },
+  rememberModel: true,
+  draft: {}, // #33 resolves saved layers/seeds into model/reasoning/autopilot
+  provenance: {}, // field -> runtime/default/app/workspace/remembered
+  remembered: { model: {status:"missing"}, connections: {status:"missing"} }
+}
+```
+
+The reader owns persistence schema validation and saved-layer/seed resolution,
+not the UI. Unknown/newer scopes stay read-only. A stale remembered model must
+remain in `draft.model` with remembered provenance/status, not disappear into
+inheritance. The service surfaces an issue and rejects preparation until the
+caller explicitly changes it. Connection intents use only opaque ID arrays;
+this ticket neither applies nor implicitly remembers connections.
+
+`prepareProfileLaunch({description,draft,attemptId,order,rememberModel?})`
+revalidates target, installed preset/runtime, catalog and revision fences. Caller
+supplies unique nonempty attempt identity and positive monotonic order.
+The optional model preference is staged; omission inherits the description.
+Success value is `{argv,native,snapshot}`:
+
+- `native:{space,folder,argv?}` is input for existing native `tab.new`, not a
+  dispatch acknowledgment. Terminal omits `argv`. Pass arrays unchanged to
+  native quoting; no shell concatenation or new quoting layer.
+- `snapshot:{version:1,attemptId,order,target,intent,runtime,capabilities,
+  revisions,rememberModel,connections:null}`. All are detached immutable copies;
+  no post-await focus/state mutation retargets an attempt. #34 extends the
+  connections slot with validated intent, never runtime/config bodies.
+- #33 owns `saveLaunchDefaults`, `setRememberLastSetup` (model-only compatibility
+  name) and `recordSuccessfulProfileLaunch`. Use the exact snapshot with #22's
+  positive native correlation. Revision fences do not promise cross-process CAS.
+  This producer does not implement success recording or manufacture native IDs.
+
+Errors include `stale-target`, `stale-runtime`, `stale-state`,
+`stale-capabilities`, `runtime-unavailable`, `preset-conflict`, `unsupported`,
+`discovery-failed`, `no-models`, `model-unavailable`, `ambiguous-model`,
+`model-required`, `incompatible`, `invalid-request` and `unavailable`.
