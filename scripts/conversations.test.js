@@ -4,6 +4,33 @@ import { readFileSync } from "node:fs";
 
 const read = path => readFileSync(new URL("../defaults/" + path, import.meta.url), "utf8");
 
+test("manual unread persists through runtime changes and clears only on deliberate chat opening", async () => {
+  const calls = [], store = new Map([["legacy-group", [{ name: "Keep" }]]]);
+  const space = { id: "s", machine: null, active: true,
+    tabs: [{ id: "t", status: "idle", active: true }, { id: "other", status: "idle" }] };
+  const open = options => mount(options, [space], calls, store);
+  open().right("chat-t");
+  open(calls.pop().props).click("chat-action-unread");
+  assert.ok(open().tips.includes("Unread"));
+  for (const status of ["working", "blocked", "done", "error", null, "idle"]) {
+    space.tabs[0].status = status;
+    const ui = open();
+    assert.ok(ui.tips.includes("Unread"));
+    await ui.settle();
+    assert.ok(ui.tips.includes("Unread"));
+  }
+  open().right("chat-t");
+  calls.pop();
+  open().click("chat-other");
+  assert.ok(open().tips.includes("Unread"));
+  open().click("chat-t", { modifiers: { shift: true } });
+  calls.pop();
+  assert.ok(open().tips.includes("Unread"));
+  open().click("chat-t");
+  assert.ok(!open().tips.includes("Unread"));
+  assert.deepEqual(store.get("legacy-group"), [{ name: "Keep" }]);
+});
+
 test("chat menus capture the pointer and inactive chat without selecting or mutating reminders", () => {
   const calls = [], store = new Map([["fictional-unread", true]]);
   const space = { id: "remote/s", machine: "remote", active: true,
@@ -633,7 +660,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     ...overrides,
   };
   if (mod === "erik-conversations") {
-    for (const file of ["workspace-actions.js", "chat-menu.js"]) {
+    for (const file of ["workspace-actions.js", "unread.js", "chat-menu.js"]) {
       const module = read(`mods/erik-conversations/${file}`);
       const names = [...module.matchAll(/^export (?:async )?(?:const|function|class) (\w+)/gm)].map(m => m[1]);
       const src = module.replace(/^import .*;$/gm, "").replace(/^export /gm, "") + `\nreturn { ${names.join(", ")} };`;

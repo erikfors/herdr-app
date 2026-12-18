@@ -216,6 +216,12 @@ existing group and path actions. Keyboard arrows skip unavailable actions;
 Enter or Space activates, Escape or clicking outside cancels. Deleted chats
 and disconnected machines show why an action is unavailable, never redirect
 it to the selected chat.
+Mark unread is available only for a connected, authoritatively idle chat.
+Its screen-local reminder survives reload, output, runtime changes, folding,
+right-click and automatic focus/restoration. Only clicking that chat's body
+or explicitly opening its bound agent shortcut clears it. Offline chats keep
+the reminder; confirmed deletion removes it. Unread dots and folded totals
+are separate from runtime attention, including urgent reports.
 Click the disclosure arrow to the left of the live child count, or the count
 itself, to expand or fold children without selecting the parent. Chats with
 no children have no disclosure control.

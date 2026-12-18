@@ -1,6 +1,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { spaces, panes, machines, run, theme, openOverlay, closeOverlay } from "herdr";
+import { markUnread } from "./unread.js";
 
 export function openChatMenu(mod, space, tab, at) {
   return openOverlay({ mod, kind: "popup", width: 236, at,
@@ -9,10 +10,11 @@ export function openChatMenu(mod, space, tab, at) {
 }
 
 export class ChatMenu {
-  constructor(options, cx, mod) {
+  constructor(options, cx, mod, report) {
     this.options = options;
     this.target = options.chatMenu;
     this.mod = mod;
+    this.report = report;
     this.at = 0;
     this.handle = cx.focus_handle();
     this.handle.focus();
@@ -23,7 +25,8 @@ export class ChatMenu {
   items() {
     const target = this.target;
     const space = spaces().find(s => s.id === target.space && (s.machine ?? null) === target.machine);
-    const exists = space?.tabs.some(t => t.id === target.tab);
+    const tab = space?.tabs.find(t => t.id === target.tab);
+    const exists = Boolean(tab);
     const connection = machines().find(m => m.name === target.machine)?.layout;
     const ready = connection === "ready";
     const reason = !exists ? "Chat no longer available" : connection === "loading" ? "Machine connecting. Wait to rename."
@@ -34,6 +37,9 @@ export class ChatMenu {
       { id: "edit", label: "Edit chat...", enabled: exists, reason: !exists ? reason : null,
         action: () => openOverlay({ mod: this.mod, kind: "dialog", width: 320, height: 300,
           props: { space: target.space, tab: target.tab } }) },
+      ...(exists && ready && this.report().state(tab) === "idle" ? [
+        { id: "unread", label: "Mark unread", enabled: true, action: () => markUnread(space, tab) },
+      ] : []),
     ];
   }
 
