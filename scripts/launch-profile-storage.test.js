@@ -209,3 +209,17 @@ test("explicit saved Agent seeds selection but neither memory nor reset resurrec
   assert.equal((await f.service.describeLaunchProfile(request)).value.target.preset, "copilot");
   assert.equal((await describe(f)).value.state.remembered.model.status, "missing");
 });
+
+test("queued explicit saves capture their fields before awaiting validation", async () => {
+  const f = fixture();
+  const { value: description } = await describe(f);
+  const fields = { autopilot: false };
+  const saving = f.service.saveLaunchDefaults({ description, scope: "workspace", fields,
+    expectedRevisions: description.state.revisions });
+  fields.autopilot = true;
+  const result = await saving;
+  assert.equal(result.ok, true);
+  assert.equal((await describe(f)).value.draft.autopilot, false);
+  assert.ok(Object.isFrozen(result));
+  assert.ok(Object.isFrozen(result.value));
+});

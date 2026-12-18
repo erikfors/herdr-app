@@ -157,8 +157,10 @@ is the non-GUI test seam: real exported operations with external discovery and
 
 - `saveLaunchDefaults({description,scope,fields?,reset?,expectedRevisions})`:
   scope is `app` (this machine/preset) or `workspace` (also this project).
-  `fields` contains only explicitly saved model, reasoning, Autopilot or supported
-  `connections` intent. `reset` names fields to remove from that scope. Absent
+  `fields` contains only explicitly saved `agent` (preset ID), model, reasoning,
+  Autopilot or supported `connections` intent. To save an agent, describe that
+  selected preset first; the saved ID must match its captured target. `reset`
+  names fields to remove from that scope. Absent
   fields inherit app defaults; explicit null inherits the runtime. Model changes
   validate dependent saved effort. An unrelated save does not capture remembered
   model choices. A completed explicit save survives Cancel.
@@ -185,6 +187,10 @@ Memory is scoped to machine/workspace/compatible preset; an unsupported remember
 model stays visible for an explicit correction rather than silently inheriting.
 `state.nextOrder` supplies the next scope order after a service/process reload;
 consumers increment it locally for additional concurrent attempts.
+When describe omits `preset`, explicit saved app then project Agent selection
+seeds it, otherwise Bob (`copilot`). An explicit request preset wins. Agent null
+explicitly uses Bob; reset inherits the lower selection. Agent selection uses
+separate scope rows and never reinterprets another engine's model/connections.
 
 ### Record and fences
 
@@ -201,11 +207,14 @@ and (workspace only) `rememberModel`, separate `modelSeed`/`connectionSeed`,
 No directory, argv, executable, runtime configuration or raw prepared snapshot
 is persistable. The reader strictly validates the record. Missing data gets
 defaults; malformed or newer schema is preserved read-only.
+Optional `agents` holds `{machine,workspace:null|string,agent?:null|string,revision}`
+rows. Null workspace means app scope; absent agent is a reset tombstone.
 
 The feature sequence assigns category revisions. Effective revisions are the
 maximum app/workspace revision for `modelDefaults`, `connectionDefaults`,
 `modelPreference`, `connectionPreference` and `intentDefaults`. The last fences
-Autopilot-only edits without discarding model/connection seeds. Deliberate
+Autopilot/Agent edits without discarding model/connection seeds; selector-row
+revisions also contribute to it. Deliberate
 category saves invalidate its old seeds. Model preference changes fence model
 memory only. Successful-launch recording checks each category independently,
 then monotonic order; duplicate receipts do not write. Consumers must supply
