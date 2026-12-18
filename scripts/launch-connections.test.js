@@ -99,3 +99,16 @@ test("stale remembered connections remain visible until explicitly changed or in
   assert.equal(inherited.value.snapshot.connections, null);
   assert.equal(inherited.value.snapshot.rememberModel, false);
 });
+
+test("malformed plugin metadata cannot erase a successfully discovered MCP category", async () => {
+  const found = connections();
+  found.plugins.entries[0].name = "https://not-a-safe-label.invalid";
+  const adapter = createLaunchProfileHost({ exec: async () => ({ code: 0,
+    stdout: JSON.stringify({ identity: "runtime-1", revision: "v1", connections: found }) }) });
+  const described = await adapter.readConnections(target, { ...runtime, source: "copilot-help",
+    flags: { ...runtime.flags, mcpList: true, pluginList: true } });
+  assert.equal(described.mcp.status, "ready");
+  assert.equal(described.mcp.entries.length, 3);
+  assert.equal(described.plugins.status, "failed");
+  assert.deepEqual(described.plugins.entries, []);
+});
