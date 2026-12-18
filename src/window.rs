@@ -7274,6 +7274,9 @@ mod tests {
             .args(["--exact", "window::tests::chat_menu_native", "--nocapture", "--test-threads=1"])
             .env("HERDR_APP_HOME", &home)
             .env("HC_SESSION", format!("fictional-chat-menu-{}", std::process::id()))
+            .env_remove("HC_SCOPE")
+            .env_remove("HC_TERMINAL_ID")
+            .env_remove("HC_TERMINAL_SOCKET")
             .env("HERDR_TEST_WINDOW", "chat_menu_native")
             .output().unwrap();
         if home.exists() { std::fs::remove_dir_all(&home).unwrap(); }
@@ -7288,7 +7291,7 @@ mod tests {
         validate_chat_menu_fixture_home(&crate::mods::app_dir());
         let folder = crate::mods::mods_dir().join("chat-native");
         std::fs::create_dir_all(&folder).unwrap();
-        for name in ["workspace-actions.js", "chat-menu.js"] {
+        for name in ["workspace-actions.js", "unread.js", "chat-menu.js"] {
             std::fs::copy(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("defaults/mods/erik-conversations").join(name), folder.join(name)).unwrap();
         }
