@@ -196,12 +196,8 @@ export class ChatLauncher {
       this.invalidateSettingsOwner = () => { if (!this.closed) cx.notify(); };
       try {
         this.choices = await knownAgents({ on: this.context.machine });
-        if (this.settings) await this.settings.refresh();
-        if (binding?.protocol === "launch-profile-v1") {
-          if (this.settings.error) throw new Error(this.settings.error);
-          this.agentKey = this.settings.view.agent.value;
-          this.rememberModel = this.settings.edits.rememberModel;
-        } else if (this.adapter) {
+        if (this.settings) await this.refreshSettings();
+        if (binding?.protocol !== "launch-profile-v1" && this.adapter) {
           this.description = profileDescription(await this.adapter.describeLaunchProfile(this.context, {}));
           this.agentKey = this.description.effective.agentKey;
         }
@@ -221,6 +217,15 @@ export class ChatLauncher {
     this.closed = true;
     this.title.release();
     this.settings?.close();
+  }
+
+  async refreshSettings() {
+    await this.settings.refresh();
+    if (!this.closed && !this.settings.error && this.settings.view &&
+        this.settings.binding.protocol === "launch-profile-v1") {
+      this.agentKey = this.settings.view.agent.value;
+      this.rememberModel = this.settings.edits.rememberModel;
+    }
   }
 
   target() {
@@ -404,7 +409,7 @@ export class ChatLauncher {
     if (draft.error || [view?.model, view?.reasoning, ...Object.values(view?.connections ?? {})]
       .some(field => field?.state && !["ready", "unsupported"].includes(field.state)))
       form.child(settingsButton("chat-settings-retry", "Retry discovery", cx =>
-        cx.spawn(async cx => { await draft.refresh(); cx.notify(); }), cx, editing));
+        cx.spawn(async cx => { await this.refreshSettings(); if (!this.closed) cx.notify(); }), cx, editing));
     if (draft.loading) form.child("Checking setup…");
     form.child("Settings launch integration pending. No chat was started.");
     return form.child(h_flex().flex_wrap().gap(5).justify_between()
