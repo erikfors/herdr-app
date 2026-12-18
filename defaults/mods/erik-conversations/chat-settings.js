@@ -38,9 +38,9 @@ export function settingsChoice(owner, id, label, field, value, change, cx) {
     cx => { owner.picker = owner.picker === id ? null : id; cx.notify(); }, cx, enabled)
     .tooltip(field?.provenance ?? field?.message ?? label));
   if (owner.picker === id && enabled) field.options.forEach((option, index) =>
-    box.child(settingsButton(`${id}-option-${index}`, option.label, cx => {
+    box.child(settingsButton(`${id}-option-${index}`, `${option.label}${option.message ? ` · ${option.message}` : ""}`, cx => {
       owner.picker = null; return change(option.id, cx);
-    }, cx)));
+    }, cx, option.disabled !== true)));
   if (field?.message) box.child(field.message);
   else if (field?.state && field.state !== "ready") box.child(`${label}: ${field.state}`);
   return box;

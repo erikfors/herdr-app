@@ -2,17 +2,27 @@
 // The caller keeps its original description and service instance separately.
 // This DTO is never passed to prepare, persisted, or used as launch authority.
 const modelKey = model => model === null ? null : JSON.stringify([model.id, model.provider]);
-const inherited = () => ({ id: null, label: "Inherit runtime", intent: null });
+const inherited = () => ({ id: null, label: "Inherit runtime", intent: null, disabled: false });
 
 export function projectChatProfile(description, staged = {}) {
   const { target, runtime, capabilities, state, provenance } = description;
   const draft = staged.draft ?? description.draft;
   const models = capabilities.models.models;
-  const options = [inherited(), ...models.map(model => ({
-    id: modelKey(model),
-    label: `${model.label}${model.provider === null ? "" : ` (${model.provider})`}`,
-    intent: { id: model.id, provider: model.provider },
-  }))];
+  const counts = new Map();
+  for (const model of models) counts.set(model.id, (counts.get(model.id) ?? 0) + 1);
+  const options = [inherited(), ...models.map(model => {
+    const message = !runtime.installed ? "Preset unavailable." :
+      capabilities.models.status !== "ready" ? `Models ${capabilities.models.status}.` :
+      !runtime.flags.model ? "Model customization unsupported." :
+      model.available !== true ? model.restriction || "Availability unknown." :
+      counts.get(model.id) > 1 ? "Ambiguous model ID." : null;
+    return {
+      id: modelKey(model),
+      label: `${model.label}${model.provider === null ? "" : ` (${model.provider})`}`,
+      intent: { id: model.id, provider: model.provider },
+      disabled: message !== null, message,
+    };
+  })];
   const selected = models.find(model => modelKey(model) === modelKey(draft.model));
   const reasoning = [inherited(), ...(selected?.efforts ?? []).map(effort => ({ id: effort, label: effort }))];
   return {
@@ -21,7 +31,8 @@ export function projectChatProfile(description, staged = {}) {
     project: { value: target.workspace, label: target.workspace, editable: false },
     model: { state: capabilities.models.status, value: modelKey(draft.model),
       label: options.find(option => option.id === modelKey(draft.model))?.label ?? draft.model?.id,
-      options, provenance: provenance.model },
+      options, provenance: provenance.model,
+      message: options.some(option => option.disabled) ? "Some model choices are unavailable or restricted." : null },
     reasoning: { state: "ready", value: draft.reasoning, label: draft.reasoning ?? "Inherit runtime",
       options: reasoning, provenance: provenance.reasoning },
     autopilot: { supported: capabilities.autopilot.status === "ready" && runtime.installed,
