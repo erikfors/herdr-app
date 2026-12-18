@@ -1,0 +1,210 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+function adapter() {
+  const source = readFileSync(new URL("../defaults/mods/erik-conversations/tree-controls.js", import.meta.url), "utf8");
+  const names = [...source.matchAll(/^export (?:async )?(?:function|class|const) (\w+)/gm)].map(m => m[1]);
+  return new Function(source.replace(/^import .*;$/gm, "").replace(/^export /gm, "") +
+    `\nreturn { ${names.join(",")} };`)();
+}
+
+test("cancelling destructive tree control sends no runtime command", async () => {
+  const { controlChatTree } = adapter();
+  let calls = 0;
+  const result = await controlChatTree("force", { machine: null, space: "s", tab: "t", terminals: ["t1"] },
+    { root: "t1", confirmed: false }, { snapshot() { calls++; }, command() { calls++; } });
+  assert.equal(result.cancelled, true);
+  assert.equal(result.complete, false);
+  assert.equal(calls, 0);
+});
+
+function fixture(rows, extra = {}) {
+  const calls = [], target = { machine: null, space: "s", tab: "t", terminals: ["t1"] };
+  const runtime = {
+    now: () => 100,
+    snapshot: async () => ({
+      terminals: structuredClone(rows),
+      panes: [{ pane: "p1", tab: "t", terminal: "t1" },
+        { pane: "p2", tab: "child-tab", terminal: "t2" },
+        { pane: "keep", tab: "child-tab", terminal: "other" }],
+      spaces: [{ id: "s", machine: null, tabs: [{ id: "t" }, { id: "child-tab" }] }],
+      machines: [{ name: null, layout: "ready" }, { name: "beta", layout: "ready" }],
+      identities: { $local: "fixture-core", beta: "beta-core" }, gaps: [],
+    }),
+    command: async (operation, address) => {
+      calls.push([operation, address]);
+      const row = rows.find(t => t.address === address);
+      if (operation === "kill") { row.state = "finished"; return structuredClone(row); }
+      if (operation === "get") return structuredClone(row);
+      row.status = { state: "idle" };
+      return { key: address, outcome: "stopped" };
+    },
+    ...extra,
+  };
+  return { runtime, calls, target };
+}
+
+test("force targets deep visible, hidden and outliving descendants, not same-ID remote roots or mixed-tab peers", async () => {
+  const { controlChatTree } = adapter();
+  const f = fixture([
+    { address: "t1", state: "live" },
+    { address: "t2", parent: "t1", state: "live", labels: { "herdr.space": "another" } },
+    { address: "t3", parent: "t2", state: "finished" },
+    { address: "t4", parent: "t3", state: "live", die_with_parent: false },
+    { address: "beta/t1", state: "live" },
+    { address: "other", state: "live" },
+  ]);
+  const result = await controlChatTree("force", f.target, { root: "t1", confirmed: true }, f.runtime);
+  assert.deepEqual(f.calls.filter(c => c[0] === "kill"), [["kill", "t1"], ["kill", "t2"], ["kill", "t4"]]);
+  assert.deepEqual(result.members.map(t => t.address), ["t1", "t2", "t3", "t4"]);
+  assert.equal(result.observedComplete, true);
+  assert.deepEqual(result.survivors, []);
+  assert.deepEqual(result.unknown, []);
+});
+
+test("missing explicit roots, stale ownership and disconnected chats never redirect to focus", async () => {
+  const { controlChatTree } = adapter();
+  for (const change of ["no-root", "missing-root", "changed-pane", "offline"]) {
+    const f = fixture([{ address: "t1", state: "live" }, { address: "other", state: "live" }]);
+    const snapshot = f.runtime.snapshot;
+    f.runtime.snapshot = async () => {
+      const s = await snapshot();
+      if (change === "changed-pane") s.panes[0].terminal = "other";
+      if (change === "offline") s.machines[0].layout = "unavailable";
+      return s;
+    };
+    const root = change === "no-root" ? undefined : change === "missing-root" ? "missing" : "t1";
+    const result = await controlChatTree("stop", f.target, { root }, f.runtime);
+    assert.equal(result.observedComplete, false, change);
+    assert.deepEqual(f.calls, [], change);
+    assert.ok(result.gaps.length > 0, change);
+  }
+});
+
+test("graceful stop reconciles new and disappearing descendants and reports working survivors without force", async () => {
+  const { controlChatTree } = adapter();
+  const rows = [{ address: "t1", state: "live", status: { state: "working" } },
+    { address: "t2", parent: "t1", state: "live", status: { state: "working" } }];
+  const f = fixture(rows);
+  f.runtime.command = async (operation, address) => {
+    f.calls.push([operation, address]);
+    if (operation === "get") return { address, state: "finished" };
+    if (address === "t1") {
+      rows.push({ address: "t3", parent: "t2", state: "live", status: { state: "working" } });
+      rows.splice(rows.findIndex(t => t.address === "t2"), 1);
+    } else rows.find(t => t.address === address).status = { state: "idle" };
+    return { key: address, outcome: "stopped" };
+  };
+  const result = await controlChatTree("stop", f.target, { root: "t1" }, f.runtime);
+  assert.deepEqual(f.calls.filter(c => c[0] === "interrupt"), [["interrupt", "t1"], ["interrupt", "t3"]]);
+  assert.deepEqual(result.members.map(t => t.address), ["t1", "t2", "t3"]);
+  assert.deepEqual(result.survivors, ["t1"]);
+  assert.equal(result.observedComplete, false);
+  assert.ok(f.calls.every(c => c[0] !== "kill"));
+});
+
+test("Close is blocked before termination because queued native cleanup cannot guard changed membership", async () => {
+  const { controlChatTree } = adapter();
+  const f = fixture([{ address: "t1", state: "live" }]);
+  const result = await controlChatTree("close", f.target, { confirmed: true }, f.runtime);
+  assert.deepEqual(f.calls, []);
+  assert.equal(result.complete, false);
+  assert.match(result.gaps.join(" "), /atomic.*membership/i);
+});
+
+test("partial failures, loss and renamed machine identities remain incomplete without controlling a replacement core", async () => {
+  const { controlChatTree } = adapter();
+  const f = fixture([{ address: "t1", parent: "beta/t2", state: "live" },
+    { address: "beta/t2", parent: "t1", state: "live" },
+    { address: "t3", parent: "beta/t2", state: "lost" }]);
+  const original = f.runtime.snapshot;
+  let reads = 0;
+  f.runtime.snapshot = async () => {
+    const s = await original();
+    if (++reads > 2) s.identities.beta = "replacement";
+    return s;
+  };
+  f.runtime.command = async (operation, address) => {
+    f.calls.push([operation, address]);
+    throw new Error("fictional command timed out");
+  };
+  const result = await controlChatTree("force", f.target, { root: "t1", confirmed: true }, f.runtime);
+  assert.deepEqual(f.calls, [["kill", "t1"]]);
+  assert.equal(result.observedComplete, false);
+  assert.deepEqual(result.members.map(m => m.address), ["t1", "beta/t2", "t3"]);
+  assert.ok(result.failures.some(m => m.address === "t1"));
+  assert.ok(result.unknown.includes("beta/t2"));
+  assert.ok(result.unknown.includes("t3"));
+});
+
+test("tree work has a total deadline and bounds an endlessly spawning tree without a success claim", async () => {
+  const { controlChatTree } = adapter();
+  const f = fixture([{ address: "t1", state: "live" }]);
+  let clock = 0;
+  f.runtime.now = () => clock;
+  const snapshot = f.runtime.snapshot;
+  f.runtime.snapshot = async () => { clock += 101; return snapshot(); };
+  const expired = await controlChatTree("stop", f.target, { root: "t1", budgetMs: 100 }, f.runtime);
+  assert.deepEqual(f.calls, []);
+  assert.equal(expired.observedComplete, false);
+  assert.match(expired.gaps.join(" "), /deadline/i);
+  const rows = [{ address: "t1", state: "live" }];
+  const spawning = fixture(rows);
+  const command = spawning.runtime.command;
+  spawning.runtime.command = async (...args) => {
+    const response = await command(...args);
+    if (args[0] === "kill") rows.push({ address: `t${rows.length + 1}`, parent: args[1], state: "live" });
+    return response;
+  };
+  const bounded = await controlChatTree("force", spawning.target, { root: "t1", confirmed: true }, spawning.runtime);
+  assert.equal(bounded.complete, false);
+  assert.ok(spawning.calls.filter(c => c[0] === "kill").length <= 4);
+  assert.ok(bounded.survivors.length + bounded.unknown.length > 0);
+});
+
+test("native boundary joins retained parents using core identity, rejects ambiguous aliases and uses bounded explicit commands", async () => {
+  const { createTreeRuntime } = adapter();
+  const calls = [];
+  const host = {
+    exec: async (command, args, options) => {
+      calls.push([command, args, options]);
+      const response = args[0] === "server" ? { core: { id: "local-core", name: "local-host" } }
+        : args[0] === "machine" ? { machines: [{ name: "beta", id: "beta-core", host: "beta-host", state: "connected" }] }
+          : args[0] === "ls" ? { terminals: [
+            { address: "t1", state: "live" },
+            { address: "t2", parent: "local-core/t1", state: "finished" },
+            { address: "beta/t3", parent: "local-host/t2", state: "live" },
+          ], hidden_finished: 0, machines: [] } : { key: "esc", outcome: "still_working" };
+      return { code: 0, stdout: JSON.stringify(response), stderr: "" };
+    },
+    terminals: () => [], panes: () => [], spaces: () => [],
+    machines: () => [{ name: null, layout: "ready" }, { name: "beta", layout: "ready" }],
+  };
+  const runtime = createTreeRuntime(host);
+  const snapshot = await runtime.snapshot(1234);
+  assert.deepEqual(snapshot.terminals.map(t => [t.address, t.parent]), [
+    ["t1", undefined], ["t2", "t1"], ["beta/t3", "t2"],
+  ]);
+  assert.equal(snapshot.identities.$local, "local-core");
+  await runtime.command("interrupt", "beta/t3", 900);
+  assert.deepEqual(calls.at(-1), ["hc", ["interrupt", "beta/t3", "--json", "--timeout", "0.9"], { timeout: 900 }]);
+});
+
+test("local core replacement and unresolved ancestry invalidate completion even after an acknowledgement", async () => {
+  const { controlChatTree } = adapter();
+  const f = fixture([{ address: "t1", state: "live" }]);
+  let reads = 0;
+  const snapshot = f.runtime.snapshot;
+  f.runtime.snapshot = async () => {
+    const s = await snapshot();
+    if (++reads > 1) s.identities.$local = "replacement";
+    s.gaps = ["Missing retained ancestor: t9."];
+    return s;
+  };
+  const result = await controlChatTree("force", f.target, { root: "t1", confirmed: true }, f.runtime);
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(result.unknown, ["t1"]);
+  assert.equal(result.complete, false);
+  assert.ok(result.gaps.includes("Missing retained ancestor: t9."));
+});
