@@ -248,3 +248,19 @@ test("spawn-pending loss and an unprocessed last-wave idle child are unknown, ne
   assert.equal(result.complete, false);
   assert.deepEqual(result.unknown, ["t5"]);
 });
+
+test("final disappearance lookup arriving after the deadline cannot turn missing evidence into complete", async () => {
+  const { controlChatTree } = adapter();
+  const rows = [{ address: "t1", state: "live" }];
+  let clock = 0;
+  const f = fixture(rows, { now: () => clock });
+  f.runtime.command = async (operation, address) => {
+    if (operation === "interrupt") { rows.length = 0; return { key: "esc", outcome: "exited" }; }
+    clock = 101;
+    return { address, state: "finished" };
+  };
+  const result = await controlChatTree("stop", f.target, { root: "t1", budgetMs: 100 }, f.runtime);
+  assert.equal(result.complete, false);
+  assert.deepEqual(result.unknown, ["t1"]);
+  assert.match(result.gaps.join(" "), /deadline/i);
+});

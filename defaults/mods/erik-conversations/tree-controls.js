@@ -193,6 +193,8 @@ export async function controlChatTree(action, target, options = {}, runtime = cr
           if (!current) current = await runtime.command("get", member.address, remaining());
         }
       } catch (error) { member.error = String(error); }
+      if (expired()) { member.outcome = "unknown"; continue; }
+      member.observed = current ?? null;
       const status = typeof current?.status === "string" ? current.status : current?.status?.state;
       const uncertain = ["spawn_pending", "holder_lost", "stopped_by_restart", "server_stop"].includes(current?.reason);
       member.outcome = uncertain || !attempted.has(member.address) && current?.state !== "finished" ? "unknown"
