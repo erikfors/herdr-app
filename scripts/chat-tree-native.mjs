@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync, copyFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync, copyFileSync, cpSync } from "node:fs";
 import { dirname, join, parse, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -205,7 +205,7 @@ report("working"); setInterval(() => {}, 1000);`);
     runtime.snapshot = async timeout => {
       const snapshot = await original(timeout);
       if (!observed && closing.every(address => snapshot.terminals.find(t => t.address === address)?.state === "finished")) {
-        invoke(observer, ["--exact", "window::tests::native_tree_close_observer", "--nocapture", "--test-threads=1"], 30000);
+        assert.match(invoke(observer, ["--exact", "window::tests::native_tree_close_observer", "--nocapture", "--test-threads=1"], 30000), /1 passed/);
         observed = true;
       }
       const value = (await rpc.call("doc.get", { name: "herdr-app" })).value;
@@ -228,8 +228,20 @@ report("working"); setInterval(() => {}, 1000);`);
     assert.ok(nodes(cleaned).some(n => n.id === "fictional-mod" && n.content?.mod === "fictional-readonly"));
     assert.ok(!cleaned.spaces.some(s => s.tabs.some(t => t.id === "fictional-root")));
     assert.ok(cleaned.spaces.some(s => s.tabs.some(t => t.id === "fictional-mixed")));
+    const currentDocument = await rpc.call("doc.get", { name: "herdr-app" });
+    currentDocument.value.spaces[0].tabs.push({ id: "fictional-root", name: "Confirmed mod-only root",
+      root: { id: "fictional-root-mod", type: "block", content: { mod: "fictional-readonly" } } });
+    await rpc.call("doc.set", { name: "herdr-app", version: currentDocument.version, value: currentDocument.value });
+    runtime.closeTab = async captured => {
+      assert.equal(captured.tab, "fictional-root");
+      env.HERDR_TEST_WINDOW = "native_tree_root_tab_close";
+      assert.match(invoke(observer, ["--exact", "window::tests::native_tree_root_tab_close", "--nocapture", "--test-threads=1"], 30000), /1 passed/);
+    };
+    const modOnly = await controlChatTree("close", { ...target, terminals: [] }, { confirmed: true }, runtime);
+    assert.equal(modOnly.complete, true, JSON.stringify(modOnly));
+    assert.equal(modOnly.structuralComplete, true);
     console.log(JSON.stringify({ nativeAutomaticPaneCleanup: true, rootTabRemoved: true,
-      mixedTerminalPreserved: true, mixedModPreserved: true, appWasClosed: true }));
+      mixedTerminalPreserved: true, mixedModPreserved: true, confirmedResidualRootClose: true, appWasClosed: true }));
   }
   if (!layoutProof) {
     close = await controlChatTree("close", target, { confirmed: true }, runtime);
@@ -245,6 +257,8 @@ import {controlChatTree} from "./tree-controls.js";
 import {ChatTreePanel} from "./tree-panel.js";
 export default class extends View { render() { return div().child("Fictional tree boundary loaded"); } }`);
   invoke(app, ["check", join(home, "native-mod")], 30000);
+  cpSync(join(repo, "defaults", "mods", "erik-conversations"), "conversations-mod", { recursive: true });
+  invoke(app, ["check", join(home, "conversations-mod")], 30000);
   console.log(JSON.stringify({ stopped: stopped.members.length, forced: forced.members.length,
     closed: close.members.length, unrelatedPreserved: true, nativeModCheck: true,
     structuralAppProof: layoutProof ? "verified" : "not requested" }));

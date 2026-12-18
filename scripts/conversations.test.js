@@ -4,6 +4,73 @@ import { readFileSync } from "node:fs";
 
 const read = path => readFileSync(new URL("../defaults/" + path, import.meta.url), "utf8");
 
+test("a core-reset address reuse between menu capture and confirmation never stops the replacement", async () => {
+  const roots = [{ terminal: "t1", machine: "", created_ms: 1 }];
+  const row = { address: "t1", parent: null, created_ms: 2, state: "live", status: { state: "working" } };
+  const lifecycle = [];
+  const calls = [], store = new Map();
+  const space = { id: "s", machine: null, active: true, tabs: [{ id: "target", status: "idle" }] };
+  const host = {
+    panes: () => [{ id: "p1", tab: "target", terminal: "t1" }],
+    terminals: () => roots,
+    notify: () => {},
+    exec: async (_bin, args) => {
+      let value;
+      if (args[0] === "server") value = { core: { id: "replacement-core", name: "local" } };
+      else if (args[0] === "machine") value = { machines: [] };
+      else if (args[0] === "ls") value = { terminals: [row], machines: [] };
+      else if (args[0] === "get") value = row;
+      else { lifecycle.push(args); value = { key: "esc", outcome: "stopped" }; }
+      return { stdout: JSON.stringify(value), code: 0, stderr: "" };
+    },
+  };
+  const open = options => mount(options, [space], calls, store, host);
+  open().right("chat-target");
+  open(calls.pop().props).click("chat-action-stop");
+  const panel = open(calls.pop().props);
+  await panel.settle();
+  panel.click("tree-execute"); await panel.settle();
+  assert.deepEqual(lifecycle, []);
+  assert.match(panel.text.join(" "), /Incomplete/);
+});
+
+for (const action of ["force", "close"]) test(`mounted menu ${action} cancellation preserves focus and groups without lifecycle commands`, async () => {
+  const calls = [], lifecycle = [], store = new Map([["erik-conversations.v1.s",
+    [{ id: 1, name: "Keep group", members: ["target"], folded: false, tint: 0 }]]]);
+  const original = structuredClone([...store]);
+  const space = { id: "s", machine: null, active: true, tabs: [
+    { id: "current", active: true, status: "idle" }, { id: "target", status: "working" },
+  ] };
+  const row = { address: "t1", created_ms: 1, state: "live", status: { state: "working" } };
+  const host = {
+    panes: () => [{ pane: "p1", tab: "target", terminal: "t1" }],
+    terminals: () => [{ terminal: "t1", machine: "", created_ms: 1 }],
+    notify: () => {},
+    exec: async (_bin, args) => {
+      let value;
+      if (args[0] === "server") value = { core: { id: "fictional", name: "local" } };
+      else if (args[0] === "machine") value = { machines: [] };
+      else if (args[0] === "ls") value = { terminals: [row], machines: [] };
+      else { lifecycle.push(args); value = row; }
+      return { code: 0, stdout: JSON.stringify(value), stderr: "" };
+    },
+  };
+  const open = options => mount(options, [space], calls, store, host);
+  open().right("chat-target");
+  open(calls.pop().props).click(`chat-action-${action}`);
+  const options = calls.pop().props;
+  assert.equal(options.treeControl.target.tab, "target");
+  const panel = open(options);
+  await panel.settle();
+  assert.match(panel.text.join(" "), /No retained transcript guarantee/);
+  if (action === "close") assert.match(panel.text.join(" "), /whole clicked tab/);
+  panel.key("tree-control", "escape");
+  panel.click("tree-execute"); await panel.settle();
+  assert.deepEqual(lifecycle, []);
+  assert.deepEqual([...store], original);
+  assert.equal(space.tabs[0].active, true);
+});
+
 test("mounted menu Stop reaches visible-child descendants while preserving inactive unread/grouped chats", async () => {
   const calls = [], controls = [], store = new Map([["erik-conversations.v1.s",
     [{ id: 1, name: "Keep group", members: ["target"], folded: false, tint: 0 }]]]);

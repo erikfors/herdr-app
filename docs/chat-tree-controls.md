@@ -62,6 +62,10 @@ confirmation, cancellation and visible per-member survivor results.
 Mounted-menu integration preserves the reviewed unread/grouping behavior.
 The shipped guide describes distinct Stop, Force stop and confirmed whole-tab
 Close, with incomplete results rather than a silent fallback.
+Menu capture retains reported root creation timestamps, so a reused address
+after a core reset cannot replace that captured root during confirmation.
+Missing creation metadata is not claimed as an atomic core-generation guard;
+subsequent snapshots still pin qualified core/machine identities.
 
 `scripts\chat-tree-native.mjs <core.exe> <app.exe>` creates fresh sibling homes
 outside every Git ancestor, clears inherited `HC_*` routing, and removes its

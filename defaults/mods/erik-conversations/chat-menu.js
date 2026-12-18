@@ -1,13 +1,17 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { spaces, panes, machines, run, theme, openOverlay, closeOverlay } from "herdr";
+import { spaces, panes, machines, terminals, run, theme, openOverlay, closeOverlay } from "herdr";
 import { markUnread } from "./unread.js";
 import { openTreeControl } from "./tree-panel.js";
 
 export function openChatMenu(mod, space, tab, at) {
+  const roots = panes().filter(p => p.tab === tab.id && p.terminal).map(p => p.terminal);
+  const created = Object.fromEntries(terminals().filter(t => roots.includes(t.terminal)
+    && (t.machine ?? "") === (space.machine ?? "") && Number.isFinite(t.created_ms))
+    .map(t => [t.terminal, t.created_ms]));
   return openOverlay({ mod, kind: "popup", width: 236, at,
     props: { chatMenu: { machine: space.machine ?? null, space: space.id, tab: tab.id,
-      terminals: panes().filter(p => p.tab === tab.id).map(p => p.terminal).filter(Boolean) } } });
+      terminals: roots, ...(Object.keys(created).length ? { created } : {}) } } });
 }
 
 export class ChatMenu {

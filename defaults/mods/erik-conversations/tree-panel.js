@@ -11,7 +11,9 @@ export function openTreeControl(mod, action, target) {
 export function treeResultSummary(result) {
   return `${result.complete ? result.action === "close" ? "Closed observed" : "Stopped observed" : "Incomplete"} tree: ${result.members.length} members. `
     + `Survivors: ${result.survivors.join(", ") || "none"}. Unknown: ${result.unknown.join(", ") || "none"}. `
-    + `Failures: ${result.failures.map(f => f.address).join(", ") || "none"}. ${result.gaps.join(" ")}`;
+    + `Failures: ${result.failures.map(f => f.address).join(", ") || "none"}. `
+    + `Remaining panes: ${(result.remainingPanes ?? []).join(", ") || "none"}. `
+    + `Remaining tabs: ${(result.remainingTabs ?? []).join(", ") || "none"}. ${result.gaps.join(" ")}`;
 }
 
 export class ChatTreePanel {

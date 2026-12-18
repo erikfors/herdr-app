@@ -234,6 +234,8 @@ agent root when the tab has independent roots. Both cover every recursive
 core-reported descendant, including visible, hidden and outliving children;
 the displayed child count is not the destructive scope. Stop requests
 status-aware graceful interruption and never silently forces a survivor.
+Captured creation identities, when reported, reject reused root addresses
+between opening the menu and confirming an action.
 Force stop confirms destructive consequences: programs end, panes or the chat
 may disappear, and no retained visible transcript is guaranteed.
 Close confirms the whole clicked tab, all its independent roots and their

@@ -115,3 +115,19 @@ test("mounted Close confirms whole-tab active work and removes both root trees w
   assert.match(panel.text.join(" "), /Closed observed.*3/);
   assert.equal(rows[3].state, "live");
 });
+
+test("mounted Close names remaining structures instead of treating a queued root-tab close as success", async () => {
+  const calls = [];
+  const target = { machine: null, space: "s", tab: "root", terminals: [] };
+  const runtime = { snapshot: async () => ({
+    terminals: [], panes: [{ pane: "root-mod", tab: "root", mod: "fictional" }],
+    spaces: [{ id: "s", machine: null, tabs: [{ id: "root" }] }],
+    machines: [{ name: null, layout: "ready" }], identities: { $local: "fictional" }, gaps: [],
+  }), closeTab: async captured => { calls.push(captured.tab); return null; } };
+  const panel = mount("close", target, runtime);
+  await panel.settle(); panel.click("tree-execute"); await panel.settle();
+  assert.deepEqual(calls, ["root"]);
+  assert.equal(panel.reports[0].complete, false);
+  assert.match(panel.text.join(" "), /Remaining panes: root-mod/);
+  assert.match(panel.text.join(" "), /Remaining tabs: root/);
+});

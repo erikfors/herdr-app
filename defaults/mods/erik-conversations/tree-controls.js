@@ -105,7 +105,8 @@ export async function controlChatTree(action, target, options = {}, runtime = cr
   const owned = snapshot.panes.filter(p => p.tab === target.tab && p.terminal).map(p => p.terminal);
   const roots = new Set(action === "close" ? target.terminals : options.root ? [options.root] : []);
   if (!["stop", "force", "close"].includes(action) || action !== "close" && (!options.root || !target.terminals.includes(options.root))
-    || [...roots].some(a => !snapshot.terminals.some(t => t.address === a) || !owned.includes(a))
+    || [...roots].some(a => !snapshot.terminals.some(t => t.address === a) || !owned.includes(a)
+      || target.created?.[a] != null && target.created[a] !== snapshot.terminals.find(t => t.address === a)?.created_ms)
     || !space?.tabs.some(t => t.id === target.tab)
     || owned.some(a => !target.terminals.includes(a))
     || snapshot.machines.find(m => m.name === target.machine)?.layout !== "ready") {
@@ -251,8 +252,9 @@ export async function controlChatTree(action, target, options = {}, runtime = cr
       result.gaps.push(...(snapshot.gaps ?? []).filter(g => !result.gaps.includes(g)));
     }
   }
-  result.remainingPanes = snapshot.panes.filter(p => inScope.has(p.terminal)).map(p => p.pane);
-  result.remainingTabs = [...new Set(snapshot.panes.filter(p => inScope.has(p.terminal)).map(p => p.tab))];
+  const remainingPanes = snapshot.panes.filter(p => inScope.has(p.terminal) || action === "close" && p.tab === target.tab);
+  result.remainingPanes = remainingPanes.map(p => p.pane ?? p.id ?? p.terminal ?? "unknown");
+  result.remainingTabs = [...new Set(remainingPanes.map(p => p.tab))];
   if (action === "close") {
     expired();
     result.structuralComplete = result.remainingPanes.length === 0
