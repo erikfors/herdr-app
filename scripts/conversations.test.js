@@ -132,6 +132,38 @@ test("v1 presentation projects every supplied model and staged effort without ex
   assert.deepEqual(description, before);
 });
 
+test("v1 model restrictions stay visible but unavailable and ambiguous identities cannot be selected", async () => {
+  const description = v1ProfileDescription();
+  description.capabilities.models.models[1].available = false;
+  description.capabilities.models.models[1].restriction = "disabled";
+  description.capabilities.models.models.push({
+    id: "fictional-a", provider: "third", label: "Fictional A alternate", efforts: null,
+    available: true, restriction: "enabled",
+  });
+  const view = projectChatProfile(description);
+  assert.equal(view.model.options.length, 4);
+  assert.equal(view.model.options[0].disabled, false);
+  assert.equal(view.model.options[1].disabled, true);
+  assert.match(view.model.options[1].message, /ambiguous/i);
+  assert.equal(view.model.options[2].disabled, true);
+  assert.equal(view.model.options[2].message, "disabled");
+  assert.equal(view.model.options[3].disabled, true);
+  let descriptions = 0;
+  const calls = [];
+  const ui = mount(null, [{ id: "work", machine: "fictional", active: true, tabs: [] }], calls, new Map(), {
+    launchProfiles: profileFixture(),
+    settingsBinding: { describe: async () => { descriptions++; return view; } },
+    knownAgents: async () => [{ key: "copilot", installed: true }],
+    machines: () => [{ name: "fictional", layout: "ready" }],
+  });
+  ui.click("new-chat"); await ui.flush();
+  ui.click("chat-model"); await ui.flush();
+  assert.ok(ui.text.some(text => text.includes("Fictional B (second)") && text.includes("disabled")));
+  ui.click("chat-model-option-2"); await ui.flush();
+  assert.equal(descriptions, 1);
+  assert.deepEqual(calls, []);
+});
+
 test("chat setup dispatches once to its captured target and remembers only the exact native match", async () => {
   const calls = [], remembered = [], validations = [];
   const a = { id: "a", machine: null, active: true, folder: "/project",
