@@ -229,6 +229,43 @@ test("canonical controller preserves saved and staged Remember false while nativ
   assert.deepEqual(calls, []);
 });
 
+test("canonical editor owns accepted refreshes and filters changed or empty writable groups", async () => {
+  const f = canonicalProfileFixture(), bridge = createChatProfileBinding(f.service), owners = new Set(), calls = [];
+  const binding = { ...bridge, describe: (...args) => { owners.add(args[2]); return bridge.describe(...args); } };
+  const host = { launchProfiles: binding, settingsBinding: binding,
+    knownAgents: async () => [{ key: "copilot", installed: true }] };
+  const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, f.store, host);
+  ui.click("new-chat"); await ui.settle();
+  ui.click("chat-advanced-settings");
+  const editor = ui.openOverlay();
+  await editor.click("advanced-save");
+  assert.equal(f.writes, 0);
+  await editor.settle();
+  assert.equal(owners.size, 2);
+  editor.click("advanced-agent"); await editor.settle();
+  editor.click("advanced-agent-option-1"); await editor.settle();
+  await editor.click("advanced-save"); await editor.settle();
+  assert.ok(editor.text.includes("Project defaults saved. Cancel will not undo this save."));
+  assert.equal((await f.service.describeLaunchProfile({ machine: null, workspace: "s" })).value.target.preset, "shell");
+  editor.click("advanced-apply"); await ui.settle();
+  assert.ok(ui.text.includes("Agent: Terminal"));
+  assert.ok(!calls.some(call => Array.isArray(call) && call[0] === "tab.new"));
+
+  const empty = canonicalProfileFixture(), base = createChatProfileBinding(empty.service);
+  let saves = 0;
+  const noFields = { ...base,
+    describe: async (...args) => ({ ...await base.describe(...args), defaults: { state: "ready", fields: [] } }),
+    saveProjectDefaults: (...args) => { saves++; return base.saveProjectDefaults(...args); },
+  };
+  const disabled = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], [], empty.store,
+    { ...host, launchProfiles: noFields, settingsBinding: noFields });
+  disabled.click("new-chat"); await disabled.settle(); disabled.click("chat-advanced-settings");
+  const readOnly = disabled.openOverlay(); await readOnly.settle();
+  await readOnly.click("advanced-save"); await readOnly.settle();
+  assert.equal(saves, 0);
+  assert.equal(empty.writes, 0);
+});
+
 test("canonical bridge prepares ordered exact RAM proof and remembers only through its creating service", async () => {
   const f = canonicalProfileFixture("bridge-orders");
   const first = createChatProfileBinding(f.service), second = createChatProfileBinding(f.service);
