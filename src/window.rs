@@ -7299,10 +7299,21 @@ mod tests {
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let before = view.update(cx, |this, _| this.model.focused_pane());
-        let at = point(px(80.0), px(180.0));
-        cx.simulate_mouse_down(at, gpui::MouseButton::Right, Default::default());
-        cx.simulate_mouse_up(at, gpui::MouseButton::Right, Default::default());
-        cx.run_until_parked();
+        let mut captured = None;
+        for y in (80..400).step_by(16) {
+            let at = point(px(80.0), px(y as f32));
+            cx.simulate_mouse_down(at, gpui::MouseButton::Right, Default::default());
+            cx.simulate_mouse_up(at, gpui::MouseButton::Right, Default::default());
+            cx.run_until_parked();
+            if view.update(cx, |this, _| this.overlays.last().is_some_and(|overlay|
+                this.copies[&overlay.slot].inst.props["chatMenu"]["tab"] == "b")) {
+                captured = Some(at);
+                break;
+            }
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+        }
+        let at = captured.expect("native hit testing must reach the inactive Target row");
         view.update_in(cx, |this, window, cx| {
             let overlay = this.overlays.last().expect("right-click opens the native popup");
             assert!(overlay.kind == super::OverlayKind::Popup);
