@@ -3,10 +3,10 @@ import { workspaceLaunchFolder } from "./workspace-actions.js";
 import { createLaunchProfileHost } from "./launch-profile-host.js";
 import { createStoredLaunchProfileService } from "./stored-profile-service.js";
 
-export function createNativeLaunchProfileService() {
+export function createNativeLaunchProfileService({ verifyNativeCreation } = {}) {
   return createStoredLaunchProfileService({ ...createLaunchProfileHost({
     spaces, machines, panes, knownAgents, exec, workspaceLaunchFolder,
-  }), shared, setShared });
+  }), shared, setShared, verifyNativeCreation });
 }
 
 const service = createNativeLaunchProfileService();

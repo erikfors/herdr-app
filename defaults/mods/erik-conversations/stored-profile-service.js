@@ -66,11 +66,13 @@ export function createStoredLaunchProfileService(host) {
     if (!checked.ok) return checked;
     return store.setRemember(description.target, rememberModel, expectedRevisions);
   }
-  function recordSuccessfulProfileLaunch({ snapshot, native }) {
+  async function recordSuccessfulProfileLaunch({ snapshot, native }) {
     if (!snapshots.has(snapshot) || native?.source !== "native-reconciliation" ||
         native.status !== "created" || native.attemptId !== snapshot.attemptId ||
         native.machine !== snapshot.target.machine || native.workspace !== snapshot.target.workspace ||
         !identity(native.tabId))
+      return profileFailure("invalid-success", "native");
+    if (!host.verifyNativeCreation || await host.verifyNativeCreation(snapshot, native) !== true)
       return profileFailure("invalid-success", "native");
     return store.recordSuccess(snapshot, native);
   }

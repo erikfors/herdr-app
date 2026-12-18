@@ -173,7 +173,13 @@ is the non-GUI test seam: real exported operations with external discovery and
   `{source:"native-reconciliation",status:"created",attemptId,machine,workspace,tabId}`.
   #22 must construct it only after positively correlating actual native creation;
   passing guessed focus/title/dispatch IDs with this shape is not proof.
-  The service matches its attempt and target. Native tab identity is opaque.
+  Supply #22's independent `verifyNativeCreation(snapshot,native)` adapter to
+  `createNativeLaunchProfileService`; it must return true only for the native
+  owner's positively reconciled identity. Missing/negative verification fails
+  closed, even for a matching-looking receipt. The service also matches its
+  attempt and target. Native tab identity is opaque. The default singleton
+  cannot record until a consumer supplies this native-owned verification via
+  its service factory; no correlation is fabricated here.
   Results distinguish `duplicate` from `recorded`, and report each category as
   `recorded`, `stale`, `out-of-order` or `unsupported`. A recording failure is
   `write-failed`; retrying storage never launches another chat.
