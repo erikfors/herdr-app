@@ -84,12 +84,12 @@ function profileFixture(remembered = []) {
   };
 }
 
-function canonicalProfileFixture() {
+function canonicalProfileFixture(workspace = "s") {
   const store = new Map(), prepared = [], verified = [];
   let writes = 0;
-  const captured = { context: { machine: null, workspaceId: "s" }, source: null, name: "Fictional" };
+  const captured = { context: { machine: null, workspaceId: workspace }, source: null, name: "Fictional" };
   const host = {
-    captureTarget: request => ({ machine: null, workspace: "s", sourceTab: null, sourcePane: null,
+    captureTarget: request => ({ machine: null, workspace, sourceTab: null, sourcePane: null,
       folder: "/fictional-transient", ...request }),
     readRuntime: async target => ({ installed: true, identity: target.preset, revision: "fictional-1",
       argv: target.preset === "shell" ? [] : [`fictional-${target.preset}`],
@@ -116,7 +116,7 @@ function canonicalProfileFixture() {
     if (result.ok) prepared.push(result.value);
     return result;
   } };
-  return { service, store, captured, prepared, verified, get writes() { return writes; } };
+  return { service, host, store, captured, prepared, verified, get writes() { return writes; } };
 }
 
 test("canonical bridge inherits saved Agent and Remember false without writing or exposing launch context", async () => {
@@ -135,6 +135,51 @@ test("canonical bridge inherits saved Agent and Remember false without writing o
   assert.deepEqual(view.defaults.fields, ["agent"]);
   assert.ok(!JSON.stringify(view).includes("fictional-transient"));
   assert.equal(f.writes, writes);
+});
+
+test("canonical bridge prepares ordered exact RAM proof and remembers only through its creating service", async () => {
+  const f = canonicalProfileFixture("bridge-orders");
+  const first = createChatProfileBinding(f.service), second = createChatProfileBinding(f.service);
+  const ownerA = {}, ownerB = {};
+  const view = await first.describe(f.captured, {}, ownerA);
+  await second.describe(f.captured, {}, ownerB);
+  const connections = { mcp: { enabled: ["opaque-a"], disabled: [] }, builtins: null,
+    plugins: { enabled: [], disabled: [] } };
+  const edits = { model: view.model.options[1].id, reasoning: "high", autopilot: null,
+    rememberModel: false, connections };
+  const [a, b] = await Promise.all([
+    first.prepareLaunch(f.captured, edits, ownerA), second.prepareLaunch(f.captured, {}, ownerB),
+  ]);
+  assert.equal(a.ok, true);
+  assert.equal(b.ok, true);
+  assert.deepEqual([a.value.snapshot.order, b.value.snapshot.order], [2, 3]);
+  assert.notEqual(a.value.snapshot.attemptId, b.value.snapshot.attemptId);
+  assert.strictEqual(a.value, f.prepared[0]);
+  assert.equal(a.value.native.folder, "/fictional-transient");
+  assert.deepEqual(a.value.snapshot.intent.model, { id: "fictional-model", provider: null });
+  assert.equal(a.value.snapshot.intent.reasoning, "high");
+  assert.equal(a.value.snapshot.intent.autopilot, null);
+  assert.equal(a.value.snapshot.rememberModel, false);
+  assert.equal(f.writes, 0);
+  const proof = { adapter: first, snapshot: a.value.snapshot };
+  const native = { source: "native-reconciliation", status: "created",
+    attemptId: proof.snapshot.attemptId, machine: null, workspace: "bridge-orders", tabId: "native-a" };
+  const replacement = createChatProfileBinding(createStoredLaunchProfileService(f.host));
+  assert.equal((await replacement.recordSuccessfulProfileLaunch({ snapshot: proof.snapshot, native })).code, "invalid-success");
+  const recorded = await proof.adapter.recordSuccessfulProfileLaunch({ snapshot: proof.snapshot, native });
+  assert.equal(recorded.ok, true);
+  assert.strictEqual(f.verified[0].snapshot, proof.snapshot);
+  const writes = f.writes;
+  assert.equal((await proof.adapter.recordSuccessfulProfileLaunch({ snapshot: proof.snapshot, native })).value.status, "duplicate");
+  assert.equal(f.writes, writes);
+  const next = await f.service.describeLaunchProfile({ machine: null, workspace: "bridge-orders" });
+  assert.equal(next.value.state.rememberModel, false);
+  assert.equal(next.value.draft.model, null);
+  assert.deepEqual(next.value.draft.connections.mcp.enabled, ["opaque-a"]);
+  const lost = await replacement.recordSuccessfulProfileLaunch({ snapshot: structuredClone(proof.snapshot), native });
+  assert.equal(lost.code, "invalid-success");
+  assert.equal(f.writes, writes);
+  assert.ok(!JSON.stringify([...f.store.values()]).includes("fictional-transient"));
 });
 
 // Fictional fields follow docs/launch-profiles.md at producer a2d33bd.
