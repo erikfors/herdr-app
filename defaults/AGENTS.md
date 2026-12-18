@@ -245,6 +245,8 @@ Only the confirmed root tab may receive an explicit tab close if still present.
 Cancellation before execution sends no lifecycle command. Results name stopped
 members, survivors, failures, unknowns and remaining panes/tabs; offline,
 unsupported, timed-out or unverified cleanup stays incomplete, not “closed.”
+New unproven terminal membership during cleanup also stays incomplete; no
+additional root is guessed into the destructive scope.
 Click the disclosure arrow to the left of the live child count, or the count
 itself, to expand or fold children without selecting the parent. Chats with
 no children have no disclosure control.

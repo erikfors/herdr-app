@@ -215,19 +215,38 @@ export async function controlChatTree(action, target, options = {}, runtime = cr
   result.observedAt = now();
   result.complete = result.observedComplete && result.gaps.length === 0 && result.failures.length === 0;
   const inScope = new Set(ledger.keys());
+  const knownBeforeStructure = new Set(snapshot.terminals.map(t => t.address));
   if (action === "close" && result.complete) {
     let queued = false;
     for (let poll = 0; poll < 20 && !expired(); poll++) {
-      const hasTab = snapshot.spaces.some(s => s.id === target.space && (s.machine ?? null) === target.machine
-        && s.tabs.some(t => t.id === target.tab));
-      const left = snapshot.panes.filter(p => inScope.has(p.terminal));
-      if (!hasTab && !left.length) break;
       const key = target.machine ?? "$local";
       if (snapshot.machines.find(m => m.name === target.machine)?.layout !== "ready"
         || snapshot.identities[key] !== identities[key]) {
         result.gaps.push("Machine identity/connection changed during cleanup.");
         break;
       }
+      if (duplicate()) break;
+      const before = ledger.size;
+      for (const row of snapshot.terminals) if (ledger.has(row.parent) && !ledger.has(row.address)) add(row.address);
+      if (ledger.size !== before) {
+        result.members = [...ledger.values()];
+        result.unknown = result.members.filter(m => m.outcome === "unknown").map(m => m.address);
+        for (const member of result.members) inScope.add(member.address);
+        result.observedComplete = false;
+        result.gaps.push("New descendants appeared during structural reconciliation; tree is incomplete.");
+        break;
+      }
+      const unattributed = snapshot.terminals.filter(t => !knownBeforeStructure.has(t.address) && !ledger.has(t.address));
+      if (unattributed.length) {
+        result.unknown.push(...unattributed.map(t => t.address));
+        result.observedComplete = false;
+        result.gaps.push("New terminal membership cannot be proved during structural reconciliation; no extra tree was controlled.");
+        break;
+      }
+      const hasTab = snapshot.spaces.some(s => s.id === target.space && (s.machine ?? null) === target.machine
+        && s.tabs.some(t => t.id === target.tab));
+      const left = snapshot.panes.filter(p => inScope.has(p.terminal));
+      if (!hasTab && !left.length) break;
       const rootPanes = snapshot.panes.filter(p => p.tab === target.tab);
       if (rootPanes.some(p => p.terminal && !inScope.has(p.terminal))) {
         result.gaps.push("New root appeared during structural reconciliation; root tab left open.");

@@ -38,6 +38,8 @@ No descendant `pane.close` or `tab.close` is issued. Once terminal cleanup has
 left only mod panes in the **confirmed whole root tab**, the existing explicit
 `tab.close {id,confirmed:true}` may remove that entire authorized tab.
 Its queued acknowledgement is not success: the adapter observes disappearance.
+The confirmed mod-only residual root tab also passed the real native
+`tab.close` command boundary and persisted removal without losing mixed peers.
 New root membership, unavailable layouts, remaining scoped panes/tabs and
 unsupported root-close operations remain incomplete. No new core/API is needed
 for the demonstrated automatic-cleanup path.
@@ -47,11 +49,15 @@ ancestors, unresolved parent aliases, offline cores, unsupported responses,
 deadline exhaustion and indefinitely spawning descendants remain incomplete.
 There is no historical-ancestry query demonstrated for removed ancestors.
 Even successful observed controls are not a guarantee against future work.
+Post-close descendants, changed machine identity/connection, and newly observed
+terminals with unproven membership remain incomplete. Unattributed new roots
+are never guessed into a destructive tree; this can conservatively report
+incomplete when an unrelated terminal is created during structural cleanup.
 
 ## Verification
 
 Focused behavior tests:
-`node --test scripts\chat-tree-controls.test.js scripts\chat-tree-panel.test.js`.
+`node --test scripts\conversations.test.js scripts\chat-tree-controls.test.js scripts\chat-tree-panel.test.js`.
 They use fictional snapshots and exercise cancellation, deep/outliving trees,
 machine identity changes, graceful survivors, reconciliation and capability
 gates. The installed core's built-in schema was inspected: InterruptResult's
@@ -83,6 +89,8 @@ roots and their recursive descendants (five members), removed the root tab
 and visible child pane through the native app, persisted that layout, and
 retained the unrelated terminal/mod panes. The previous broad Close gate is
 superseded by this observed path.
+The complete production Conversations mod also passed native app checking,
+including menu/main glue, unread and grouping imports.
 Use only fresh, muted app/core homes outside Git, clear inherited `HC_*`
-routing, and never control live user sessions. This adapter checkpoint is
-not completed acceptance for #29.
+routing, and never control live user sessions. This candidate awaits the
+coordinator's combined suite and independent acceptance review for #29.

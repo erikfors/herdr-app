@@ -299,3 +299,32 @@ test("Close queues only its confirmed whole root tab after terminal cleanup and 
   assert.equal(result.structuralComplete, true);
   assert.equal(rows[1].state, "live");
 });
+
+test("Close remains incomplete when a hidden descendant or disconnection appears after the queued root-tab close", async () => {
+  const { controlChatTree } = adapter();
+  for (const change of ["late-child", "unattributed-root", "offline"]) {
+    const rows = [{ address: "t1", state: "live" }];
+    const f = fixture(rows);
+    let closed = false;
+    const initial = f.runtime.snapshot;
+    f.runtime.snapshot = async () => {
+      const s = await initial();
+      s.panes = closed ? [] : rows[0].state === "live" ? [s.panes[0]] : [{ pane: "root-mod", tab: "t", mod: "fictional" }];
+      s.spaces[0].tabs = closed ? [] : [{ id: "t" }];
+      if (closed && change === "offline") s.machines[0].layout = "unavailable";
+      return s;
+    };
+    f.runtime.closeTab = async () => {
+      closed = true;
+      if (change === "late-child") rows.push({ address: "late", parent: "t1", state: "live", die_with_parent: false });
+      if (change === "unattributed-root") rows.push({ address: "unattributed", parent: null, state: "finished" },
+        { address: "unattributed-child", parent: "unattributed", state: "live", die_with_parent: false });
+    };
+    const result = await controlChatTree("close", f.target, { confirmed: true }, f.runtime);
+    assert.equal(result.complete, false, change);
+    assert.deepEqual(f.calls.filter(c => c[0] === "kill"), [["kill", "t1"]]);
+    if (change === "late-child") assert.deepEqual(result.unknown, ["late"]);
+    else if (change === "unattributed-root") assert.deepEqual(result.unknown, ["unattributed", "unattributed-child"]);
+    else assert.match(result.gaps.join(" "), /identity\/connection changed/);
+  }
+});

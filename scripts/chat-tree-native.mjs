@@ -260,7 +260,7 @@ export default class extends View { render() { return div().child("Fictional tre
   cpSync(join(repo, "defaults", "mods", "erik-conversations"), "conversations-mod", { recursive: true });
   invoke(app, ["check", join(home, "conversations-mod")], 30000);
   console.log(JSON.stringify({ stopped: stopped.members.length, forced: forced.members.length,
-    closed: close.members.length, unrelatedPreserved: true, nativeModCheck: true,
+    closed: close.members.length, unrelatedPreserved: true, nativeModCheck: true, productionConversationsModCheck: true,
     structuralAppProof: layoutProof ? "verified" : "not requested" }));
 } catch (error) {
   console.error(`Isolated tree proof failed: ${error.message}`);
