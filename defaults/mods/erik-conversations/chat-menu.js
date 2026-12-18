@@ -3,14 +3,17 @@ import { h_flex, v_flex } from "gpui-base";
 import { spaces, panes, machines, terminals, run, theme, openOverlay, closeOverlay } from "herdr";
 import { markUnread } from "./unread.js";
 import { openTreeControl } from "./tree-panel.js";
+import { captureChatProfile, chatProfileUnavailable, openChatMcp } from "./chat-mcp.js";
 
 export function openChatMenu(mod, space, tab, at) {
   const roots = panes().filter(p => p.tab === tab.id && p.terminal).map(p => p.terminal);
   const created = Object.fromEntries(terminals().filter(t => roots.includes(t.address ?? t.terminal)
     && Number.isFinite(t.created_ms)).map(t => [t.address ?? t.terminal, t.created_ms]));
+  const target = { machine: space.machine ?? null, space: space.id, tab: tab.id,
+    terminals: roots, ...(Object.keys(created).length ? { created } : {}) };
+  target.profile = captureChatProfile(target);
   return openOverlay({ mod, kind: "popup", width: 236, at,
-    props: { chatMenu: { machine: space.machine ?? null, space: space.id, tab: tab.id,
-      terminals: roots, ...(Object.keys(created).length ? { created } : {}) } } });
+    props: { chatMenu: target } });
 }
 
 export class ChatMenu {
@@ -39,6 +42,7 @@ export class ChatMenu {
     const rooted = current.some(p => target.terminals.includes(p.terminal))
       && current.every(p => target.terminals.includes(p.terminal));
     const controlReason = reason?.replace("rename", "control") ?? (!rooted ? "Captured agent root no longer available." : null);
+    const profileReason = chatProfileUnavailable(target);
     return [
       { id: "rename", label: "Rename", enabled: exists && ready, reason,
         action: () => run("tab.rename", { id: target.tab }) },
@@ -52,6 +56,8 @@ export class ChatMenu {
       ...(exists && ready && this.report().state(tab) === "idle" ? [
         { id: "unread", label: "Mark unread", enabled: true, action: () => markUnread(space, tab) },
       ] : []),
+      { id: "mcp", label: "MCP controls...", enabled: !profileReason, reason: profileReason,
+        action: () => openChatMcp(this.mod, target) },
       { id: "stop", label: "Stop...", enabled: exists && ready && rooted, reason: controlReason,
         action: () => openTreeControl(this.mod, "stop", target) },
       { id: "force", label: "Force stop...", enabled: exists && ready && rooted, reason: controlReason,

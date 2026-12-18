@@ -4,6 +4,7 @@ import { props, spaces, panes, machines, agents, terminals, theme, run, notify, 
 import { WorkspacePanel, workspaceHidden, workspaceRoot, workspaceLaunchFolder, reconcileWorkspaceLaunches, openWorkspacePanel, setWorkspaceHidden } from "./workspace-actions.js";
 import { ChatMenu, openChatMenu } from "./chat-menu.js";
 import { ChatTreePanel, treeResultSummary } from "./tree-panel.js";
+import { ChatMcpPanel } from "./chat-mcp.js";
 import { isUnread, openUnreadChat, reconcileUnread } from "./unread.js";
 
 const workspaceMod = { mod: "erik-conversations" };
@@ -319,6 +320,10 @@ export default class Conversations extends View {
   init(_props, cx) {
     this.expanded = new Set();
     const p = props();
+    if (p?.chatMcp) {
+      this.mcpPanel = new ChatMcpPanel(p, cx);
+      return;
+    }
     if (p?.treeControl) {
       this.treePanel = new ChatTreePanel(p, cx, result => notify({
         title: result.action === "close" ? "Chat tree close result" : "Agent tree stop result",
@@ -341,7 +346,7 @@ export default class Conversations extends View {
     }
   }
 
-  close() { this.closed = true; this.workspacePanel?.close(); this.chatMenu?.close(); this.treePanel?.close(); }
+  close() { this.closed = true; this.workspacePanel?.close(); this.chatMenu?.close(); this.treePanel?.close(); this.mcpPanel?.close(); }
 
   availableShortcuts(space, cx) {
     return cx.spawn(async cx => {
@@ -464,6 +469,7 @@ export default class Conversations extends View {
   }
 
   render(cx) {
+    if (this.mcpPanel) return this.mcpPanel.render(cx);
     if (this.treePanel) return this.treePanel.render(cx);
     if (this.chatMenu) return this.chatMenu.render(cx);
     if (this.workspacePanel) return this.workspacePanel.render(cx);

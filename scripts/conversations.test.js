@@ -1011,7 +1011,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     ...overrides,
   };
   if (mod === "erik-conversations") {
-    for (const file of ["workspace-actions.js", "unread.js", "tree-controls.js", "tree-panel.js", "chat-menu.js"]) {
+    for (const file of ["workspace-actions.js", "unread.js", "tree-controls.js", "tree-panel.js", "chat-mcp.js", "chat-menu.js"]) {
       const module = read(`mods/erik-conversations/${file}`);
       const names = [...module.matchAll(/^export (?:async )?(?:const|function|class) (\w+)/gm)].map(m => m[1]);
       const src = module.replace(/^import .*;$/gm, "").replace(/^export /gm, "") + `\nreturn { ${names.join(", ")} };`;

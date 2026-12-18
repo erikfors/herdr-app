@@ -237,6 +237,12 @@ Grouped shortcut chats have no second automatic agent Tab. Names, membership
 and folds survive reload; Edit chat can move any chat to another group or
 Standalone. Cancelled, stale or disconnected grouping leaves sessions and
 groups unchanged.
+MCP controls use the clicked chat's captured native preset or exact shortcut
+binding, never its title or current focus. Configured MCP/plugin metadata is
+not current-session effective state or connectivity: both remain unknown.
+Live changes and plugin actions are unavailable. Future-launch drafts are
+transient validation only: not saved, applied, or retained for the next launch.
+Missing identity or disconnected/stale targets require reopening the menu.
 Mark unread is available only for a connected, authoritatively idle chat.
 Its screen-local reminder survives reload, output, runtime changes, folding,
 right-click and automatic focus/restoration. Only clicking that chat's body
