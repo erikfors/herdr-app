@@ -1,6 +1,7 @@
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { spaces, panes, machines, knownAgents, run, theme, shared, setShared, focused } from "herdr";
 import { workspaceLaunchFolder, validateWorkspaceFolder } from "./workspace-actions.js";
+import { configureChatSettings, chatSettingsBinding, ChatSettingsDraft, settingsButton, settingsChoice, connectionSummary, openChatSettings } from "./chat-settings.js";
 
 let profileAdapter = null;
 let advancedSettingsOpener = null;
@@ -9,6 +10,7 @@ let advancedSettingsOpener = null;
 export function configureChatLauncher(adapter, options = {}) {
   profileAdapter = adapter;
   advancedSettingsOpener = typeof options.openAdvancedSettings === "function" ? options.openAdvancedSettings : null;
+  configureChatSettings(options.settingsBinding);
 }
 export function hasLaunchProfileAdapter() { return profileAdapter !== null; }
 
@@ -134,12 +136,15 @@ export class ChatLauncher {
     this.title = InputState.new({ value: "", placeholder: "Optional chat title" });
     this.agentKey = "copilot";
     this.rememberModel = true;
+    const binding = chatSettingsBinding();
+    if (binding) this.settings = new ChatSettingsDraft(this.captured, binding);
     this.state = "loading";
     this.choices = [];
     this.title.on("submit", (_e, cx) => this.submit(cx));
     cx.spawn(async cx => {
       try {
         this.choices = await knownAgents({ on: this.context.machine });
+        if (this.settings) await this.settings.refresh();
         if (this.adapter) {
           this.description = profileDescription(await this.adapter.describeLaunchProfile(this.context, {}));
           this.agentKey = this.description.effective.agentKey;
@@ -159,6 +164,7 @@ export class ChatLauncher {
   close() {
     this.closed = true;
     this.title.release();
+    this.settings?.close();
   }
 
   target() {
@@ -172,6 +178,20 @@ export class ChatLauncher {
 
   openAdvanced(cx) {
     if (this.closed || this.state !== "editing" || this.openingAdvanced) return;
+    if (this.settings && !this.settings.loading && this.settings.view) {
+      return openChatSettings(this.settings, captureChatLaunchContext, draft => {
+        if (this.closed || this.state !== "editing") return;
+        this.captured = draft.captured;
+        this.context = this.captured.context;
+        this.source = this.captured.source;
+        this.workspaceName = this.captured.name;
+        this.settings.edits = copy(draft.edits);
+        this.settings.view = copy(draft.view);
+        this.settings.captured = this.captured;
+        this.rememberModel = draft.edits.rememberModel;
+        cx.notify();
+      });
+    }
     if (!this.advancedSettingsOpener) {
       this.error = "Advanced settings unavailable: the separate editor is not connected.";
       cx.notify();
@@ -196,6 +216,7 @@ export class ChatLauncher {
     const key = this.agentKey, rememberModel = this.rememberModel;
     return cx.spawn(async cx => {
       try {
+        if (this.settings) throw new Error("Settings launch integration pending. No chat was started.");
         this.target();
         const pending = pendingLaunch(this.context);
         if (pending && ["pending", "created"].includes(pending.status))
@@ -254,6 +275,7 @@ export class ChatLauncher {
 
   render(cx) {
     const t = theme();
+    if (this.settings) return this.renderSettings(cx);
     const agent = this.choices.find(choice => choice.key === this.agentKey);
     const form = v_flex().flex_none().p(10).gap(7).rounded(8).bg(t.background)
       .child("Title (optional)")
@@ -286,5 +308,38 @@ export class ChatLauncher {
         .child(h_flex().items_center().gap(8)
           .child(button("chat-cancel", "Cancel", () => { this.close(); cx.notify(); }))
           .child(button("chat-submit", "Start chat", () => this.submit(cx)))));
+  }
+
+  renderSettings(cx) {
+    const t = theme(), draft = this.settings, view = draft.view;
+    const editing = this.state === "editing" && !draft.loading;
+    const form = v_flex().id("chat-setup").flex_none().max_w(440).p(8).gap(5).rounded(6)
+      .bg(t.background).text_color(t.foreground).text_size(13).overflow_y_scrollbar()
+      .child("Title (optional)").child(Input.new(this.title).h(34))
+      .child(h_flex().justify_between().gap(8)
+        .child(`Agent: ${view?.agent?.label ?? this.choices.find(a => a.key === this.agentKey)?.name ?? this.agentKey}`)
+        .child(`Project: ${this.workspaceName}`))
+      .child(h_flex().flex_wrap().gap(5)
+        .child(settingsChoice(draft, "chat-model", "Model", editing ? view?.model : null,
+          draft.edits.model ?? view?.model?.value, value => draft.change("model", value, cx), cx))
+        .child(settingsChoice(draft, "chat-reasoning", "Reasoning", editing ? view?.reasoning : null,
+          draft.edits.reasoning ?? view?.reasoning?.value, value => draft.change("reasoning", value, cx), cx))
+        .child(settingsButton("chat-remember-model", `${this.rememberModel ? "☑" : "☐"} Remember model`, () => {
+          this.rememberModel = !this.rememberModel;
+          draft.edits.rememberModel = this.rememberModel; cx.notify();
+        }, cx, editing).tooltip("Model and reasoning only. Connections remember independently after confirmed creation.")))
+      .child(h_flex().flex_wrap().gap(5)
+        .child(connectionSummary("mcp", view?.connections?.mcp, cx))
+        .child(connectionSummary("plugins", view?.connections?.plugins, cx)));
+    for (const category of Object.values(view?.connections ?? {}))
+      if (category.message) form.child(category.message);
+    for (const warning of view?.warnings ?? []) form.child(warning);
+    if (draft.error || this.error) form.child(draft.error ?? this.error);
+    if (draft.loading) form.child("Checking setup…");
+    form.child("Settings launch integration pending. No chat was started.");
+    return form.child(h_flex().flex_wrap().gap(5).justify_between()
+      .child(settingsButton("chat-advanced-settings", "Advanced settings", () => this.openAdvanced(cx), cx, editing))
+      .child(settingsButton("chat-cancel", "Cancel", () => { this.close(); cx.notify(); }, cx))
+      .child(settingsButton("chat-submit", "Start chat", () => this.submit(cx), cx, editing)));
   }
 }
