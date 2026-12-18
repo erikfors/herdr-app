@@ -156,27 +156,25 @@ report("working"); setInterval(() => {}, 1000);`);
   for (const address of [root, visible, hidden, outliving]) assert.equal(hc(["get", address]).state, "finished");
   assert.equal(hc(["get", unrelated]).state, "live");
   if (layoutProof) {
-    const observe = async predicate => {
-      let value;
-      for (let i = 0; i < 15; i++) {
-        value = (await rpc.call("doc.get", { name: "herdr-app" })).value;
-        if (predicate(value)) return value;
-        await new Promise(r => setTimeout(r, 100));
-      }
-      assert.fail(`Native automatic-cleanup condition did not settle: ${JSON.stringify(value)}`);
-    };
+    const observer = process.argv[process.argv.indexOf("--layout-proof") + 1];
+    assert.ok(observer && existsSync(observer), "Layout proof requires the freshly built native observer test executable.");
     const nodes = value => {
       const result = [];
       const walk = node => { if (!node) return; result.push(node); for (const child of node.children ?? []) walk(child); };
       for (const space of value?.spaces ?? []) for (const tab of space.tabs) walk(tab.root);
       return result;
     };
-    let cleaned = await observe(value => !nodes(value).some(n => n.content?.terminal === root || n.content?.terminal === visible));
+    const closedAppLayout = (await rpc.call("doc.get", { name: "herdr-app" })).value;
+    assert.ok(nodes(closedAppLayout).some(n => n.content?.terminal === root), "Core keeps the document; app reconciles it on reopen.");
+    hc(["kill", independent]);
+    Object.assign(env, { HERDR_TREE_NATIVE_CORE: core, HERDR_TREE_UNRELATED: unrelated,
+      HERDR_TEST_WINDOW: "native_tree_close_observer" });
+    invoke(observer, ["--exact", "window::tests::native_tree_close_observer", "--nocapture", "--test-threads=1"], 30000);
+    const cleaned = (await rpc.call("doc.get", { name: "herdr-app" })).value;
+    assert.ok(!nodes(cleaned).some(n => n.content?.terminal === root || n.content?.terminal === visible));
     assert.ok(nodes(cleaned).some(n => n.id === "fictional-p3" && n.content?.terminal === unrelated));
     assert.ok(nodes(cleaned).some(n => n.id === "fictional-mod" && n.content?.mod === "fictional-readonly"));
-    assert.ok(nodes(cleaned).some(n => n.content?.terminal === independent));
-    hc(["kill", independent]);
-    cleaned = await observe(value => !value.spaces.some(s => s.tabs.some(t => t.id === "fictional-root")));
+    assert.ok(!cleaned.spaces.some(s => s.tabs.some(t => t.id === "fictional-root")));
     assert.ok(cleaned.spaces.some(s => s.tabs.some(t => t.id === "fictional-mixed")));
     console.log(JSON.stringify({ nativeAutomaticPaneCleanup: true, rootTabRemoved: true,
       mixedTerminalPreserved: true, mixedModPreserved: true, appWasClosed: true }));

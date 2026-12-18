@@ -7255,6 +7255,8 @@ mod tests {
         assert_eq!(restored.terminal_menu.as_deref(), Some("personal-menu"));
     }
 
+    include!("window/tree_control_tests.rs");
+
     fn validate_chat_menu_fixture_home(home: &std::path::Path) {
         assert!(home.is_absolute(), "the fictional app home must be absolute");
         assert!(home.file_name().unwrap().to_str().unwrap().starts_with("herdr-menu-26-fictional-"));
