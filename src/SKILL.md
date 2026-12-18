@@ -18,6 +18,10 @@ Draft setup is title-first with read-only agent/project and no working-folder
 controls. Remember is model-only (including dependent reasoning); connection
 remembrance is independent. Real catalogs, revised profile semantics and the
 separate Advanced settings editor remain gated; legacy launches are unchanged.
+Draft launch snapshots and their original service stay in RAM, not the pending
+ledger. Proof-losing reloads may confirm native creation, but warn that both
+remembrance categories were skipped and staged preferences were not applied;
+they never reprepare or redispatch.
 Use `space.select` and `tab.select` to show existing sessions; `layout.switch`
 with `name` set to `main` restores the stock view.
 
