@@ -45,12 +45,14 @@ function validRecord(record) {
       if (entry.rememberModel !== undefined && typeof entry.rememberModel !== "boolean") return false;
       for (const key of ["modelOrder", "connectionOrder"])
         if (entry[key] !== undefined && !natural(entry[key])) return false;
-      if (entry.modelSeed && (!keysOnly(entry.modelSeed, ["defaults", "intent"]) ||
-          !natural(entry.modelSeed.defaults) || !keysOnly(entry.modelSeed.intent, modelFields) ||
+      if (entry.modelSeed !== undefined && (!keysOnly(entry.modelSeed, ["defaults", "intent"]) ||
+          !natural(entry.modelSeed.defaults) || entry.modelSeed.defaults > record.revision ||
+          !keysOnly(entry.modelSeed.intent, modelFields) ||
           !model(entry.modelSeed.intent.model) ||
           !(entry.modelSeed.intent.reasoning === null || text(entry.modelSeed.intent.reasoning)))) return false;
-      if (entry.connectionSeed && (!keysOnly(entry.connectionSeed, ["defaults", "intent"]) ||
-          !natural(entry.connectionSeed.defaults) || !connections(entry.connectionSeed.intent))) return false;
+      if (entry.connectionSeed !== undefined && (!keysOnly(entry.connectionSeed, ["defaults", "intent"]) ||
+          !natural(entry.connectionSeed.defaults) || entry.connectionSeed.defaults > record.revision ||
+          !connections(entry.connectionSeed.intent))) return false;
       if (entry.receipts !== undefined && (!Array.isArray(entry.receipts) || entry.receipts.length > 64 ||
           !entry.receipts.every(receipt => keysOnly(receipt, ["attemptId", "tabId", "order"]) &&
             text(receipt.attemptId) && text(receipt.tabId) && natural(receipt.order)))) return false;
@@ -95,6 +97,7 @@ export function createLaunchProfileStore(host) {
       remembered.connections = { status: "ready", intent: copy(workspace.connectionSeed.intent) };
     }
     return { status, revisions: rev, rememberModel: workspace?.rememberModel ?? true,
+      nextOrder: Math.max(workspace?.modelOrder ?? 0, workspace?.connectionOrder ?? 0) + 1,
       draft, provenance, remembered };
   }
   function readState(target) {

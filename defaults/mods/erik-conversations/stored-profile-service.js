@@ -1,10 +1,14 @@
 import { createLaunchProfileService } from "./launch-profiles.js";
 import { createLaunchProfileStore, defaultFields, profileFailure } from "./launch-profile-storage.js";
+const identity = value => typeof value === "string" && value.length > 0 && value.length <= 4096 &&
+  !/[\x00-\x1f\x7f]/.test(value);
 
 export function createStoredLaunchProfileService(host) {
   const store = createLaunchProfileStore(host);
   const producer = createLaunchProfileService({ ...host, readState: store.readState });
   const snapshots = new WeakSet();
+  const inherited = description => ({ model: null, reasoning: null, autopilot: null,
+    ...(Object.hasOwn(description.draft, "connections") ? { connections: null } : {}) });
   let queue = Promise.resolve();
   const serialize = operation => request => {
     const run = queue.then(() => operation(request)).catch(() => profileFailure("unavailable"));
@@ -17,7 +21,7 @@ export function createStoredLaunchProfileService(host) {
         [...Object.keys(fields), ...reset].some(key => !defaultFields.includes(key)) ||
         reset.some(key => Object.hasOwn(fields, key)) || !expectedRevisions)
       return profileFailure("invalid-request");
-    const draft = { ...description.draft, model: null, reasoning: null, autopilot: null, ...fields };
+    const draft = { ...inherited(description), ...fields };
     if ([...Object.keys(fields), ...reset].some(key => ["model", "reasoning"].includes(key))) {
       const defaults = store.defaultsAfter(description.target, scope, fields, reset);
       draft.model = defaults.model ?? null;
@@ -28,6 +32,7 @@ export function createStoredLaunchProfileService(host) {
     return store.save(description.target, scope, fields, reset, expectedRevisions);
   }
   async function prepareProfileLaunch(request) {
+    if (!identity(request?.attemptId)) return profileFailure("invalid-request", "attemptId");
     const result = await producer.prepareProfileLaunch(request);
     if (result.ok) snapshots.add(result.value.snapshot);
     return result;
@@ -36,7 +41,7 @@ export function createStoredLaunchProfileService(host) {
     if (!description || typeof rememberModel !== "boolean" || !expectedRevisions)
       return profileFailure("invalid-request", "rememberModel");
     const checked = await producer.prepareProfileLaunch({ description,
-      draft: { ...description.draft, model: null, reasoning: null, autopilot: null },
+      draft: inherited(description),
       attemptId: "validate-preference", order: 1 });
     if (!checked.ok) return checked;
     return store.setRemember(description.target, rememberModel, expectedRevisions);
@@ -45,7 +50,7 @@ export function createStoredLaunchProfileService(host) {
     if (!snapshots.has(snapshot) || native?.source !== "native-reconciliation" ||
         native.status !== "created" || native.attemptId !== snapshot.attemptId ||
         native.machine !== snapshot.target.machine || native.workspace !== snapshot.target.workspace ||
-        typeof native.tabId !== "string" || !native.tabId)
+        !identity(native.tabId))
       return profileFailure("invalid-success", "native");
     return store.recordSuccess(snapshot, native);
   }

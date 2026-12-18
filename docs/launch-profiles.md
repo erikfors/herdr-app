@@ -1,10 +1,11 @@
 # Launch profile producer (#35; incomplete)
 
-No UI, storage or dispatch is activated. Consumers import
+No UI or dispatch is activated. Consumers import
 `describeLaunchProfile` and `prepareProfileLaunch` from the Conversations mod's
-`profile-service.js`. `createNativeLaunchProfileService({readState})` is the
-single storage integration seam for #33; #34 owns connection discovery/intent.
-Neither operation writes, installs, creates a runtime session or sends a prompt.
+`profile-service.js`. Its singleton composes the state reader and sole feature
+writer with the native shared store; #34 owns connection discovery/intent.
+Describe and prepare remain read-only: neither installs, creates a runtime
+session or sends a prompt.
 
 ## Metadata transport and bounded verification
 
@@ -146,3 +147,89 @@ Errors include `stale-target`, `stale-runtime`, `stale-state`,
 `stale-capabilities`, `runtime-unavailable`, `preset-conflict`, `unsupported`,
 `discovery-failed`, `no-models`, `model-unavailable`, `ambiguous-model`,
 `model-required`, `incompatible`, `invalid-request` and `unavailable`.
+
+## Defaults and remembering (#33)
+
+The same service exports all five operations. Keep descriptions and snapshots
+with their creating service instance. `createStoredLaunchProfileService(host)`
+is the non-GUI test seam: real exported operations with external discovery and
+`shared`/`setShared` host effects, not a second file store.
+
+- `saveLaunchDefaults({description,scope,fields?,reset?,expectedRevisions})`:
+  scope is `app` (this machine/preset) or `workspace` (also this project).
+  `fields` contains only explicitly saved model, reasoning, Autopilot or supported
+  `connections` intent. `reset` names fields to remove from that scope. Absent
+  fields inherit app defaults; explicit null inherits the runtime. Model changes
+  validate dependent saved effort. An unrelated save does not capture remembered
+  model choices. A completed explicit save survives Cancel.
+- `setRememberLastSetup({description,rememberModel,expectedRevisions})`:
+  immediate explicit model/reasoning preference/reset only. It clears the old
+  model seed, including on re-enable, without clearing connections. Main-form
+  checkbox edits instead go into prepare's staged `rememberModel`.
+- `recordSuccessfulProfileLaunch({snapshot,native})`: snapshot must be the exact
+  object returned by this service's prepare. Native receipt is
+  `{source:"native-reconciliation",status:"created",attemptId,machine,workspace,tabId}`.
+  #22 must construct it only after positively correlating actual native creation;
+  passing guessed focus/title/dispatch IDs with this shape is not proof.
+  The service matches its attempt and target. Native tab identity is opaque.
+  Results distinguish `duplicate` from `recorded`, and report each category as
+  `recorded`, `stale`, `out-of-order` or `unsupported`. A recording failure is
+  `write-failed`; retrying storage never launches another chat.
+
+App then workspace fields form saved defaults. Remembered model/reasoning and
+connection intent seed a new draft separately; they do not form another
+persistent-default layer. Explicit draft choices remain consumer-owned.
+Model remembering defaults on. An eligible success with it off removes the old
+model seed. Agent, project and Autopilot never become implicit launch memory.
+Memory is scoped to machine/workspace/compatible preset; an unsupported remembered
+model stays visible for an explicit correction rather than silently inheriting.
+`state.nextOrder` supplies the next scope order after a service/process reload;
+consumers increment it locally for additional concurrent attempts.
+
+### Record and fences
+
+Only additive key `erik-conversations.launch-profiles.v1` is written to local
+Herdr `shared.json`, even for remote targets:
+
+```js
+{schema:1, revision:0, apps:[], workspaces:[]}
+```
+
+Entries contain scope identities, explicit `fields`, category `revisions`,
+and (workspace only) `rememberModel`, separate `modelSeed`/`connectionSeed`,
+`modelOrder`/`connectionOrder` and at most 64 opaque attempt/tab/order receipts.
+No directory, argv, executable, runtime configuration or raw prepared snapshot
+is persistable. The reader strictly validates the record. Missing data gets
+defaults; malformed or newer schema is preserved read-only.
+
+The feature sequence assigns category revisions. Effective revisions are the
+maximum app/workspace revision for `modelDefaults`, `connectionDefaults`,
+`modelPreference`, `connectionPreference` and `intentDefaults`. The last fences
+Autopilot-only edits without discarding model/connection seeds. Deliberate
+category saves invalidate its old seeds. Model preference changes fence model
+memory only. Successful-launch recording checks each category independently,
+then monotonic order; duplicate receipts do not write. Consumers must supply
+unique attempt IDs and increasing orders for each target scope, across service
+reloads. Service calls serialize locally; this is **not cross-process CAS**.
+
+### Guarded durability and compatibility
+
+Herdr owns atomic/asynchronous persistence. A successful `setShared` call means
+accepted in memory, **not synchronous disk flush**; the API exposes no writer
+acknowledgment. The verifier checks actual close/reopen using Rust `app_dir`,
+`set_shared`, `finish_shared` and a fresh-process `shared` read of the actual
+JS-operation payload, then describes it again in JS.
+
+Run `scripts\check-launch-profile-store.ps1 -ProfileRoot <fresh-absolute-fictional-profile>`.
+It rejects Git ancestors (including ignored paths) and links before file access,
+uses the real startup resolver, and checks unchanged Git state. Where a canonical
+local guard is installed, also pass `-StorePathGuard <absolute-script>`; this
+machine's verification invokes Brain's `Assert-StorePath.ps1`. The portable guard
+is checked in; no other developer needs a personal Brain path. The profile must
+be owned, fictional, fresh and outside every Git worktree. No GUI is opened.
+
+No shipped-schema migration is introduced. Unpublished whole-profile records
+and other keys remain untouched. Before a future migration, back up only feature
+keys outside Git; verify fictional legacy/newer-schema cases. Rollback restores
+only matching feature-owned schema/revision keys, preserving newer and unrelated
+data, never a stale whole `shared.json`.
