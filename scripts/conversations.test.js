@@ -195,6 +195,46 @@ test("v1 reasoning distinguishes inherited unknown absent and runtime-restricted
   assert.match(view.reasoning.message, /selected reasoning.*unavailable/i);
 });
 
+test("v1 failed discovery preserves explicit selection and leaves pending connection and writer slots gated", async () => {
+  const description = v1ProfileDescription();
+  description.capabilities.models = { ...description.capabilities.models, status: "failed", models: [] };
+  description.draft.model = { id: "removed-model", provider: null };
+  description.draft.autopilot = null;
+  description.provenance.model = "remembered";
+  description.provenance.autopilot = "preset";
+  description.state.rememberModel = false;
+  description.state.status = "newer";
+  description.capabilities.mcp = { status: "ready", source: "fictional-metadata", scope: "launch" };
+  description.issues = [{ code: "model-unavailable", field: "model", message: "Choose an available model." }];
+  const view = projectChatProfile(description);
+  assert.notEqual(view.model.value, null);
+  assert.equal(view.model.provenance, "remembered");
+  assert.match(view.model.message, /failed/i);
+  assert.equal(view.connections.mcp.state, "unknown");
+  assert.equal(view.connections.mcp.items, undefined);
+  assert.equal(view.connections.plugins.state, "unsupported");
+  assert.equal(view.rememberModel, false);
+  assert.ok(view.warnings.some(warning => /read.only/i.test(warning)));
+  assert.equal(view.defaults.state, "unavailable");
+  let saves = 0;
+  const calls = [];
+  const ui = mount(null, [{ id: "work", machine: "fictional", active: true, tabs: [] }], calls, new Map(), {
+    launchProfiles: profileFixture(),
+    settingsBinding: { describe: async () => view, saveProjectDefaults: () => { saves++; } },
+    knownAgents: async () => [{ key: "copilot", installed: true }],
+    machines: () => [{ name: "fictional", layout: "ready" }],
+  });
+  ui.click("new-chat"); await ui.flush();
+  ui.click("chat-model"); await ui.flush();
+  assert.ok(ui.text.includes("Inherit runtime"));
+  ui.click("chat-advanced-settings");
+  const editor = ui.openOverlay(); await editor.flush();
+  assert.ok(editor.text.includes("☐ Autopilot: Inherited"));
+  assert.ok(editor.text.includes("Project defaults integration pending."));
+  editor.click("advanced-save"); await editor.flush();
+  assert.equal(saves, 0);
+});
+
 test("chat setup dispatches once to its captured target and remembers only the exact native match", async () => {
   const calls = [], remembered = [], validations = [];
   const a = { id: "a", machine: null, active: true, folder: "/project",
