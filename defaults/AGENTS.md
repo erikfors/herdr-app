@@ -216,6 +216,12 @@ independently through the profile engine. Actual model/reasoning options, connec
 counts/names and the separate Advanced settings editor remain visibly gated pending
 the revised contracts. Autopilot belongs only in Advanced and needs a supported
 engine seam; this draft adds no permission-bypass flags or global writes.
+Runtime chat titles are a separate, inactive draft: eligible newly bound Copilot
+chats can cache their first subsequent useful intent title for display only.
+Native manual names always win; fallback remains neutral when origin or freshness
+is uncertain. This never automatically renames a native tab. Production activation,
+real Copilot propagation and file-backed reopen proof remain separate gates; see
+the title-policy section of `docs/conversations.md` in the source checkout.
 Agents selects the workspace's direct tab by ID or launches it on first use.
 Pending launches are matched on workspace updates, including after reload.
 An unresolved launch or missing saved tab never triggers an automatic retry.

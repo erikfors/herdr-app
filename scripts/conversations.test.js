@@ -1152,6 +1152,53 @@ test("runtime title: native manual ownership wins even at the cached text and is
   assert.equal(named.calls.filter(([cmd]) => cmd === "tab.rename").length, 1);
 });
 
+test("runtime title: enrollment does not depend on profile remembrance and a later launch retains earlier caches", async () => {
+  const adapter = profileFixture();
+  adapter.recordSuccessfulProfileLaunch = async () => { throw new Error("fictional remember failure"); };
+  const f = await titleFixture({ host: { launchProfiles: adapter } });
+  assert.ok([...f.store.values()].some(value => value.status === "remember-failed"));
+  f.title("Earlier chat's stable intent"); await f.ui.settle();
+  f.ui.click("new-chat"); f.ui.click("new-chat"); await f.ui.settle();
+  await f.ui.click("chat-submit"); await f.ui.settle();
+  const token = f.calls.filter(([cmd]) => cmd === "tab.new").at(-1)[1].name;
+  f.space.tabs.push({ id: "second", named: true, name: token, index: 2, panes: 1 });
+  await f.ui.settle(); await f.ui.settle();
+  const restored = f.open();
+  assert.ok(restored.text.includes("Earlier chat's stable intent"));
+  assert.equal(f.calls.filter(([cmd]) => cmd === "tab.new").length, 2);
+  assert.equal(f.calls.filter(([cmd]) => cmd === "tab.rename").length, 2, "only two launcher token cleanups");
+});
+
+test("runtime title: rows and folded summaries share native manual precedence and cached display", async () => {
+  const f = await titleFixture();
+  f.title("Fictional grouped intent"); await f.ui.settle();
+  f.ui.click("new-group");
+  f.open(f.calls.pop().props).submit("Fictional group");
+  f.open().right("chat-new");
+  f.open(f.calls.pop().props).click("target-0");
+  f.open().click("fold-0");
+  assert.ok(f.open().text.includes("Fictional grouped intent"));
+  f.tab.named = true; f.tab.name = "My grouped manual name";
+  assert.ok(f.open().text.includes("My grouped manual name"));
+  assert.ok(!f.open().text.includes("Fictional grouped intent"));
+});
+
+test("runtime title: production remains dormant without explicit title and profile composition", async () => {
+  const disabled = await titleFixture({ host: { chatTitles: false } });
+  disabled.title("Disabled title"); await disabled.ui.settle();
+  assert.ok(disabled.ui.text.includes("Chat 1"));
+  assert.ok(![...disabled.store.keys()].some(k => k.startsWith("erik-conversations.chat-title.")));
+  const f = await titleFixture();
+  f.title("Cached but inactive"); await f.ui.settle();
+  f.host.launchProfiles = null;
+  const before = structuredClone([...f.store]);
+  const production = f.open();
+  assert.ok(production.text.includes("Chat 1"));
+  assert.deepEqual([...f.store], before);
+  production.click("new-chat"); await production.settle();
+  assert.ok(production.has("shell"), "the actual legacy launcher remains functional");
+});
+
 function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "erik-conversations", transform = source => source) {
   const events = new Map();
   const text = [], tips = [], inputs = [];

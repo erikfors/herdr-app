@@ -95,7 +95,8 @@ inheritance remains internal and existing path management stays outside setup.
 Cancel before dispatch creates nothing. A launch targets
 the original workspace even after focus moves; it does not select over newer focus.
 An unresolved dispatch is not retried automatically, including after reload.
-Unnamed chats return to the neutral native label; automatic titles are a later slice.
+Unnamed chats return to the neutral native label unless the separately gated
+display-title policy below is explicitly composed.
 
 The shared profile adapter is **not connected yet**. The production legacy launcher
 remains active; the draft setup does not replace it or reconcile dormant draft
@@ -147,6 +148,64 @@ Before rollout, isolated external-home store-path-guard/reopen evidence and nati
 two-workspace lifecycle proof remain required. No production store was inspected.
 Rollback removes only launcher-owned keys after backing them up outside Git;
 it leaves profile/workspace/direct keys, native tabs and unrelated/newer data intact.
+
+### Draft runtime title policy (inactive)
+
+`chat-titles.js` is opt-in through `configureChatTitles(true)` **and** an explicitly
+connected launch-profile adapter. Neither is installed in production composition.
+It is a mod-internal seam, not a shared API or a runtime setting. Keep it inactive
+until the selected runtime's propagation and the storage checks below are verified.
+
+Enrollment occurs only at the launcher's unique new-tab token match, before its
+normal token cleanup and independently of profile remembrance. An empty requested
+name and captured Copilot selection are required. At that instant there must be
+exactly one terminal pane, one matching workspace/tab/pane/address agent report,
+and one live raw terminal. All three must identify Copilot. The direct terminal
+argv must identify `copilot` or `github-copilot` (including Windows `.exe`) and
+provide a positive process PID; a different foreground process is unsupported.
+The terminal must be absent from the bounded pre-dispatch terminal/pane snapshot.
+Snapshots exceeding 512 identities disable title enrollment, not native creation.
+Wrappers, missing process metadata, late-arriving origins and ambiguous splits
+retain fallback. Completed launcher records never reconstruct a missing origin.
+
+The enrollment title is a baseline, not a candidate. Only a **later** consistently
+published title from that same origin/process can fill the cache. Generic program/
+status strings, terminal addresses, paths, correlation markers, control characters
+and overlong text are ineligible. A generic-string filter alone supplies no
+provenance. Once adopted, the title stays stable. Native `tab.named` always wins,
+even when the manual name equals the cached title; observing it retires automatic
+ownership, including after clearing that manual name. The title policy issues no
+`tab.rename`, focus, launch, profile or runtime-setting command. The launcher's one
+correlation-name cleanup remains separate.
+
+Each bounded receipt/cache lives at
+`erik-conversations.chat-title.v1.[machine,workspaceId,tabId]` in the existing local
+resolved shared store, separate from profile/workspace keys. It retains only
+identity/provenance, the initial title, an optional 160-character display title,
+and manual/retirement flags, never argv or terminal text. Later launches do not
+replace earlier chats' records. Restoration validates the full scope and current
+original pane/address/PID; uncertain or unknown/newer records remain untouched.
+An empty restored receipt arms from a fresh baseline rather than adopting the
+reload snapshot. Metadata gaps similarly require a new baseline. An observed
+different origin/process retires a previously verified receipt. Process identity
+is not an authenticated conversation ID: a missed restart/PID reuse cannot be
+proved away by these existing snapshots, so runtime continuity remains a native
+verification gate, not a fixture claim.
+
+Current Copilot documentation describes `updateTerminalTitle` as updating the
+terminal title with current intent. This grounds the conservative policy, not proof
+that a selected installed build delivers it through Herdr. The real-mod mount
+tests use fictional events. Native `check` proves module loading/initial rendering
+only. Actual selected-Copilot propagation, visual adoption/manual ownership and
+save/close/reopen remain distinct acceptance gates.
+
+Before any file-backed verification, resolve a fictional home outside Git through
+the real `src/mods.rs::app_dir` path and run Brain's `scripts/Assert-StorePath.ps1
+-Path <absolute-shared-path>` **before opening it**. Reject checkout-local paths
+even when ignored. Back up feature-owned records outside Git; rollback removes or
+restores only known schema-1 `erik-conversations.chat-title.v1.*` records, preserving
+unknown/newer records, profile/workspace keys and every native name/session.
+No live store, account, agent or GUI probe is authorized by this source.
 
 Right-click a chat with a child count to expand or
 collapse it. Select an indented subagent to peek at its terminal
