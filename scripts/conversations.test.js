@@ -200,6 +200,30 @@ test("moving to another pane during checks preserves the newer native focus", as
   assert.equal(calls[0][1].focus, false);
 });
 
+test("changing agents refreshes the captured profile and cannot launch a stale effective choice", async () => {
+  const calls = [], descriptions = [];
+  const adapter = profileFixture();
+  adapter.describeLaunchProfile = async (context, options) => {
+    descriptions.push([context, options]);
+    return options.agentKey === "hermes" ? { ok: false, errors: [{ code: "unsupported-session-override",
+      message: "Selected setup is not supported by Hermes." }] } :
+      { ok: true, value: { schemaVersion: 1, effective: { agentKey: "copilot" }, rememberLastSetup: true } };
+  };
+  const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, new Map(), {
+    launchProfiles: adapter, knownAgents: async () => [
+      { key: "copilot", installed: true }, { key: "hermes", installed: true },
+    ],
+  });
+  ui.click("new-chat"); await ui.settle();
+  ui.click("chat-details"); await ui.settle();
+  await ui.click("hermes"); await ui.settle();
+  assert.equal(descriptions.length, 2);
+  assert.deepEqual(descriptions[1], [{ machine: null, workspaceId: "s" }, { agentKey: "hermes" }]);
+  assert.ok(ui.text.includes("Selected setup is not supported by Hermes."));
+  await ui.click("chat-submit");
+  assert.deepEqual(calls, []);
+});
+
 test("target-machine choices remain visible while the real profile adapter is gated", async () => {
   const calls = [], space = { id: "remote/a", machine: "remote", active: true, tabs: [] };
   const ui = mount(null, [space], calls, new Map(), {
