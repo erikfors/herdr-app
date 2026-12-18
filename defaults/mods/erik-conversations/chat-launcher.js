@@ -192,8 +192,6 @@ export class ChatLauncher {
     this.choices = [];
     this.title.on("submit", (_e, cx) => this.submit(cx));
     cx.spawn(async cx => {
-      // The task context stays bound to this view across editor callbacks.
-      this.invalidateSettingsOwner = () => { if (!this.closed) cx.notify(); };
       try {
         this.choices = await knownAgents({ on: this.context.machine });
         if (this.settings) await this.refreshSettings();
@@ -215,6 +213,7 @@ export class ChatLauncher {
 
   close() {
     this.closed = true;
+    this.finishSettings?.(null);
     this.title.release();
     this.settings?.close();
   }
@@ -240,25 +239,29 @@ export class ChatLauncher {
   openAdvanced(cx) {
     if (this.closed || this.state !== "editing" || this.openingAdvanced) return;
     if (this.settings && !this.settings.loading && this.settings.view) {
-      return openChatSettings(this.settings, captureChatLaunchContext, draft => {
-        if (this.closed || this.state !== "editing") return;
-        this.captured = draft.captured;
-        this.context = this.captured.context;
-        this.source = this.captured.source;
-        this.workspaceName = this.captured.name;
-        this.settings.edits = copy(draft.edits);
-        this.settings.view = copy(draft.view);
-        this.settings.captured = this.captured;
-        this.rememberModel = draft.edits.rememberModel;
-        if (this.settings.binding.protocol === "launch-profile-v1") cx.spawn(async cx => {
-          await this.settings.refresh();
-          if (!this.closed && !this.settings.error) {
-            this.agentKey = this.settings.view.agent.value;
-            this.rememberModel = this.settings.edits.rememberModel;
-          }
+      this.openingAdvanced = true;
+      return cx.spawn(async cx => {
+        try {
+          // Only the result crosses views; this task retains ownership of redraws.
+          const draft = await new Promise(resolve => {
+            this.finishSettings = resolve;
+            openChatSettings(this.settings, captureChatLaunchContext, resolve);
+          });
+          if (!draft || this.closed || this.state !== "editing") return;
+          this.captured = draft.captured;
+          this.context = this.captured.context;
+          this.source = this.captured.source;
+          this.workspaceName = this.captured.name;
+          this.settings.edits = copy(draft.edits);
+          this.settings.view = copy(draft.view);
+          this.settings.captured = this.captured;
+          this.rememberModel = draft.edits.rememberModel;
+          if (this.settings.binding.protocol === "launch-profile-v1") await this.refreshSettings();
           if (!this.closed) cx.notify();
-        });
-        this.invalidateSettingsOwner();
+        } finally {
+          this.finishSettings = null;
+          this.openingAdvanced = false;
+        }
       });
     }
     if (!this.advancedSettingsOpener) {
@@ -358,7 +361,7 @@ export class ChatLauncher {
       .child(h_flex().items_center().flex_wrap().gap(8)
         .child("Model: unavailable — account catalog pending")
         .child("Reasoning: unavailable — model capabilities pending")
-        .child(button("chat-remember-model", `Remember model: ${this.rememberModel ? "On" : "Off"}`, () => {
+        .child(button("chat-remember-model", `Remember model: ${this.rememberModel ? "On" : "Off"}`, (_e, cx) => {
           if (this.state !== "editing") return;
           this.rememberModel = !this.rememberModel; cx.notify();
         }).tooltip("Remember this model and dependent reasoning only. Connections remember independently by default through the profile engine; revised persistence contract pending.")))
@@ -374,11 +377,11 @@ export class ChatLauncher {
         this.state === "dispatched" ? "Creation pending — do not retry. Native confirmation required." :
         this.state === "created" ? "Chat created" : "Review setup")
       .child(h_flex().items_center().justify_between().gap(8)
-        .child(button("chat-advanced-settings", "Advanced settings", () => this.openAdvanced(cx))
+        .child(button("chat-advanced-settings", "Advanced settings", (_e, cx) => this.openAdvanced(cx))
           .tooltip(this.advancedSettingsOpener ? "Open the separate settings editor" : "Separate editor unavailable — integration pending"))
         .child(h_flex().items_center().gap(8)
-          .child(button("chat-cancel", "Cancel", () => { this.close(); cx.notify(); }))
-          .child(button("chat-submit", "Start chat", () => this.submit(cx)))));
+          .child(button("chat-cancel", "Cancel", (_e, cx) => { this.close(); cx.notify(); }))
+          .child(button("chat-submit", "Start chat", (_e, cx) => this.submit(cx)))));
   }
 
   renderSettings(cx) {

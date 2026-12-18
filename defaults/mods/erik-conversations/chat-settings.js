@@ -148,6 +148,7 @@ export class ChatSettingsEditor {
   }
   close() {
     this.draft?.close();
+    this.entry?.apply(null);
     if (this.entry?.draft.editorId === this.options.chatSettings) this.entry.draft.editorId = null;
     editors.delete(this.options.chatSettings);
     this.closed = true;
