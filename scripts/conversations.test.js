@@ -988,7 +988,7 @@ test("runtime title: an enrolled Copilot chat displays only its first subsequent
     launchProfiles: profileFixture(), chatTitles: true,
     knownAgents: async () => [{ key: "copilot", installed: true }],
     panes: () => space.tabs.length ? [origin] : [],
-    terminals: () => [live], agents: () => [agent],
+    terminals: () => space.tabs.length ? [live] : [], agents: () => space.tabs.length ? [agent] : [],
   });
   ui.click("new-chat"); await ui.settle();
   await ui.click("chat-submit"); await ui.settle();
@@ -1019,7 +1019,9 @@ async function titleFixture(options = {}) {
   const host = {
     launchProfiles: profileFixture(), chatTitles: true,
     knownAgents: async () => [{ key: "copilot", installed: true }],
-    panes: () => space.tabs.length ? [pane] : [], terminals: () => [terminal], agents: () => [agent],
+    panes: () => space.tabs.length ? [pane] : [],
+    terminals: () => options.existingOrigin || space.tabs.length ? [terminal] : [],
+    agents: () => space.tabs.length ? [agent] : [],
     ...options.host,
   };
   const open = props => mount(props, [space], calls, store, host);
@@ -1124,6 +1126,13 @@ test("runtime title: metadata returning after an origin gap establishes a fresh 
   assert.ok(f.ui.text.includes("Chat 1"));
   f.title("A new verified transition"); await f.ui.settle();
   assert.ok(f.ui.text.includes("A new verified transition"));
+});
+
+test("runtime title: a terminal already present before dispatch is not a new chat's originating session", async () => {
+  const f = await titleFixture({ existingOrigin: true });
+  f.title("Preexisting terminal's next intent"); await f.ui.settle();
+  assert.ok(f.ui.text.includes("Chat 1"));
+  assert.ok(![...f.store.keys()].some(k => k.startsWith("erik-conversations.chat-title.")));
 });
 
 test("runtime title: native manual ownership wins even at the cached text and is never reclaimed", async () => {

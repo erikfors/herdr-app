@@ -1,5 +1,5 @@
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
-import { spaces, panes, machines, knownAgents, run, theme, shared, setShared, focused } from "herdr";
+import { spaces, panes, terminals, machines, knownAgents, run, theme, shared, setShared, focused } from "herdr";
 import { workspaceLaunchFolder, validateWorkspaceFolder } from "./workspace-actions.js";
 
 let profileAdapter = null;
@@ -58,6 +58,11 @@ const copy = value => JSON.parse(JSON.stringify(value));
 const ready = context => machines().some(m => m.name === context.machine && m.layout === "ready");
 const launchKey = context => `erik-conversations.chat-launch.v1.${JSON.stringify([context.machine, context.workspaceId])}`;
 const saving = new Set();
+function terminalBaseline() {
+  const ids = [...new Set([...terminals().map(t => t.address), ...panes().map(p => p.terminal).filter(Boolean)])];
+  return ids.length <= 512 && ids.every(id => typeof id === "string" && id.length > 0 && id.length <= 512) ? ids : null;
+}
+
 function profileDescription(result) {
   if (!result.ok) throw new Error(result.errors.map(e => e.message).join("\n"));
   const value = result.value;
@@ -102,7 +107,8 @@ export function reconcileChatLaunches(cx) {
       setShared(launchKey(context), launch);
       // This boundary proves a new tab, not its terminal or runtime.
       const receipt = Object.freeze({ ...context, tab: launch.tab, token: launch.token,
-        title: launch.title, agentKey: launch.agentKey ?? null });
+        title: launch.title, agentKey: launch.agentKey ?? null,
+        beforeTerminals: Array.isArray(launch.beforeTerminals) ? Object.freeze([...launch.beforeTerminals]) : null });
       for (const listener of launchObservers) {
         try { listener(receipt); } catch { /* Optional display observers cannot fail a launch. */ }
       }
@@ -236,7 +242,8 @@ export class ChatLauncher {
         this.launch = {
           schemaVersion: 1, status: "pending",
           token: `Chat pending ${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
-          title, agentKey: key, snapshot: prepared?.snapshot ?? null, before: target.tabs.map(t => t.id),
+          title, agentKey: key, beforeTerminals: terminalBaseline(),
+          snapshot: prepared?.snapshot ?? null, before: target.tabs.map(t => t.id),
         };
         setShared(launchKey(this.context), this.launch);
         this.state = "dispatched";

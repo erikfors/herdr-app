@@ -53,12 +53,14 @@ function savedReceipt(space, tab) {
 }
 
 registerChatLaunchObserver(launch => {
-  if (!active() || launch.title !== "" || launch.agentKey !== "copilot") return;
+  if (!active() || launch.title !== "" || launch.agentKey !== "copilot" ||
+      !Array.isArray(launch.beforeTerminals) || launch.beforeTerminals.length > 512 ||
+      !launch.beforeTerminals.every(id => typeof id === "string" && id.length > 0 && id.length <= 512)) return;
   const space = spaces().find(s => s.id === launch.workspaceId && (s.machine ?? null) === launch.machine);
   const tab = space?.tabs.find(t => t.id === launch.tab);
   if (!tab || !ready(space) || !tab.named || tab.name !== launch.token) return;
   const source = origin(space, tab), key = titleKey(space, tab);
-  if (!source || source.title === null || shared(key) != null) return;
+  if (!source || source.title === null || launch.beforeTerminals.includes(source.terminal) || shared(key) != null) return;
   setShared(key, { schemaVersion: 1, machine: launch.machine, workspaceId: space.id,
     tab: tab.id, token: launch.token, pane: source.pane, terminal: source.terminal,
     pid: source.pid, initialTitle: source.title, title: null, manual: false });
