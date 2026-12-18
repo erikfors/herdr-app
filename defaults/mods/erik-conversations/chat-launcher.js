@@ -3,9 +3,13 @@ import { spaces, panes, machines, knownAgents, run, theme, shared, setShared, fo
 import { workspaceLaunchFolder, validateWorkspaceFolder } from "./workspace-actions.js";
 
 let profileAdapter = null;
+let advancedSettingsOpener = null;
 
 // The profile lane installs its implemented adapter here; no local substitute.
-export function configureChatLauncher(adapter) { profileAdapter = adapter; }
+export function configureChatLauncher(adapter, options = {}) {
+  profileAdapter = adapter;
+  advancedSettingsOpener = typeof options.openAdvancedSettings === "function" ? options.openAdvancedSettings : null;
+}
 export function hasLaunchProfileAdapter() { return profileAdapter !== null; }
 
 function inheritedFolder(space) {
@@ -126,6 +130,7 @@ export class ChatLauncher {
     this.source = this.captured.source;
     this.workspaceName = space.name ?? space.id;
     this.adapter = profileAdapter;
+    this.advancedSettingsOpener = advancedSettingsOpener;
     this.title = InputState.new({ value: "", placeholder: "Optional chat title" });
     this.agentKey = "copilot";
     this.rememberModel = true;
@@ -163,6 +168,24 @@ export class ChatLauncher {
     if (this.source && !space.tabs.some(t => t.id === this.source))
       throw new Error("Source chat no longer exists. Reopen New chat from the intended workspace.");
     return space;
+  }
+
+  openAdvanced(cx) {
+    if (this.closed || this.state !== "editing" || this.openingAdvanced) return;
+    if (!this.advancedSettingsOpener) {
+      this.error = "Advanced settings unavailable: the separate editor is not connected.";
+      cx.notify();
+      return;
+    }
+    this.openingAdvanced = true;
+    return cx.spawn(async cx => {
+      try { await this.advancedSettingsOpener(this.context); }
+      catch (error) { this.error = `Advanced settings unavailable: ${error.message ?? error}`; }
+      finally {
+        this.openingAdvanced = false;
+        if (!this.closed) cx.notify();
+      }
+    });
   }
 
   submit(cx) {
@@ -257,7 +280,11 @@ export class ChatLauncher {
       .child(this.state === "loading" ? "Checking setup..." : this.state === "validating" ? "Validating..." :
         this.state === "dispatched" ? "Creation pending — do not retry. Native confirmation required." :
         this.state === "created" ? "Chat created" : "Review setup")
-      .child(button("chat-submit", "Start chat", () => this.submit(cx)))
-      .child(button("chat-cancel", "Cancel", () => { this.close(); cx.notify(); }));
+      .child(h_flex().items_center().justify_between().gap(8)
+        .child(button("chat-advanced-settings", "Advanced settings", () => this.openAdvanced(cx))
+          .tooltip(this.advancedSettingsOpener ? "Open the separate settings editor" : "Separate editor unavailable — integration pending"))
+        .child(h_flex().items_center().gap(8)
+          .child(button("chat-cancel", "Cancel", () => { this.close(); cx.notify(); }))
+          .child(button("chat-submit", "Start chat", () => this.submit(cx)))));
   }
 }
