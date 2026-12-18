@@ -57,12 +57,24 @@ an allowlist or used to implement selection. Broader config-directory presets
 remain unchanged/unsupported for metadata customization.
 
 Installed listing does not expose a managed-policy verdict. Actual rows retain
-`restriction:"unknown"` and `actions.enable:false`; explicit enabling fails
-`policy-unverified` rather than promise to bypass repository/organization policy.
-Name-based disabling and disabling built-ins use only help-proven session flags;
-runtime policy still owns the effective result. A future adapter may permit
-enabling only after proving policy compatibility. Required/blocked restrictions
-are validated, not silently overridden. No persistent MCP/plugin enable command,
+`restriction:"unknown"`. Installed Copilot 1.0.124 help explicitly documents
+`--enable-mcp-server` as enabling a server **disabled in settings for this run
+only; nothing is persisted**, not merely selecting a registry entry.
+Detected launch-only rows may request enabling with that proven flag when policy
+is unknown or allowed; `actions.enable` is offered for disabled/unknown configured
+state, not already-enabled rows. The description and prepared snapshot expose
+`connectionProvenance:{[opaqueId]:"requested-policy-unverified"}` for selected
+unknown-policy requests (`requested-policy-allowed` when known allowed).
+This is requested intent, not policy clearance or effective connectivity.
+
+The [GitHub policy evaluation rules](https://docs.github.com/en/copilot/how-tos/administer-copilot/manage-mcp-usage/configure-enterprise-allowlist#evaluation-rules)
+leave allowlist/denylist enforcement with the native client. Installed `help mcp`
+also documents blocking on organization policy and fail-closed policy retrieval.
+Preparation adds no permission, registry or policy override. Name-based disabling
+and disabling built-ins likewise use only help-proven session flags.
+Known required/blocked restrictions are rejected, not silently overridden;
+unknown policy and `healthy:null` remain unknown after preparation.
+No persistent MCP/plugin enable command,
 config/home change, extension installation or live-session control exists here.
 Changed target, agent/runtime identity or MCP revision invalidates old choices.
 Stale remembered IDs remain visible with a field issue until explicitly changed.
@@ -132,7 +144,8 @@ target machine's home.
 Every result is deeply frozen:
 
 - `{ok:true, value}` or `{ok:false, code, message, field, remedy}`.
-- Description value: `{target,runtime,capabilities,draft,state,provenance,issues}`.
+- Description value: `{target,runtime,capabilities,draft,state,provenance,
+  connectionProvenance,issues}`.
   Keep the original description object with its service instance; preparation
   rejects reconstructed descriptions. No serialization or persistence of it.
 - `target:{machine,workspace,sourceTab,preset,folder}`.
@@ -191,7 +204,7 @@ Success value is `{argv,native,snapshot}`:
   dispatch acknowledgment. Terminal omits `argv`. Pass arrays unchanged to
   native quoting; no shell concatenation or new quoting layer.
 - `snapshot:{version:1,attemptId,order,target,intent,runtime,capabilities,
-  revisions,rememberModel,connections}`. Connections is validated ID-only intent
+  revisions,rememberModel,connections,connectionProvenance}`. Connections is validated ID-only intent
   (or null inheritance), independently rememberable even when rememberModel is
   false. All are detached immutable copies; no post-await focus/state mutation
   retargets an attempt. No runtime/config bodies enter connection intent.

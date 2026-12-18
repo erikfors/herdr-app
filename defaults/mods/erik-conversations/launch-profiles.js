@@ -49,7 +49,8 @@ export function createLaunchProfileService(host) {
     const result = success({ target, runtime, capabilities: { models,
       autopilot: { status: runtime.flags.mode ? "ready" : "unsupported", source: runtime.source, scope: "launch" },
       ...connections },
-      draft, state, provenance: { model: "runtime", reasoning: "runtime", connections: "runtime",
+      draft, state, connectionProvenance: connectionCheck.ok ? connectionCheck.provenance : {},
+      provenance: { model: "runtime", reasoning: "runtime", connections: "runtime",
         autopilot: presetMode ? "preset" : runtime.flags.mode ? "default" : "runtime", ...state.provenance }, issues });
     descriptions.add(result.value);
     return result;
@@ -125,7 +126,8 @@ export function createLaunchProfileService(host) {
       return failure("stale-state", "defaults", "Defaults changed.");
     const snapshot = { version: 1, attemptId, order, target: description.target, intent: draft,
       runtime, capabilities: description.capabilities, revisions: description.state.revisions,
-      rememberModel: rememberModel ?? description.state.rememberModel, connections: connections.intent };
+      rememberModel: rememberModel ?? description.state.rememberModel, connections: connections.intent,
+      connectionProvenance: connections.provenance };
     return success({ argv, native: { space: description.target.workspace, folder: description.target.folder,
       ...(argv.length ? { argv } : {}) },
       snapshot });

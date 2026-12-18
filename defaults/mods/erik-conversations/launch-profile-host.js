@@ -75,7 +75,8 @@ export function createLaunchProfileHost(host) {
       try {
         const result = await metadata(target, runtime.argv[0], "connections",
           { expectedIdentity: runtime.identity, expectedRevision: runtime.revision,
-            mcpList: runtime.flags.mcpList, pluginList: runtime.flags.pluginList, mcpDisable: runtime.flags.mcpDisable });
+            mcpList: runtime.flags.mcpList, pluginList: runtime.flags.pluginList,
+            mcpEnable: runtime.flags.mcpEnable, mcpDisable: runtime.flags.mcpDisable });
         if (result.identity !== runtime.identity || result.revision !== runtime.revision)
           return unavailableConnections("stale");
         return Object.fromEntries(["mcp", "plugins"].map(category => {
@@ -87,11 +88,15 @@ export function createLaunchProfileHost(host) {
               if (!text(row.id) || !/^[\w:.-]+$/.test(row.id) || !safeConnectionName(row.name) ||
                   !["user", "workspace", "plugin", "builtin", "unknown"].includes(row.source))
                 throw Error("invalid identity");
+              const restriction = ["allowed", "blocked", "required"].includes(row.restriction) ? row.restriction : "unknown";
+              const selectable = row.source !== "unknown" && !["blocked", "required"].includes(restriction);
               return { id: row.id, name: row.name, source: row.source,
                 enabled: [true, false].includes(row.enabled) ? row.enabled : null,
-                restriction: "unknown", availability: row.source === "unknown" ? "unknown" : "detected",
-                connectivity: "unknown", control: category === "mcp" && runtime.flags.mcpDisable ? "launch-only" : "unsupported",
-                actions: { enable: false, disable: category === "mcp" && runtime.flags.mcpDisable === true } };
+                restriction, availability: row.source === "unknown" ? "unknown" : "detected",
+                connectivity: "unknown",
+                control: category === "mcp" && (runtime.flags.mcpEnable || runtime.flags.mcpDisable) ? "launch-only" : "unsupported",
+                actions: { enable: category === "mcp" && selectable && runtime.flags.mcpEnable === true && row.enabled !== true,
+                  disable: category === "mcp" && selectable && runtime.flags.mcpDisable === true } };
             });
             return [category, { status: value.status, source: category === "mcp" ? "copilot-mcp-list" : "copilot-plugin-list",
               scope: category === "mcp" ? "launch" : "inherited", revision: text(value.revision) ? value.revision : null, entries }];

@@ -27,8 +27,10 @@ export async function connectionMetadata(runtime, output, request) {
         return [{ id: id(kind, identitySource, name), name, source: origin,
           enabled: typeof row.enabled === "boolean" ? row.enabled : null,
           restriction: "unknown", availability: origin === "unknown" ? "unknown" : "detected",
-          connectivity: "unknown", control: kind === "mcp" && request.mcpDisable ? "launch-only" : "unsupported",
-          actions: { enable: false, disable: kind === "mcp" && request.mcpDisable === true },
+          connectivity: "unknown",
+          control: kind === "mcp" && (request.mcpEnable || request.mcpDisable) ? "launch-only" : "unsupported",
+          actions: { enable: kind === "mcp" && origin !== "unknown" && request.mcpEnable === true && row.enabled !== true,
+            disable: kind === "mcp" && request.mcpDisable === true },
         }];
       });
       return { ...base, status: unknown ? "unknown" : entries.length ? "ready" : "empty", entries,

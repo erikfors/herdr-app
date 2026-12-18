@@ -212,8 +212,9 @@ runtime mode, not permission bypass. This producer does not activate setup UI
 or persist choices.
 Connection metadata lists configured MCP/plugin names on the captured target,
 not running health. Only validated opaque-ID intent belongs in profiles.
-MCP disabling is next-launch-only; enabling needs verified managed-policy
-compatibility. Plugin switches remain unsupported without isolated-launch proof.
+MCP enable/disable requests are next-launch-only and remain subject to native
+policy; unknown policy is requested-policy-unverified, not connected/healthy.
+Plugin switches remain unsupported without isolated-launch proof.
 Additional MCP configuration augments configuration, never acts as an allowlist.
 For profile consumers, connection shapes, unknown states and safety gates are in
 `docs/launch-profiles.md` in the source repository.

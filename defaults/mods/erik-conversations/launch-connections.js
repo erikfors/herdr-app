@@ -30,14 +30,14 @@ const pair = value => exact(value, ["enabled", "disabled"]) &&
 export async function prepareConnections(host, target, runtime, capabilities, intent) {
   const fail = (code, message, remedy = "Refresh connections or use runtime inheritance.") =>
     ({ ok: false, code, field: "connections", message, remedy });
-  if (intent == null) return { ok: true, argv: [], intent: null };
+  if (intent == null) return { ok: true, argv: [], intent: null, provenance: {} };
   if (!exact(intent, ["mcp", "builtins", "plugins"]) || !pair(intent.mcp) || !pair(intent.plugins) ||
       ![null, "disabled"].includes(intent.builtins))
     return fail("invalid-request", "Invalid connection intent.");
   if (intent.plugins.enabled.length || intent.plugins.disabled.length)
     return fail("unsupported", "Plugins have no proven isolated launch switch.");
   const anyMcp = intent.mcp.enabled.length || intent.mcp.disabled.length || intent.builtins !== null;
-  if (!anyMcp) return { ok: true, argv: [], intent };
+  if (!anyMcp) return { ok: true, argv: [], intent, provenance: {} };
   if (runtime.argv.slice(1).some(arg => ["--enable-mcp-server", "--disable-mcp-server", "--disable-builtin-mcps",
     "--additional-mcp-config", "--plugin-dir", "--config-dir"].some(flag => arg === flag || arg.startsWith(flag + "="))))
     return fail("preset-conflict", "Preset already configures connections.", "Use inherited connections or edit the preset elsewhere.");
@@ -47,6 +47,7 @@ export async function prepareConnections(host, target, runtime, capabilities, in
   if (current.mcp.revision !== capabilities.mcp.revision)
     return fail("stale-capabilities", "Connections changed.");
   const argv = [];
+  const provenance = [];
   for (const [mode, ids] of Object.entries(intent.mcp)) {
     if (ids.length && !runtime.flags[mode === "enabled" ? "mcpEnable" : "mcpDisable"])
       return fail("unsupported", "This runtime has no proven session switch.");
@@ -61,11 +62,12 @@ export async function prepareConnections(host, target, runtime, capabilities, in
         return fail("unsupported", "This connection is not launch-controllable.");
       if (row.restriction === "blocked" || row.restriction === "required")
         return fail("managed-policy", "Managed policy restricts this connection.", "Use runtime inheritance; ask your administrator.");
-      if (mode === "enabled" && row.restriction !== "allowed")
-        return fail("policy-unverified", "Enabling requires verified managed-policy compatibility.");
+      if (!["allowed", "unknown"].includes(row.restriction))
+        return fail("policy-unverified", "Connection policy metadata is invalid.");
       if (mode === "enabled" && intent.builtins === "disabled" && row.source === "builtin")
         return fail("incompatible", "Built-in enable conflicts with disabling built-ins.");
       argv.push(mode === "enabled" ? "--enable-mcp-server" : "--disable-mcp-server", row.name);
+      provenance.push([id, row.restriction === "unknown" ? "requested-policy-unverified" : "requested-policy-allowed"]);
     }
   }
   if (intent.builtins === "disabled") {
@@ -74,5 +76,5 @@ export async function prepareConnections(host, target, runtime, capabilities, in
       return fail("managed-policy", "Managed policy requires a built-in connection.");
     argv.push("--disable-builtin-mcps");
   }
-  return { ok: true, argv, intent };
+  return { ok: true, argv, intent, provenance: Object.fromEntries(provenance) };
 }
