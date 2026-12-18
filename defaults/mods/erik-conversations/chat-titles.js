@@ -6,6 +6,8 @@ const observations = new Map();
 const titleKey = (space, tab) => `erik-conversations.chat-title.v1.${JSON.stringify([space.machine ?? null, space.id, tab.id])}`;
 const active = () => enabled && hasLaunchProfileAdapter();
 const ready = space => machines().some(m => m.name === (space.machine ?? null) && m.layout === "ready");
+const sameOrigin = (source, receipt) => source.pane === receipt.pane &&
+  source.terminal === receipt.terminal && source.pid === receipt.pid;
 
 // Explicit composition only, after the selected Copilot build's title support is verified.
 export function configureChatTitles(value) { enabled = value === true; observations.clear(); }
@@ -96,7 +98,7 @@ export function reconcileChatTitles() {
         if (observations.has(key)) observations.set(key, null);
         continue;
       }
-      if (source.pane !== receipt.pane || source.terminal !== receipt.terminal || source.pid !== receipt.pid) {
+      if (!sameOrigin(source, receipt)) {
         if (observations.has(key)) setShared(key, { ...receipt, retired: true });
         observations.delete(key);
         continue;
@@ -125,7 +127,6 @@ export function chatDisplayTitle(space, tab) {
   if (tab.named) return tab.name;
   if (!active() || !ready(space)) return fallback;
   const receipt = savedReceipt(space, tab), source = origin(space, tab);
-  return receipt && !receipt.manual && !receipt.retired && source &&
-    source.pane === receipt.pane && source.terminal === receipt.terminal && source.pid === receipt.pid ?
+  return receipt && !receipt.manual && !receipt.retired && source && sameOrigin(source, receipt) ?
     receipt.title ?? fallback : fallback;
 }

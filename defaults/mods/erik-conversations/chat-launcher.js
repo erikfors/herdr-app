@@ -2,6 +2,7 @@ import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { spaces, panes, terminals, machines, knownAgents, run, theme, shared, setShared, focused } from "herdr";
 import { workspaceLaunchFolder, validateWorkspaceFolder } from "./workspace-actions.js";
 import { configureChatSettings, chatSettingsBinding, ChatSettingsDraft, settingsButton, settingsToggle, settingsChoice, connectionSummary, openChatSettings } from "./chat-settings.js";
+import { describeLegacyChatProfile } from "./chat-profile-binding.js";
 
 let profileAdapter = null;
 let advancedSettingsOpener = null;
@@ -56,7 +57,6 @@ function button(id, label, action) {
     .hover(s => s.bg(t.hover)).on_click(action).child(label);
 }
 
-const copy = value => JSON.parse(JSON.stringify(value));
 const ready = context => machines().some(m => m.name === context.machine && m.layout === "ready");
 const launchKey = context => `erik-conversations.chat-launch.v1.${JSON.stringify([context.machine, context.workspaceId])}`;
 const saving = new Set();
@@ -70,14 +70,6 @@ const ledgerFields = new Set(["schemaVersion", "status", "token", "title", "agen
 function terminalBaseline() {
   const ids = [...new Set([...terminals().map(t => t.address), ...panes().map(p => p.terminal).filter(Boolean)])];
   return ids.length <= 512 && ids.every(id => typeof id === "string" && id.length > 0 && id.length <= 512) ? ids : null;
-}
-
-function profileDescription(result) {
-  if (!result.ok) throw new Error(result.errors.map(e => e.message).join("\n"));
-  const value = result.value;
-  if (value?.schemaVersion !== 1 || typeof value.effective?.agentKey !== "string")
-    throw new Error("Unsupported launch-profile description. Expected contract v0 / schema 1.");
-  return value;
 }
 
 function pendingLaunch(context) {
@@ -194,11 +186,9 @@ export class ChatLauncher {
     cx.spawn(async cx => {
       try {
         this.choices = await knownAgents({ on: this.context.machine });
-        if (this.settings) await this.refreshSettings();
-        if (binding?.protocol !== "launch-profile-v1" && this.adapter) {
-          this.description = profileDescription(await this.adapter.describeLaunchProfile(this.context, {}));
-          this.agentKey = this.description.effective.agentKey;
-        }
+        const selection = this.settings ? await this.settings.initialize(this.adapter) :
+          this.adapter ? await describeLegacyChatProfile(this.adapter, this.context) : {};
+        if (!this.closed) Object.assign(this, selection);
         const launch = pendingLaunch(this.context);
         this.launch = launch;
         this.error = launch?.error ?? null;
@@ -219,12 +209,8 @@ export class ChatLauncher {
   }
 
   async refreshSettings() {
-    await this.settings.refresh();
-    if (!this.closed && !this.settings.error && this.settings.view &&
-        this.settings.binding.protocol === "launch-profile-v1") {
-      this.agentKey = this.settings.view.agent.value;
-      this.rememberModel = this.settings.edits.rememberModel;
-    }
+    const selection = await this.settings.refresh();
+    if (!this.closed) Object.assign(this, selection);
   }
 
   target() {
@@ -252,11 +238,8 @@ export class ChatLauncher {
           this.context = this.captured.context;
           this.source = this.captured.source;
           this.workspaceName = this.captured.name;
-          this.settings.edits = copy(draft.edits);
-          this.settings.view = copy(draft.view);
-          this.settings.captured = this.captured;
-          this.rememberModel = draft.edits.rememberModel;
-          if (this.settings.binding.protocol === "launch-profile-v1") await this.refreshSettings();
+          const selection = await this.settings.apply(draft);
+          if (!this.closed) Object.assign(this, selection);
           if (!this.closed) cx.notify();
         } finally {
           this.finishSettings = null;

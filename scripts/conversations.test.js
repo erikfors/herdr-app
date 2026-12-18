@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { projectChatProfile } from "../defaults/mods/erik-conversations/chat-profile-view.js";
-import { createChatProfileBinding } from "../defaults/mods/erik-conversations/chat-profile-binding.js";
+import { createChatProfileBinding, ChatProfileDraft, describeLegacyChatProfile } from "../defaults/mods/erik-conversations/chat-profile-binding.js";
 import { createStoredLaunchProfileService } from "../defaults/mods/erik-conversations/stored-profile-service.js";
 
 const read = path => readFileSync(new URL("../defaults/" + path, import.meta.url), "utf8");
@@ -2258,6 +2258,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   }
   let submit;
   const host = {
+    ChatProfileDraft, describeLegacyChatProfile,
     openOverlay: options => calls.push(options), closeOverlay(id) { (overlayViews.get(id) ?? view)?.close?.(); },
     Input: { new: (...args) => runtimeHost.element(...args) }, InputState: { new: ({ value = "" } = {}) => {
       const input = {

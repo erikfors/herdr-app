@@ -1,6 +1,7 @@
 import { h_flex, v_flex, Checkbox } from "gpui-base";
 import { theme, openOverlay, closeOverlay, spaces, knownAgents } from "herdr";
 import { formatProfileError } from "./profile-helpers.js";
+import { ChatProfileDraft } from "./chat-profile-binding.js";
 
 // UI-only projection boundary, NOT the producer's profile schema.
 // The canonical bridge remains opt-in; production dispatch is disconnected.
@@ -78,38 +79,14 @@ export function connectionSummary(kind, category, handle, cx) {
     .child(names);
 }
 
-export class ChatSettingsDraft {
-  constructor(captured, binding) {
-    this.captured = captured;
-    this.binding = binding;
-    this.edits = binding.protocol === "launch-profile-v1" ? {} : { rememberModel: true };
-    this.view = null;
-    this.revision = 0;
-  }
-  async refresh() {
-    const revision = ++this.revision;
-    this.loading = true;
-    this.error = null;
-    try {
-      const view = await this.binding.describe(this.captured, clone(this.edits), this);
-      if (revision !== this.revision || this.closed) return;
-      this.view = view;
-      if (this.binding.protocol === "launch-profile-v1" && !Object.hasOwn(this.edits, "rememberModel"))
-        this.edits.rememberModel = view.rememberModel;
-    } catch (error) {
-      if (revision === this.revision && !this.closed) {
-        this.view = null;
-        this.error = String(error.message ?? error);
-      }
-    } finally { if (revision === this.revision) this.loading = false; }
-  }
+export class ChatSettingsDraft extends ChatProfileDraft {
   change(field, value, cx) {
     if (this.closed || this.loading) return;
     this.edits[field] = value;
     return cx.spawn(async cx => { await this.refresh(); cx.notify(); });
   }
   close() {
-    this.closed = true; ++this.revision;
+    super.close();
     if (this.editorId) editors.delete(this.editorId);
   }
 }
@@ -131,14 +108,10 @@ export class ChatSettingsEditor {
     this.handle = cx.focus_handle();
     this.handle.focus();
     if (!this.entry) return;
-    this.draft = new ChatSettingsDraft(this.entry.draft.captured, this.entry.draft.binding);
-    this.draft.edits = clone(this.entry.draft.edits);
-    this.draft.view = clone(this.entry.draft.view);
+    this.draft = this.entry.draft.fork();
     this.fields = new Set(writableGroups(this.draft.view, ["agent", "autopilot", "connections"]));
-    const canonical = this.draft.binding.protocol === "launch-profile-v1";
-    if (canonical) this.draft.loading = true;
     cx.spawn(async cx => {
-      await Promise.all([this.refreshAgents(), ...(canonical ? [this.draft.refresh()] : [])]);
+      await Promise.all([this.refreshAgents(), this.draft.refreshOwner()]);
       if (!this.closed) cx.notify();
     });
   }

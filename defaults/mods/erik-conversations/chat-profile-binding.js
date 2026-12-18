@@ -2,6 +2,7 @@ import { projectChatProfile } from "./chat-profile-view.js";
 import { formatProfileError } from "./profile-helpers.js";
 
 const owns = (value, key) => Object.hasOwn(value, key);
+const clone = value => JSON.parse(JSON.stringify(value));
 const lastAllocated = new Map();
 let nextAttempt = 0;
 const failure = (code, field, message, remedy = null) => ({ ok: false, code, field, message, remedy });
@@ -42,6 +43,68 @@ function writableFields(description) {
       (runtime.flags.mcpEnable || runtime.flags.mcpDisable || runtime.flags.builtinDisable) ? ["connections"] : []),
     ...(runtime.flags.model ? ["model"] : []),
   ];
+}
+
+export async function describeLegacyChatProfile(adapter, context) {
+  const result = await adapter.describeLaunchProfile(context, {});
+  if (!result.ok) throw new Error(result.errors.map(e => e.message).join("\n"));
+  const value = result.value;
+  if (value?.schemaVersion !== 1 || typeof value.effective?.agentKey !== "string")
+    throw new Error("Unsupported launch-profile description. Expected contract v0 / schema 1.");
+  return { description: value, agentKey: value.effective.agentKey };
+}
+
+export class ChatProfileDraft {
+  constructor(captured, binding) {
+    this.captured = captured;
+    this.binding = binding;
+    this.ownerScoped = binding.protocol === "launch-profile-v1";
+    this.edits = this.ownerScoped ? {} : { rememberModel: true };
+    this.view = null;
+    this.revision = 0;
+  }
+  async initialize(adapter) {
+    const selection = await this.refresh();
+    return !this.ownerScoped && adapter
+      ? describeLegacyChatProfile(adapter, this.captured.context) : selection;
+  }
+  async refresh() {
+    const revision = ++this.revision;
+    this.loading = true;
+    this.error = null;
+    try {
+      const view = await this.binding.describe(this.captured, clone(this.edits), this);
+      if (revision !== this.revision || this.closed) return {};
+      this.view = view;
+      if (this.ownerScoped && !owns(this.edits, "rememberModel"))
+        this.edits.rememberModel = view.rememberModel;
+      return this.ownerScoped
+        ? { agentKey: view.agent.value, rememberModel: this.edits.rememberModel } : {};
+    } catch (error) {
+      if (revision === this.revision && !this.closed) {
+        this.view = null;
+        this.error = String(error.message ?? error);
+      }
+      return {};
+    } finally { if (revision === this.revision) this.loading = false; }
+  }
+  fork() {
+    const draft = new this.constructor(this.captured, this.binding);
+    draft.edits = clone(this.edits);
+    draft.view = clone(this.view);
+    if (this.ownerScoped) draft.loading = true;
+    return draft;
+  }
+  refreshOwner() {
+    return this.ownerScoped ? this.refresh() : Promise.resolve({});
+  }
+  async apply(draft) {
+    this.captured = draft.captured;
+    this.edits = clone(draft.edits);
+    this.view = clone(draft.view);
+    return { rememberModel: this.edits.rememberModel, ...await this.refreshOwner() };
+  }
+  close() { this.closed = true; ++this.revision; }
 }
 
 export function createChatProfileBinding(service) {
