@@ -79,21 +79,23 @@ export function createLaunchProfileHost(host) {
         if (result.identity !== runtime.identity || result.revision !== runtime.revision)
           return unavailableConnections("stale");
         return Object.fromEntries(["mcp", "plugins"].map(category => {
-          const value = result.connections?.[category];
-          if (!value || !["ready", "empty", "unknown", "failed", "unsupported"].includes(value.status) ||
-              !Array.isArray(value.entries) || value.entries.length > 512) throw Error("invalid metadata");
-          const entries = value.entries.map(row => {
-            if (!text(row.id) || !/^[\w:.-]+$/.test(row.id) || !safeConnectionName(row.name) ||
-                !["user", "workspace", "plugin", "builtin", "unknown"].includes(row.source))
-              throw Error("invalid identity");
-            return { id: row.id, name: row.name, source: row.source,
-              enabled: [true, false].includes(row.enabled) ? row.enabled : null,
-              restriction: "unknown", availability: row.source === "unknown" ? "unknown" : "detected",
-              connectivity: "unknown", control: category === "mcp" && runtime.flags.mcpDisable ? "launch-only" : "unsupported",
-              actions: { enable: false, disable: category === "mcp" && runtime.flags.mcpDisable === true } };
-          });
-          return [category, { status: value.status, source: category === "mcp" ? "copilot-mcp-list" : "copilot-plugin-list",
-            scope: category === "mcp" ? "launch" : "inherited", revision: text(value.revision) ? value.revision : null, entries }];
+          try {
+            const value = result.connections?.[category];
+            if (!value || !["ready", "empty", "unknown", "failed", "unsupported"].includes(value.status) ||
+                !Array.isArray(value.entries) || value.entries.length > 512) throw Error("invalid metadata");
+            const entries = value.entries.map(row => {
+              if (!text(row.id) || !/^[\w:.-]+$/.test(row.id) || !safeConnectionName(row.name) ||
+                  !["user", "workspace", "plugin", "builtin", "unknown"].includes(row.source))
+                throw Error("invalid identity");
+              return { id: row.id, name: row.name, source: row.source,
+                enabled: [true, false].includes(row.enabled) ? row.enabled : null,
+                restriction: "unknown", availability: row.source === "unknown" ? "unknown" : "detected",
+                connectivity: "unknown", control: category === "mcp" && runtime.flags.mcpDisable ? "launch-only" : "unsupported",
+                actions: { enable: false, disable: category === "mcp" && runtime.flags.mcpDisable === true } };
+            });
+            return [category, { status: value.status, source: category === "mcp" ? "copilot-mcp-list" : "copilot-plugin-list",
+              scope: category === "mcp" ? "launch" : "inherited", revision: text(value.revision) ? value.revision : null, entries }];
+          } catch { return [category, unavailableConnections("failed")[category]]; }
         }));
       } catch { return unavailableConnections("failed"); }
     },
