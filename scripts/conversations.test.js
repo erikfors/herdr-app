@@ -104,7 +104,7 @@ test("chat setup dispatches once to its captured target and remembers only the e
   release(); await first; await ui.settle();
   assert.equal(validations.length, 1);
   assert.deepEqual(calls, [["tab.new", {
-    space: "a", argv: ["my-copilot"], folder: "/captured", name: calls[0][1].name, focus: false,
+    space: "a", argv: ["my-copilot"], name: calls[0][1].name, focus: false,
   }]]);
   assert.deepEqual(remembered, []);
   const token = calls[0][1].name;

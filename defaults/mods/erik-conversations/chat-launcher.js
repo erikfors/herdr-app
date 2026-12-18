@@ -8,6 +8,40 @@ let profileAdapter = null;
 export function configureChatLauncher(adapter) { profileAdapter = adapter; }
 export function hasLaunchProfileAdapter() { return profileAdapter !== null; }
 
+function inheritedFolder(space) {
+  const tab = space.tabs.find(t => t.active)?.id;
+  const candidates = panes().filter(p => p.tab === tab);
+  const selected = candidates.find(p => p.focused);
+  if (selected) return selected.cwd ?? space.folder ?? "";
+  const folders = new Set(candidates.map(p => p.cwd ?? space.folder ?? ""));
+  return folders.size > 1 ? null : folders.values().next().value ?? space.folder ?? "";
+}
+
+export function captureChatLaunchContext(space) {
+  const source = space.tabs.find(t => t.active)?.id ?? null, focus = focused();
+  return Object.freeze({
+    context: Object.freeze({ machine: space.machine ?? null, workspaceId: space.id }),
+    source, focus: focus && Object.freeze({ ...focus }), name: space.name ?? space.id,
+    folder: Object.freeze({ ...workspaceLaunchFolder(space, source) }),
+    inheritedFolder: inheritedFolder(space),
+  });
+}
+
+export function chatLaunchFolderArgs(captured, target, override = "") {
+  if (override) return { folder: override };
+  if ("folder" in captured.folder) return { ...captured.folder };
+  if (captured.inheritedFolder === null || inheritedFolder(target) !== captured.inheritedFolder)
+    throw new Error("Inherited launch folder changed or cannot be verified. Reopen New chat; no chat was started.");
+  // Omitting folder retains native follow/home fallback, including disappearance after dispatch.
+  return {};
+}
+
+export function chatLaunchFocus(captured, target) {
+  const now = focused();
+  return target.active === true && (captured.source === null || target.tabs.some(t => t.id === captured.source && t.active)) &&
+    (!captured.focus || ["space", "tab", "pane", "terminal", "shown", "agent"].every(key => captured.focus[key] === now?.[key]));
+}
+
 function button(id, label, action) {
   const t = theme();
   return h_flex().id(id).h(32).px(8).items_center().rounded(6).cursor_pointer()
@@ -87,23 +121,19 @@ export function reconcileChatLaunches(cx) {
 
 export class ChatLauncher {
   constructor(space, cx) {
-    this.context = Object.freeze({ machine: space.machine ?? null, workspaceId: space.id });
-    this.source = space.tabs.find(t => t.active)?.id ?? null;
-    const focus = focused();
-    this.sourceFocus = focus && { ...focus };
+    this.captured = captureChatLaunchContext(space);
+    this.context = this.captured.context;
+    this.source = this.captured.source;
     this.workspaceName = space.name ?? space.id;
     this.adapter = profileAdapter;
-    const resolved = workspaceLaunchFolder(space, this.source);
-    this.folder = "folder" in resolved ? resolved.folder :
-      panes().find(p => p.tab === this.source && p.focused)?.cwd ||
-      panes().find(p => p.tab === this.source)?.cwd || space.folder || "";
-    this.explicitFolder = "folder" in resolved || Boolean(this.folder);
+    const resolved = this.captured.folder;
+    this.folder = "folder" in resolved ? resolved.folder : this.captured.inheritedFolder ?? "";
     const root = workspaceLaunchFolder(space, null);
     this.folderLabel = "folder" in resolved && resolved.folder !== root.folder ? "Chat override" :
       !("folder" in root) ? "Legacy workspace inheritance" :
       workspaceRoot(space) ? "Workspace root (or matching chat override)" : "Unassigned root — machine home fallback";
     this.title = InputState.new({ value: "", placeholder: "Optional chat title" });
-    this.path = InputState.new({ value: this.folder, placeholder: "Inherit captured folder" });
+    this.path = InputState.new({ value: "", placeholder: "Inherit captured folder" });
     this.agentKey = "copilot";
     this.remember = true;
     this.state = "loading";
@@ -167,7 +197,7 @@ export class ChatLauncher {
     if (this.closed || this.state !== "editing") return;
     this.state = "validating";
     this.error = null;
-    const title = this.title.value().trim(), folder = this.path.value().trim() || this.folder;
+    const title = this.title.value().trim(), folderOverride = this.path.value().trim();
     const key = this.agentKey, remember = this.remember;
     return cx.spawn(async cx => {
       try {
@@ -190,17 +220,15 @@ export class ChatLauncher {
             throw new Error("Profile adapter returned an invalid prepared launch.");
           prepared = copy(prepared);
         }
-        await validateWorkspaceFolder(folder, this.context.machine);
+        const requested = folderOverride ? { folder: folderOverride } : this.captured.folder;
+        if ("folder" in requested) await validateWorkspaceFolder(requested.folder, this.context.machine);
         if (this.closed) return;
         const target = this.target();
         const outstanding = pendingLaunch(this.context);
         if (outstanding && ["pending", "created"].includes(outstanding.status))
           throw new Error("Creation pending — do not retry. Native confirmation required.");
-        const source = target.tabs.find(t => t.id === this.source);
-        const now = focused();
-        const unchanged = !this.sourceFocus || ["space", "tab", "pane", "terminal", "shown", "agent"]
-          .every(key => this.sourceFocus[key] === now?.[key]);
-        const focus = target.active === true && (this.source === null || source?.active === true) && unchanged;
+        const folder = chatLaunchFolderArgs(this.captured, target, folderOverride);
+        const focus = chatLaunchFocus(this.captured, target);
         this.launch = {
           schemaVersion: 1, status: "pending",
           token: `Chat pending ${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
@@ -209,7 +237,7 @@ export class ChatLauncher {
         setShared(launchKey(this.context), this.launch);
         this.state = "dispatched";
         run("tab.new", { space: this.context.workspaceId, ...(prepared ? { argv: prepared.argv } : {}),
-          ...(folder || this.explicitFolder ? { folder } : {}),
+          ...folder,
           name: this.launch.token, focus });
       } catch (error) {
         this.error = String(error.message ?? error);
