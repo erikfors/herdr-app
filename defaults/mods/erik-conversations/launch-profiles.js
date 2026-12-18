@@ -33,7 +33,8 @@ export function createLaunchProfileService(host) {
     const runtime = copy(await host.readRuntime(target));
     const models = await readCatalog(target, runtime);
     if (!same(host.captureTarget(target), target)) return failure("stale-target", "target", "Target changed.");
-    const draft = { model: null, reasoning: null, autopilot: runtime.flags.mode ? true : null,
+    const presetMode = hasFlag(runtime.argv, ["--mode", "--autopilot", "--plan"]);
+    const draft = { model: null, reasoning: null, autopilot: runtime.flags.mode && !presetMode ? true : null,
       ...state.draft };
     const issues = [];
     if (draft.model && (models.status !== "ready" || !models.models.some(model =>
@@ -44,7 +45,7 @@ export function createLaunchProfileService(host) {
       mcp: { status: "unsupported", source: null, scope: "launch" },
       plugins: { status: "unsupported", source: null, scope: "launch" } },
       draft, state, provenance: { model: "runtime", reasoning: "runtime",
-        autopilot: runtime.flags.mode ? "default" : "runtime", ...state.provenance }, issues });
+        autopilot: presetMode ? "preset" : runtime.flags.mode ? "default" : "runtime", ...state.provenance }, issues });
     descriptions.add(result.value);
     return result;
   }
