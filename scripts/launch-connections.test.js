@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createLaunchProfileService } from "../defaults/mods/erik-conversations/launch-profiles.js";
+import { createLaunchProfileHost } from "../defaults/mods/erik-conversations/launch-profile-host.js";
 
 const target = { machine: "fictional", workspace: "work", sourceTab: "chat", preset: "copilot", folder: "C:\\Fictional" };
 const runtime = { installed: true, identity: "runtime-1", revision: "v1", argv: ["copilot"],
@@ -14,6 +15,31 @@ const connections = () => ({
   plugins: { status: "ready", source: "copilot-plugin-list", scope: "inherited", revision: "plugins-1",
     entries: [{ id: "opaque-addon", name: "fictional-addon", source: "plugin", enabled: true,
       restriction: "unknown", availability: "detected", connectivity: "unknown", control: "unsupported" }] },
+});
+
+test("target metadata projects mixed sources and preserves category-specific failures without exposing configuration", async () => {
+  const calls = [];
+  const detected = connections();
+  detected.plugins = { status: "failed", source: "copilot-plugin-list", scope: "inherited", revision: null, entries: [] };
+  const adapter = createLaunchProfileHost({
+    exec: async (command, args, options) => {
+      calls.push({ command, args, options });
+      return { code: 0, stdout: JSON.stringify({ identity: "runtime-1", revision: "v1", connections: detected }) };
+    },
+  });
+  const found = await adapter.readConnections(target, { ...runtime, source: "copilot-help",
+    flags: { ...runtime.flags, mcpList: true, pluginList: true } });
+  assert.deepEqual(found.mcp.entries.map(row => row.source), ["user", "plugin", "builtin"]);
+  assert.equal(found.plugins.status, "failed");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].command, "node");
+  assert.equal(calls[0].options.on, "fictional");
+  assert.equal(calls[0].options.cwd, target.folder);
+  assert.equal(JSON.parse(calls[0].args.at(-1)).operation, "connections");
+  const service = createLaunchProfileService(host({ readConnections: async () => found }));
+  const { value: description } = await service.describeLaunchProfile(target);
+  assert.equal(description.capabilities.plugins.counts.detected, null);
+  assert.equal((await prepare(service, description, intent([], ["opaque-user"]))).ok, true);
 });
 const host = overrides => ({
   captureTarget: () => structuredClone(target), readRuntime: async () => structuredClone(runtime),
