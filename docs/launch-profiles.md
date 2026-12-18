@@ -382,6 +382,12 @@ machine's verification invokes Brain's `Assert-StorePath.ps1`. The portable guar
 is checked in; no other developer needs a personal Brain path. The profile must
 be owned, fictional, fresh and outside every Git worktree. No GUI is opened.
 
+The normal script suite executes only the actual guard function, not the native
+restart proof. Windows verification requires PowerShell 7 (`pwsh`). On other
+hosts, missing `pwsh` explicitly skips this check: the guard is not verified
+there and its proof remains pending. An available but failing verifier fails
+the test rather than claiming a guard pass.
+
 No shipped-schema migration is introduced. Unpublished whole-profile records
 and other keys remain untouched. Before a future migration, back up only feature
 keys outside Git; verify fictional legacy/newer-schema cases. Rollback restores

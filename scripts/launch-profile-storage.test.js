@@ -336,7 +336,7 @@ test("reordered expected revision fields save and prepare without a false stale 
     fields: { autopilot: true }, expectedRevisions: reordered })).code, "stale-state");
 });
 
-test("checked-in store guard accepts fictional outside-Git paths and rejects ignored checkout paths", () => {
+test("checked-in store guard accepts fictional outside-Git paths and rejects ignored checkout paths", t => {
   const repo = fileURLToPath(new URL("../", import.meta.url));
   const outside = resolve(repo, "..", "herdr-profile-guard-fictional", "app-home", "shared.json");
   const inside = join(repo, "target", "fictional-profile-guard", "shared.json");
@@ -344,6 +344,7 @@ test("checked-in store guard accepts fictional outside-Git paths and rejects ign
   assert.equal(ignored.status, 0, ignored.stderr);
   const command = `
     $ErrorActionPreference = 'Stop'
+    if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 verifier required; guard not verified.' }
     $tokens = $null; $errors = $null
     $ast = [Management.Automation.Language.Parser]::ParseFile(
       $env:HERDR_PROFILE_GUARD_SOURCE, [ref]$tokens, [ref]$errors)
@@ -371,7 +372,13 @@ test("checked-in store guard accepts fictional outside-Git paths and rejects ign
       HERDR_PROFILE_GUARD_SOURCE: join(repo, "scripts", "check-launch-profile-store.ps1"),
       HERDR_PROFILE_GUARD_OUTSIDE: outside, HERDR_PROFILE_GUARD_INSIDE: inside },
   });
-  assert.equal(result.error, undefined);
+  if (result.error?.code === "ENOENT" && process.platform !== "win32") {
+    t.skip("PowerShell verifier unavailable; guard not verified");
+    return;
+  }
+  assert.equal(result.error, undefined, process.platform === "win32"
+    ? "PowerShell 7 verifier unavailable on Windows; guard not verified."
+    : "PowerShell verifier could not start; guard not verified.");
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), "outside accepted; ignored checkout rejected");
 });
