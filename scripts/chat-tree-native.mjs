@@ -27,6 +27,7 @@ Object.assign(env, {
 });
 const invoke = (exe, args, timeout = 10000) => {
   const r = spawnSync(exe, args, { env, cwd: home, windowsHide: true, encoding: "utf8", timeout });
+  if (r.error || r.status !== 0) console.error(JSON.stringify({ fixtureCommand: args[0], pid: r.pid, stdout: r.stdout, stderr: r.stderr }));
   if (r.error) throw r.error;
   assert.equal(r.status, 0, `${args.join(" ")}: ${r.stderr}`);
   return r.stdout;
@@ -194,7 +195,13 @@ export default class extends View { render() { return div().child("Fictional tre
   invoke(app, ["check", join(home, "native-mod")], 30000);
   console.log(JSON.stringify({ stopped: stopped.members.length, forced: forced.members.length,
     unrelatedPreserved: true, nativeModCheck: true, closeBlocked: true, structuralAppProof: "pending" }));
+} catch (error) {
+  console.error(`Isolated tree proof failed: ${error.message}`);
+  throw error;
 } finally {
+  if (started) for (const address of owned) {
+    if (hc(["get", address]).state !== "finished") hc(["kill", address]);
+  }
   await rpc?.close();
   if (started) invoke(core, ["server", "stop", "--json"]);
   process.chdir(parent);
