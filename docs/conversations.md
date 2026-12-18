@@ -114,6 +114,30 @@ projection never discovers models, builds argv or writes profile state itself.
 Its configured renderer blocks launch until the revised producer is integrated.
 The older v0 lifecycle fixture path remains separate.
 
+`chat-profile-view.js` is the one pure v1 presentation projection:
+`projectChatProfile(description, { draft?, rememberModel? })`. It consumes the
+canonical contract at producer `fc6ab9f0d10b8f87cda77d14e46a86d05b38bb53`
+(`docs/launch-profiles.md` there), not a v0 fixture schema. Optional `draft` is a
+complete staged v1 intent; the projection does not resolve saved layers or merge
+profile defaults. Model choice IDs are UI-only serialized identity pairs;
+each option's `intent` is the corresponding canonical `{id, provider}` or null.
+The eventual binding must map selections through those source options, retain
+the original producer description with its service instance separately, and
+never pass a cloned view DTO to preparation. Native folder, executable and argv
+are excluded from the returned view.
+
+All source-provided model/effort choices remain visible, with restricted,
+ambiguous or runtime-unsupported choices unavailable for selection. Null means
+runtime inheritance; unknown effort metadata is not an empty supported list.
+Discovery failures and stale selections remain visible rather than silently
+substituting a model. These are display affordances, not replacement validation:
+the producer alone decides whether an actual prepared launch is valid.
+Connection category readiness is shown without inventing #34 item/count shapes.
+Even a ready category without that contract stays unknown in the summary.
+Project-default saving stays unavailable until #33 supplies the writer contract.
+No service import, native binding, persistence operation or production activation
+is added by this projection; its current tests use only canonical fictional inputs.
+
 The compact title-first renderer uses current theme tokens and supplied model/
 reasoning options. **Remember model** stages model/reasoning intent only.
 MCP/plugin summaries count selected intent, not live health; unknown discovery

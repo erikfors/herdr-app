@@ -217,7 +217,10 @@ supplied model/reasoning choices and connection counts/names, with names also
 available on keyboard focus. Its separate Advanced dialog edits the draft;
 Apply is temporary, Cancel discards edits, and an explicit project-default save
 uses the binding's selected fields. Model fields are opt-in for that save.
-Production mapping, launch and persistence remain gated on the profile service.
+`chat-profile-view.js` projects canonical v1 descriptions without retaining runtime
+paths/argv. Its caller keeps the original description and service identity outside
+the view DTO. Native binding, launch and persistence remain disconnected; connection
+details and project-default saves stay gated pending their producer contracts.
 Autopilot belongs only in Advanced and needs a supported engine seam.
 Agents selects the workspace's direct tab by ID or launches it on first use.
 Pending launches are matched on workspace updates, including after reload.
