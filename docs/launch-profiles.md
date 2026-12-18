@@ -269,8 +269,10 @@ Model remembering defaults on. An eligible success with it off removes the old
 model seed. Agent, project and Autopilot never become implicit launch memory.
 Memory is scoped to machine/workspace/compatible preset; an unsupported remembered
 model stays visible for an explicit correction rather than silently inheriting.
-`state.nextOrder` supplies the next scope order after a service/process reload;
-consumers increment it locally for additional concurrent attempts.
+`state.nextOrder` is a persisted lower-bound hint, not an allocation. #22 owns
+one synchronous in-process allocator shared by all concurrent drafts, scoped
+to machine/workspace/preset. Allocate above both that hint and the last
+in-process order; two drafts must never independently reuse the same hint.
 When describe omits `preset`, explicit saved app then project Agent selection
 seeds it, otherwise Bob (`copilot`). An explicit request preset wins. Agent null
 explicitly uses Bob; reset inherits the lower selection. Agent selection uses
@@ -305,6 +307,31 @@ memory only. Successful-launch recording checks each category independently,
 then monotonic order; duplicate receipts do not write. Consumers must supply
 unique attempt IDs and increasing orders for each target scope, across service
 reloads. Service calls serialize locally; this is **not cross-process CAS**.
+
+### #22 consumer handoff
+
+Keep the allocator with the native lifecycle owner, not inside each form:
+
+```js
+const lastAllocated = new Map(); // shared across #22's concurrently open drafts
+function allocateOrder(description) {
+  const { machine, workspace, preset } = description.target;
+  const key = JSON.stringify([machine, workspace, preset]);
+  const order = Math.max(description.state.nextOrder, lastAllocated.get(key) ?? 0) + 1;
+  lastAllocated.set(key, order);
+  return order;
+}
+```
+
+For two descriptions with `nextOrder:1`, this allocates 2 then 3, not 1 twice.
+#22 also allocates unique attempt IDs. Keep the **original prepared snapshot**
+with its creating service instance until positively reconciled native creation,
+then pass it unchanged to that instance's recorder and native verifier. After a
+reload, serialized/reconstructed snapshots are ineligible: describe and prepare
+fresh for future attempts; do not reconstruct an old success or retry native
+creation merely to record memory. New allocations still respect the persisted
+hint. The revision dictionary is compared by exact field values/key set,
+independently of property insertion order.
 
 ### Guarded durability and compatibility
 

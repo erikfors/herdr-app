@@ -1,6 +1,8 @@
 export const launchProfileKey = "erik-conversations.launch-profiles.v1";
 const copy = value => JSON.parse(JSON.stringify(value));
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const sameRevisions = (a, b) => b && typeof b === "object" && !Array.isArray(b) &&
+  Object.keys(a).length === Object.keys(b).length &&
+  Object.keys(a).every(key => Object.hasOwn(b, key) && a[key] === b[key]);
 const empty = () => ({ schema: 1, revision: 0, apps: [], workspaces: [] });
 const revisions = () => ({ modelDefaults: 0, connectionDefaults: 0, intentDefaults: 0,
   modelPreference: 0, connectionPreference: 0 });
@@ -149,7 +151,7 @@ export function createLaunchProfileStore(host) {
     const loaded = load();
     if (!loaded.record) return profileFailure("read-only");
     const state = stateFor(loaded.record, target, loaded.status);
-    if (expected && !same(state.revisions, expected)) return profileFailure("stale-state");
+    if (expected && !sameRevisions(state.revisions, expected)) return profileFailure("stale-state");
     const record = loaded.record;
     const result = operation(record, state);
     if (result?.ok === false) return result;

@@ -12,6 +12,8 @@ const success = value => freeze({ ok: true, value: copy(value) });
 const failure = (code, field, message, remedy = "Refresh setup.") =>
   freeze({ ok: false, code, field, message, remedy });
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const sameRevisions = (a, b) => Object.keys(a).length === Object.keys(b).length &&
+  Object.keys(a).every(key => Object.hasOwn(b, key) && a[key] === b[key]);
 const hasFlag = (argv, names) => argv.slice(1).some(arg => names.some(name =>
   arg === name || arg.startsWith(name + "=")));
 
@@ -71,7 +73,7 @@ export function createLaunchProfileService(host) {
     if (!same(host.captureTarget(description.target), description.target))
       return failure("stale-target", "target", "Target changed.");
     const state = await readState(description.target);
-    if (!same(state.revisions, description.state.revisions))
+    if (!sameRevisions(state.revisions, description.state.revisions))
       return failure("stale-state", "defaults", "Defaults changed.");
     const runtime = copy(await host.readRuntime(description.target));
     if (!runtime.installed) return failure("runtime-unavailable", "agent", "Preset unavailable.");
@@ -122,7 +124,7 @@ export function createLaunchProfileService(host) {
     }
     if (!same(host.captureTarget(description.target), description.target))
       return failure("stale-target", "target", "Target changed.");
-    if (!same((await readState(description.target)).revisions, state.revisions))
+    if (!sameRevisions((await readState(description.target)).revisions, state.revisions))
       return failure("stale-state", "defaults", "Defaults changed.");
     const snapshot = { version: 1, attemptId, order, target: description.target, intent: draft,
       runtime, capabilities: description.capabilities, revisions: description.state.revisions,
