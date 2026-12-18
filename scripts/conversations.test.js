@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { projectChatProfile } from "../defaults/mods/erik-conversations/chat-profile-view.js";
+import { createChatProfileBinding } from "../defaults/mods/erik-conversations/chat-profile-binding.js";
+import { createStoredLaunchProfileService } from "../defaults/mods/erik-conversations/stored-profile-service.js";
 
 const read = path => readFileSync(new URL("../defaults/" + path, import.meta.url), "utf8");
 
@@ -81,6 +83,59 @@ function profileFixture(remembered = []) {
     },
   };
 }
+
+function canonicalProfileFixture() {
+  const store = new Map(), prepared = [], verified = [];
+  let writes = 0;
+  const captured = { context: { machine: null, workspaceId: "s" }, source: null, name: "Fictional" };
+  const host = {
+    captureTarget: request => ({ machine: null, workspace: "s", sourceTab: null, sourcePane: null,
+      folder: "/fictional-transient", ...request }),
+    readRuntime: async target => ({ installed: true, identity: target.preset, revision: "fictional-1",
+      argv: target.preset === "shell" ? [] : [`fictional-${target.preset}`],
+      flags: target.preset === "copilot" ? {
+        model: true, reasoning: true, mode: true, mcpEnable: true, mcpDisable: true, builtinDisable: true,
+      } : {}, source: "fictional" }),
+    readCatalog: async () => ({ status: "ready", revision: "fictional-models", source: "fictional",
+      models: [{ id: "fictional-model", provider: null, label: "Fictional model",
+        efforts: ["low", "high"], available: true, restriction: "enabled" }] }),
+    readConnections: async () => ({
+      mcp: { status: "ready", source: "fictional", revision: "fictional-mcp", entries: [
+        { id: "opaque-a", name: "Fictional server", source: "user", enabled: false,
+          restriction: "unknown", availability: "detected", connectivity: "unknown", control: "launch-only" },
+      ] },
+      plugins: { status: "empty", source: "fictional", revision: "fictional-plugins", entries: [] },
+    }),
+    verifyNativeCreation: async (snapshot, native) => { verified.push({ snapshot, native }); return true; },
+    shared: key => structuredClone(store.get(key) ?? null),
+    setShared(key, value) { writes++; store.set(key, structuredClone(value)); },
+  };
+  const real = createStoredLaunchProfileService(host);
+  const service = { ...real, prepareProfileLaunch: async request => {
+    const result = await real.prepareProfileLaunch(request);
+    if (result.ok) prepared.push(result.value);
+    return result;
+  } };
+  return { service, store, captured, prepared, verified, get writes() { return writes; } };
+}
+
+test("canonical bridge inherits saved Agent and Remember false without writing or exposing launch context", async () => {
+  const f = canonicalProfileFixture();
+  let description = (await f.service.describeLaunchProfile({ machine: null, workspace: "s", preset: "shell" })).value;
+  assert.equal((await f.service.saveLaunchDefaults({ description, scope: "workspace",
+    fields: { agent: "shell" }, expectedRevisions: description.state.revisions })).ok, true);
+  description = (await f.service.describeLaunchProfile({ machine: null, workspace: "s" })).value;
+  assert.equal((await f.service.setRememberLastSetup({ description, rememberModel: false,
+    expectedRevisions: description.state.revisions })).ok, true);
+  const writes = f.writes;
+  const bridge = createChatProfileBinding(f.service);
+  const view = await bridge.describe(f.captured, {});
+  assert.equal(view.agent.value, "shell");
+  assert.equal(view.rememberModel, false);
+  assert.deepEqual(view.defaults.fields, ["agent"]);
+  assert.ok(!JSON.stringify(view).includes("fictional-transient"));
+  assert.equal(f.writes, writes);
+});
 
 // Fictional fields follow docs/launch-profiles.md at producer a2d33bd.
 function v1ProfileDescription() {
