@@ -1,5 +1,5 @@
 import { View, div } from "gpui-kit";
-import * as profiles from "../../defaults/mods/erik-conversations/profile-service.js";
+import * as profiles from "./profile-service.js";
 
 for (const name of ["describeLaunchProfile", "prepareProfileLaunch", "saveLaunchDefaults",
   "setRememberLastSetup", "recordSuccessfulProfileLaunch"]) {
