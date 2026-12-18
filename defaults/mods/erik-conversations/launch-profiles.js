@@ -43,10 +43,13 @@ export function createLaunchProfileService(host) {
     if (draft.model && (models.status !== "ready" || !models.models.some(model =>
       same({ id: model.id, provider: model.provider }, draft.model) && model.available)))
       issues.push({ code: "model-unavailable", field: "model", message: "Choose an available model." });
+    const connectionCheck = await prepareConnections({ readConnections: async () => connections },
+      target, runtime, connections, draft.connections);
+    if (!connectionCheck.ok) issues.push(connectionCheck);
     const result = success({ target, runtime, capabilities: { models,
       autopilot: { status: runtime.flags.mode ? "ready" : "unsupported", source: runtime.source, scope: "launch" },
       ...connections },
-      draft, state, provenance: { model: "runtime", reasoning: "runtime",
+      draft, state, provenance: { model: "runtime", reasoning: "runtime", connections: "runtime",
         autopilot: presetMode ? "preset" : runtime.flags.mode ? "default" : "runtime", ...state.provenance }, issues });
     descriptions.add(result.value);
     return result;
