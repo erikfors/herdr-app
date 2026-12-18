@@ -449,6 +449,7 @@ test("Advanced project Apply recaptures only the explicit project and does not f
   assert.deepEqual(descriptions.at(-1).captured.context, { machine: "remote", workspaceId: "b" });
   assert.equal(descriptions.at(-1).captured.source, "b-source");
   editor.click("advanced-agent"); await editor.settle();
+  assert.ok(editor.text.includes("Terminal"));
   editor.click("advanced-agent-option-0"); await editor.settle();
   editor.click("advanced-apply"); await ui.settle();
   assert.ok(ui.text.includes("Project: Beta"));
