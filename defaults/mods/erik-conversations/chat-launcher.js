@@ -143,6 +143,8 @@ export class ChatLauncher {
     this.choices = [];
     this.title.on("submit", (_e, cx) => this.submit(cx));
     cx.spawn(async cx => {
+      // The task context stays bound to this view across editor callbacks.
+      this.invalidateSettingsOwner = () => { if (!this.closed) cx.notify(); };
       try {
         this.choices = await knownAgents({ on: this.context.machine });
         if (this.settings) await this.settings.refresh();
@@ -190,6 +192,7 @@ export class ChatLauncher {
         this.settings.view = copy(draft.view);
         this.settings.captured = this.captured;
         this.rememberModel = draft.edits.rememberModel;
+        this.invalidateSettingsOwner();
       });
     }
     if (!this.advancedSettingsOpener) {

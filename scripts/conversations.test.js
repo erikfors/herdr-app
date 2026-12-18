@@ -376,9 +376,9 @@ test("settings projection renders supplied model choices and compatible reasonin
   assert.ok(ui.text.includes("MCPs: unknown"));
   assert.ok(ui.text.includes("Plugins: 1 selected"));
   assert.ok(ui.tips.some(t => t.includes("Fictional plugin")));
-  assert.ok(!ui.text.includes("Fictional plugin"));
+  assert.ok(!ui.visibleText.includes("Fictional plugin"));
   ui.focus("chat-summary-plugins"); await ui.settle();
-  assert.ok(ui.text.includes("Fictional plugin"));
+  assert.ok(ui.visibleText.includes("Fictional plugin"));
   ui.click("chat-remember-model"); await ui.settle();
   await ui.click("chat-submit"); await ui.settle();
   assert.ok(ui.text.includes("Settings launch integration pending. No chat was started."));
@@ -532,9 +532,14 @@ test("keyboard focus discloses connection names in the existing snapshot without
     knownAgents: async () => [{ key: "copilot", installed: true }],
   });
   ui.click("new-chat"); await ui.flush();
-  assert.ok(!ui.text.includes("Focus-only MCP"));
+  assert.ok(!ui.visibleText.includes("Focus-only MCP"));
+  const renders = ui.renderCount;
   ui.focus("chat-summary-mcp"); await ui.flush();
-  assert.ok(ui.text.includes("Focus-only MCP"));
+  assert.ok(ui.visibleText.includes("Focus-only MCP"));
+  assert.equal(ui.renderCount, renders);
+  ui.focus("chat-summary-plugins"); await ui.flush();
+  assert.ok(!ui.visibleText.includes("Focus-only MCP"));
+  assert.equal(ui.renderCount, renders);
 });
 
 test("main setup keeps a connection summary with honest unavailable counts and hover names gate, not inline tools", async () => {
@@ -1171,10 +1176,12 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   const handles = new Map();
   const overlayViews = overrides.overlayViews ?? new Map();
   const runtimeHost = overrides.runtimeHost ?? {};
+  const nativeNodes = new WeakMap();
   const text = [], tips = [], inputs = [];
-  let view, stopped = 0, dirty = false;
+  let view, stopped = 0, dirty = false, snapshot, renderCount = 0;
   function element() {
     let id, checked = false;
+    const node = { children: [], height: null, clips: false, focusHeight: undefined, handle: null };
     const el = new Proxy({}, { get: (_, key) => (...args) => {
       if (key === "id") id = args[0];
       if (key === "on_click") events.set(id, args[0]);
@@ -1182,13 +1189,44 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
       if (key === "on_change") events.set(id, (_event, cx) => args[0](!checked, cx));
       if (key === "on_mouse_down" && args[0] === "right") events.set(`right:${id}`, args[1]);
       if (key === "on_key_down") events.set(`key:${id}`, args[0]);
-      if (key === "track_focus") handles.set(id, args[0]);
+      if (key === "track_focus") { handles.set(id, args[0]); node.handle = args[0]; }
+      if (key === "h") node.height = args[0];
+      if (key === "h_auto") node.height = null;
+      if (key === "overflow_hidden") node.clips = true;
+      if (key === "focus") {
+        const style = new Proxy({}, { get: (_, method) => (...values) => {
+          if (method === "h") node.focusHeight = values[0];
+          if (method === "h_auto") node.focusHeight = null;
+          return style;
+        } });
+        args[0](style);
+      }
       if (key === "tooltip") tips.push(args[0]);
       if (key === "child" && typeof args[0] === "string") text.push(args[0]);
+      if (key === "child") node.children.push(args[0]);
+      if (key === "children") node.children.push(...args[0]);
       if (key === "when" && args[0]) args[1](el);
       return el;
     } });
+    nativeNodes.set(el, node);
     return el;
+  }
+  // Evaluate the retained snapshot's supported height/focus clipping, not a
+  // script re-render. Native visual/layout proof remains a separate gate.
+  function materialized(value) {
+    if (typeof value === "string") return { text: [value], height: 16 };
+    const node = value && nativeNodes.get(value);
+    if (!node) return { text: [], height: 0 };
+    const height = node.handle?.is_focused() && node.focusHeight !== undefined ? node.focusHeight : node.height;
+    const limit = node.clips && typeof height === "number" ? height : Infinity;
+    const visible = [];
+    let used = 0;
+    for (const child of node.children) {
+      const content = materialized(child);
+      if (used + content.height <= limit) visible.push(...content.text);
+      used += content.height;
+    }
+    return { text: visible, height: typeof height === "number" ? height : used };
   }
   let submit;
   const host = {
@@ -1246,7 +1284,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   } };
   runtimeHost.element = element;
   view.init?.(props, cx);
-  view.render(cx);
+  snapshot = view.render(cx); ++renderCount;
   dirty = false;
   async function flush(force = false) {
     while (tasks.length) await Promise.all(tasks.splice(0));
@@ -1257,9 +1295,10 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     text.length = 0;
     events.clear();
     runtimeHost.element = element;
-    view.render(cx);
+    snapshot = view.render(cx); ++renderCount;
   }
-  return { text, tips, get inputCount() { return inputs.length; }, get stopped() { return stopped; }, has: id => events.has(id),
+  return { text, tips, get visibleText() { return materialized(snapshot).text; }, get renderCount() { return renderCount; },
+  get inputCount() { return inputs.length; }, get stopped() { return stopped; }, has: id => events.has(id),
   settle: () => flush(true), flush: () => flush(), openOverlay() {
     const options = calls.at(-1);
     return mount({ ...options.props, overlay: `overlay-${calls.length}` }, spaces, calls, store,

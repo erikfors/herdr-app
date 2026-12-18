@@ -47,6 +47,7 @@ export function settingsChoice(owner, id, label, field, value, change, cx) {
 }
 
 export function connectionSummary(kind, category, handle, cx) {
+  const t = theme();
   const label = kind === "mcp" ? "MCPs" : "Plugins";
   const known = category?.state === "ready" && Array.isArray(category.items);
   const unknown = known && category.items.some(item => typeof item.selected !== "boolean");
@@ -54,13 +55,18 @@ export function connectionSummary(kind, category, handle, cx) {
   const names = known ? category.items.filter(item => item.selected || typeof item.selected !== "boolean")
     .map(item => `${item.name}${typeof item.selected !== "boolean" ? " (unknown)" : ""}`).join(", ") || "None selected" :
     category?.message ?? "Discovery unavailable";
-  const summary = v_flex().min_w(0).gap(2)
-    .child(settingsButton(`chat-summary-${kind}`, `${label}: ${unknown ? "unknown" : known ? `${selected.length} selected` : category?.state ?? "unavailable"}`,
-      () => handle.focus(), cx).track_focus(handle)
-      .tooltip(`${names}. Selected launch intent; not a live health check.`)
-      .accessibility_label(`${label}: ${names}. Selected launch intent; not a live health check.`));
-  if (handle.is_focused()) summary.child(names);
-  return summary;
+  return v_flex().id(`chat-summary-${kind}`).min_w(0).h(28).px(7).rounded(5).overflow_hidden()
+    .role("button").tab_index(0).track_focus(handle).cursor_pointer()
+    .hover(style => style.bg(t.hover)).focus(style => style.h_auto().bg(t.hover))
+    .on_click(() => handle.focus())
+    .on_key_down((e, cx) => {
+      if (["enter", "space"].includes(e.key)) { handle.focus(); cx.stop_propagation(); }
+    })
+    .tooltip(`${names}. Selected launch intent; not a live health check.`)
+    .accessibility_label(`${label}: ${names}. Selected launch intent; not a live health check.`)
+    .child(h_flex().h(28).flex_none().items_center()
+      .child(`${label}: ${unknown ? "unknown" : known ? `${selected.length} selected` : category?.state ?? "unavailable"}`))
+    .child(names);
 }
 
 export class ChatSettingsDraft {
