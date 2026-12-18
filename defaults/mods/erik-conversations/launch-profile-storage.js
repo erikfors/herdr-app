@@ -110,7 +110,7 @@ export function createLaunchProfileStore(host) {
       remembered.model = { status: "ready" };
     }
     if (workspace?.connectionSeed && workspace.connectionSeed.defaults === rev.connectionDefaults) {
-      if (workspace.connectionSeed.intent !== null) draft.connections = copy(workspace.connectionSeed.intent);
+      draft.connections = copy(workspace.connectionSeed.intent);
       provenance.connections = "remembered";
       remembered.connections = { status: "ready", intent: copy(workspace.connectionSeed.intent) };
     }
