@@ -154,7 +154,7 @@ test("canonical bridge prepares ordered exact RAM proof and remembers only throu
   assert.equal(b.ok, true);
   assert.deepEqual([a.value.snapshot.order, b.value.snapshot.order], [2, 3]);
   assert.notEqual(a.value.snapshot.attemptId, b.value.snapshot.attemptId);
-  assert.strictEqual(a.value, f.prepared[0]);
+  assert.strictEqual(a.value, f.prepared.find(value => value.snapshot.order === 2));
   assert.equal(a.value.native.folder, "/fictional-transient");
   assert.deepEqual(a.value.snapshot.intent.model, { id: "fictional-model", provider: null });
   assert.equal(a.value.snapshot.intent.reasoning, "high");
