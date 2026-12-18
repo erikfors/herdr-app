@@ -4,6 +4,15 @@
 const modelKey = model => model === null ? null : JSON.stringify([model.id, model.provider]);
 const inherited = () => ({ id: null, label: "Inherit runtime", intent: null, disabled: false });
 
+function connectionView(label, capability) {
+  const state = capability.status === "ready" ? "unknown" : capability.status;
+  const message = state === "unsupported" ? `${label} customization unsupported.` :
+    state === "failed" ? `${label} discovery failed.` :
+    state === "stale" ? `${label} discovery stale. Refresh setup.` :
+    `${label} details unavailable; connection integration pending.`;
+  return { state, source: capability.source, scope: capability.scope, message };
+}
+
 export function projectChatProfile(description, staged = {}) {
   const { target, runtime, capabilities, state, provenance } = description;
   const draft = staged.draft ?? description.draft;
@@ -25,6 +34,13 @@ export function projectChatProfile(description, staged = {}) {
   })];
   const selected = models.find(model => modelKey(model) === modelKey(draft.model));
   const selectedOption = options.find(option => option.id === modelKey(draft.model));
+  const modelMessages = [];
+  if (capabilities.models.status !== "ready")
+    modelMessages.push(`Model discovery ${capabilities.models.status}. Inherit runtime or retry discovery.`);
+  if (draft.model !== null && (!selectedOption || selectedOption.disabled))
+    modelMessages.push("Selected model is unavailable. Choose a model or inherit runtime.");
+  else if (options.some(option => option.disabled))
+    modelMessages.push("Some model choices are unavailable or restricted.");
   const reasoning = [inherited(), ...(selected?.efforts ?? []).map(effort => {
     const disabled = !runtime.flags.reasoning || selectedOption.disabled ||
       Boolean(runtime.reasoningValues && !runtime.reasoningValues.includes(effort));
@@ -47,16 +63,19 @@ export function projectChatProfile(description, staged = {}) {
     model: { state: capabilities.models.status, value: modelKey(draft.model),
       label: options.find(option => option.id === modelKey(draft.model))?.label ?? draft.model?.id,
       options, provenance: provenance.model,
-      message: options.some(option => option.disabled) ? "Some model choices are unavailable or restricted." : null },
+      message: modelMessages.join(" ") || null },
     reasoning: { state: reasoningState, value: draft.reasoning, label: draft.reasoning ?? "Inherit runtime",
       options: reasoning, provenance: provenance.reasoning, message: reasoningMessage },
     autopilot: { supported: capabilities.autopilot.status === "ready" && runtime.installed,
-      value: draft.autopilot, provenance: provenance.autopilot },
+      value: draft.autopilot, provenance: provenance.autopilot,
+      message: capabilities.autopilot.status !== "ready" ? `Autopilot ${capabilities.autopilot.status}.` : null },
     rememberModel: staged.rememberModel ?? state.rememberModel,
     connections: {
-      mcp: { state: capabilities.mcp.status },
-      plugins: { state: capabilities.plugins.status },
+      mcp: connectionView("MCP", capabilities.mcp),
+      plugins: connectionView("Plugin", capabilities.plugins),
     },
-    warnings: description.issues.map(issue => `${issue.field}: ${issue.message}`),
+    defaults: { state: "unavailable", message: "Project defaults integration pending." },
+    warnings: [...description.issues.map(issue => `${issue.field}: ${issue.message}`),
+      ...(["malformed", "newer"].includes(state.status) ? ["Saved profile data is read-only."] : [])],
   };
 }

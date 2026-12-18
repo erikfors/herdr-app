@@ -33,7 +33,8 @@ export function settingsToggle(id, label, checked, action, enabled = true) {
 
 export function settingsChoice(owner, id, label, field, value, change, cx) {
   const box = v_flex().gap(2).min_w(0);
-  const enabled = field?.state === "ready" && Boolean(field.options?.length);
+  const enabled = field?.state !== "loading" && field?.disabled !== true &&
+    Boolean(field?.options?.some(option => option.disabled !== true));
   box.child(settingsButton(id, `${label}: ${field?.options?.find(o => o.id === value)?.label ?? field?.label ?? "unavailable"}`,
     cx => { owner.picker = owner.picker === id ? null : id; cx.notify(); }, cx, enabled)
     .tooltip(field?.provenance ?? field?.message ?? label));
@@ -153,6 +154,7 @@ export class ChatSettingsEditor {
   }
   save(cx) {
     if (this.closed || this.entry?.draft.closed || this.busy || this.draft.loading || this.draft.error || !this.draft.view) return;
+    if (this.draft.view.defaults?.state === "unavailable") return;
     this.busy = true; this.error = null; this.saved = false;
     return cx.spawn(async cx => {
       try {
@@ -174,6 +176,7 @@ export class ChatSettingsEditor {
       }).child("Advanced settings");
     if (!this.entry || this.entry.draft.closed) return form.child("Settings draft expired. Reopen Advanced settings.");
     const draft = this.draft, view = draft.view, enabled = !this.busy && !draft.loading;
+    const saveEnabled = enabled && view?.defaults?.state !== "unavailable";
     const change = (field, value, cx) => { if (enabled) return draft.change(field, value, cx); };
     form.child(settingsChoice(this, "advanced-agent", "Agent", {
       state: enabled ? "ready" : "loading",
@@ -184,7 +187,7 @@ export class ChatSettingsEditor {
       state: enabled ? "ready" : "loading", options: spaces().map(s => ({ id: s.id, label: s.name ?? s.id })),
     }, draft.captured.context.workspaceId, (value, cx) => this.changeProject(value, cx), cx));
     const autopilot = draft.edits.autopilot ?? view?.autopilot?.value;
-    form.child(settingsToggle("advanced-autopilot", `Autopilot: ${autopilot === true ? "On" : autopilot === false ? "Off" : "unknown"}`,
+    form.child(settingsToggle("advanced-autopilot", `Autopilot: ${autopilot === true ? "On" : autopilot === false ? "Off" : autopilot === null ? "Inherited" : "unknown"}`,
       autopilot === true, (value, cx) => draft.change("autopilot", value, cx),
       enabled && view?.autopilot?.supported === true).tooltip("Native mode; does not bypass permission policy."));
     if (view?.autopilot?.supported !== true) form.child(view?.autopilot?.message ?? "Autopilot unsupported or unavailable.");
@@ -210,13 +213,14 @@ export class ChatSettingsEditor {
     if (draft.error) form.child(settingsButton("advanced-retry", "Retry discovery", cx =>
       cx.spawn(async cx => { await draft.refresh(); cx.notify(); }), cx, enabled));
     form.child(`Save defaults for project: ${draft.captured.name}`);
+    if (view?.defaults?.message) form.child(view.defaults.message);
     for (const [field, label] of [["agent", "Agent"], ["autopilot", "Autopilot"], ["connections", "Connections"], ["model", "Model and reasoning"]])
       form.child(settingsToggle(`advanced-save-${field}`, label, this.fields.has(field), (value, cx) => {
         if (value) this.fields.add(field); else this.fields.delete(field);
         cx.notify();
-      }, enabled));
+      }, saveEnabled));
     if (this.saved) form.child("Project defaults saved. Cancel will not undo this save.");
-    return form.child(settingsButton("advanced-save", this.busy ? "Saving…" : "Save project defaults", cx => this.save(cx), cx, enabled))
+    return form.child(settingsButton("advanced-save", this.busy ? "Saving…" : "Save project defaults", cx => this.save(cx), cx, saveEnabled))
       .child(h_flex().gap(6)
         .child(settingsButton("advanced-cancel", "Cancel", () => this.dismiss(), cx, !this.busy))
         .child(settingsButton("advanced-apply", "Apply to this chat", () => {
