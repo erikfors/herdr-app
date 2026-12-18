@@ -81,7 +81,8 @@ test("native adapter keeps target execution and maps the complete SDK catalog wi
       calls.push({ command, args, options });
       const request = JSON.parse(args.at(-1));
       return { code: 0, stdout: JSON.stringify(request.operation === "inspect"
-        ? { identity: "installed", revision: "v1", flags: { model: true, reasoning: true, mode: true } }
+        ? { identity: "installed", revision: "v1", executable: "/proven/copilot",
+          flags: { model: true, reasoning: true, mode: true } }
         : { identity: "installed", revision: "v1", models: [
           { id: "fiction-a", name: "Fiction A", supportedReasoningEfforts: ["low", "max"] },
           { id: "fiction-b", name: "Fiction B", policy: { state: "disabled" } },
@@ -132,11 +133,11 @@ test("profile flags never enter prompt/resume presets or an unsupported CLI effo
 
 test("customized native Copilot launches pin the inspected runtime without changing inherited presets", async () => {
   const service = createLaunchProfileService(host({ readRuntime: async () => ({
-    ...runtime, source: "copilot-help", flags: { ...runtime.flags, noAutoUpdate: true },
+    ...runtime, source: "copilot-help", executable: "/proven/copilot", flags: { ...runtime.flags, noAutoUpdate: true },
   }) }));
   const { value: description } = await service.describeLaunchProfile(target);
   const prepare = draft => service.prepareProfileLaunch({ description, draft, attemptId: "a", order: 1 });
-  assert.deepEqual((await prepare(description.draft)).value.argv, ["copilot", "--mode", "autopilot", "--no-auto-update"]);
+  assert.deepEqual((await prepare(description.draft)).value.argv, ["/proven/copilot", "--mode", "autopilot", "--no-auto-update"]);
   assert.deepEqual((await prepare({ ...description.draft, autopilot: null })).value.argv, ["copilot"]);
 });
 

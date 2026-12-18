@@ -71,7 +71,7 @@ export function createLaunchProfileService(host) {
     if (!runtime.installed) return failure("runtime-unavailable", "agent", "Preset unavailable.");
     if (!same(runtime, description.runtime))
       return failure("stale-runtime", "agent", "Runtime changed.");
-    const models = await readCatalog(description.target, runtime);
+    const models = draft.model !== null ? await readCatalog(description.target, runtime) : null;
     const argv = [...description.runtime.argv];
     if ((draft.model !== null && hasFlag(argv, ["--model"])) ||
         (draft.reasoning !== null && hasFlag(argv, ["--reasoning-effort"])) ||
@@ -105,7 +105,9 @@ export function createLaunchProfileService(host) {
     if (draft.autopilot !== null)
       argv.push("--mode", draft.autopilot ? "autopilot" : "interactive");
     if (runtime.source === "copilot-help" && Object.values(draft).some(value => value !== null)) {
-      if (!runtime.flags.noAutoUpdate) return failure("unsupported", "agent", "Runtime pin unavailable.");
+      if (!runtime.flags.noAutoUpdate || typeof runtime.executable !== "string" || !runtime.executable)
+        return failure("unsupported", "agent", "Runtime pin unavailable.");
+      argv[0] = runtime.executable;
       if (!hasFlag(argv, ["--no-auto-update"])) argv.push("--no-auto-update");
     }
     if (!same(host.captureTarget(description.target), description.target))

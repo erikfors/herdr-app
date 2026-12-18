@@ -41,6 +41,12 @@ No `session.create`, `session.resume`, `session.send`, plugin, hook, install,
 configuration or permission RPC is sent. Runtime stderr is discarded.
 Authentication remains inside the installed runtime.
 
+Runtime help is cached for at most 15 seconds, bounded to 64 exact
+machine/workspace/source-tab/folder/preset/argv keys. Every reuse first checks
+the resolved native path and file fingerprint on that target. Catalog reads
+require that inspected identity and do not repeat help/version. Preparation
+without an explicit model never refreshes the account catalog.
+
 An authorized local metadata read of the shipped helper returned 23 catalog
 entries, 21 with advertised reasoning arrays. Only success/count/readiness was
 printed, never raw metadata or diagnostics. No inference/session was requested;
@@ -71,9 +77,12 @@ Every result is deeply frozen:
 - `target:{machine,workspace,sourceTab,preset,folder}`.
 - `draft:{model:null|{id,provider:null|string},reasoning:null|string,
   autopilot:null|boolean}`. Null means runtime inheritance, never disabled.
-  Initial supported Bob Autopilot is true. Explicit false adds `--mode
+  Initial supported Bob Autopilot is true unless the configured preset already
+  supplies `--mode`, `--autopilot` or `--plan`; those inherit with preset
+  provenance. Explicit false adds `--mode
   interactive`; true adds `--mode autopilot`. Configured arguments remain
-  unchanged. Customized Copilot launches also add the help-proven
+  unchanged except that customized Copilot launches use the exact proven
+  native executable instead of re-resolving a bare launcher. They also add the help-proven
   `--no-auto-update`, so startup uses the inspected installed runtime rather
   than replacing it with a downloaded update. Fully inherited presets are
   byte-for-byte unchanged. Existing conflicting flags require inheritance or an explicit
@@ -124,6 +133,10 @@ Success value is `{argv,native,snapshot}`:
   revisions,rememberModel,connections:null}`. All are detached immutable copies;
   no post-await focus/state mutation retargets an attempt. #34 extends the
   connections slot with validated intent, never runtime/config bodies.
+- The snapshot is **not persistable**: `runtime.argv`, `runtime.executable` and
+  `target.folder` are transient native launch context. #33 must project only
+  feature-owned non-secret intent, opaque connection IDs, preferences and
+  revision/idempotence fences; never save the raw snapshot.
 - #33 owns `saveLaunchDefaults`, `setRememberLastSetup` (model-only compatibility
   name) and `recordSuccessfulProfileLaunch`. Use the exact snapshot with #22's
   positive native correlation. Revision fences do not promise cross-process CAS.

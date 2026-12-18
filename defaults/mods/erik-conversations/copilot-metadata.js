@@ -101,13 +101,14 @@ function metadataMain() {
   }
   (async () => {
     const runtime = resolve();
-    const help = await output(runtime, ["--no-auto-update", "--help"]);
-    const version = await output(runtime, ["--no-auto-update", "--version"]);
     const executable = runtime.prefix[0] || runtime.file;
     const stat = fs.statSync(executable);
     const identity = hash(JSON.stringify([runtime, stat.size, stat.mtimeMs]));
-    const revision = hash(help + version);
+    if (request.operation === "fingerprint") return { identity, executable };
     if (request.operation === "inspect") {
+      const help = await output(runtime, ["--no-auto-update", "--help"]);
+      const version = await output(runtime, ["--no-auto-update", "--version"]);
+      const revision = hash(help + version);
       const section = name => {
         const lines = help.split("\n");
         const i = lines.findIndex(line => new RegExp("^\\s*" + name + "(?:\\s|$)").test(line));
@@ -119,19 +120,21 @@ function metadataMain() {
       const mode = section("--mode");
       const reasoningValues = /\[possible values:\s*([^\]]+)\]/.exec(section("--reasoning-effort"))?.[1]
         .split(",").map(value => value.trim()) ?? [];
-      return { identity, revision, flags: { model: !!section("--model"),
+      return { identity, executable, revision, flags: { model: !!section("--model"),
         reasoning: reasoningValues.length > 0, mode: mode.includes("interactive") && mode.includes("autopilot"),
         noAutoUpdate: !!section("--no-auto-update") },
         reasoningValues };
     }
     if (request.operation !== "catalog") throw Error("operation");
+    if (request.expectedIdentity !== identity || !text(request.expectedRevision))
+      return { identity, executable, revision: null, models: [] };
     const models = (await catalog(runtime)).map(model => ({
       id: model.id, name: model.name, provider: model.provider?.id ?? null,
       policy: model.policy ? { state: model.policy.state } : null,
       reasoning: model.capabilities?.supports?.reasoningEffort,
       supportedReasoningEfforts: model.supportedReasoningEfforts ?? null,
     }));
-    return { identity, revision, models };
+    return { identity, executable, revision: request.expectedRevision, models };
   })().then(value => {
     clearTimeout(deadline);
     process.stdout.write(JSON.stringify(value));

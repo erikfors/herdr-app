@@ -5,8 +5,10 @@ const text = value => typeof value === "string" && value.length > 0 && value.len
 const unavailable = (status, source, models = []) => ({ status, source, scope: "target-account", revision: null, models });
 
 export function createLaunchProfileHost(host) {
-  async function metadata(target, command, operation) {
-    const result = await host.exec("node", ["-e", copilotMetadataScript, JSON.stringify({ command, operation })],
+  const runtimeCache = new Map();
+  const now = host.now ?? Date.now;
+  async function metadata(target, command, operation, expected = {}) {
+    const result = await host.exec("node", ["-e", copilotMetadataScript, JSON.stringify({ command, operation, ...expected })],
       { on: target.machine, cwd: target.folder || undefined, timeout: 20000 });
     if (result.code !== 0 || result.stdout.length > 4 * 1024 * 1024) throw Error("metadata unavailable");
     return JSON.parse(result.stdout);
@@ -32,26 +34,38 @@ export function createLaunchProfileHost(host) {
       const matches = (await host.knownAgents({ on: target.machine })).filter(p => p.key === target.preset);
       if (matches.length !== 1 || !matches[0].installed)
         return { identity: null, revision: null, installed: false, argv: [], flags: {}, source: "knownAgents" };
-      const argv = matches[0].run;
-      if (!Array.isArray(argv) || !argv.length || !argv.every(text)) throw Error("invalid preset");
+      if (!Array.isArray(matches[0].run) || !matches[0].run.length || !matches[0].run.every(text))
+        throw Error("invalid preset");
+      const argv = [...matches[0].run];
       const base = { identity: JSON.stringify(argv), revision: null, installed: true, argv, flags: {}, source: "knownAgents" };
       // Wrappers/subcommands are still launchable, but their Copilot compatibility is unproven.
       if (target.preset !== "copilot" || !/^copilot(?:\.exe)?$/i.test(argv[0].split(/[\\/]/).at(-1)) ||
           (argv.length > 1 && !argv[1].startsWith("-")))
         return base;
       try {
+        const key = JSON.stringify([target.machine, target.workspace, target.sourceTab, target.folder, target.preset, argv]);
+        const cached = runtimeCache.get(key), time = now();
+        if (cached && time >= cached.at && time - cached.at < 15000) {
+          const current = await metadata(target, argv[0], "fingerprint");
+          if (current.identity === cached.runtime.identity && current.executable === cached.runtime.executable)
+            return cached.runtime;
+        }
         const discovered = await metadata(target, argv[0], "inspect");
-        if (!text(discovered.identity) || !text(discovered.revision)) return base;
-        return { ...base, identity: discovered.identity, revision: discovered.revision,
+        if (!text(discovered.identity) || !text(discovered.revision) || !text(discovered.executable)) return base;
+        const runtime = { ...base, identity: discovered.identity, executable: discovered.executable, revision: discovered.revision,
           flags: { model: discovered.flags?.model === true, reasoning: discovered.flags?.reasoning === true,
             mode: discovered.flags?.mode === true, noAutoUpdate: discovered.flags?.noAutoUpdate === true },
           ...(Array.isArray(discovered.reasoningValues) && discovered.reasoningValues.every(text)
             ? { reasoningValues: discovered.reasoningValues } : {}), source: "copilot-help" };
+        if (runtimeCache.size >= 64 && !runtimeCache.has(key)) runtimeCache.delete(runtimeCache.keys().next().value);
+        runtimeCache.set(key, { at: time, runtime });
+        return runtime;
       } catch { return base; }
     },
     async readCatalog(target, runtime) {
       if (runtime.source !== "copilot-help") return unavailable("unsupported", "knownAgents");
-      const result = await metadata(target, runtime.argv[0], "catalog");
+      const result = await metadata(target, runtime.argv[0], "catalog",
+        { expectedIdentity: runtime.identity, expectedRevision: runtime.revision });
       if (result.identity !== runtime.identity || result.revision !== runtime.revision)
         return unavailable("stale", "copilot-models.list");
       if (!Array.isArray(result.models)) throw Error("invalid catalog");
