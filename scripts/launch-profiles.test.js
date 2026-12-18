@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createLaunchProfileService } from "../defaults/mods/erik-conversations/launch-profiles.js";
+import { createLaunchProfileHost } from "../defaults/mods/erik-conversations/launch-profile-host.js";
 
 const target = { machine: "fictional", workspace: "work", sourceTab: "chat", preset: "copilot",
   folder: "C:\\Fictional work\\O'Brien;$(literal)" };
@@ -67,4 +68,32 @@ test("prepare rejects stale targets, runtime changes and conflicting preset flag
   assert.deepEqual((await service.prepareProfileLaunch({ description: changed.value,
     draft: { ...changed.value.draft, autopilot: null }, attemptId: "c", order: 3 })).value.argv,
   ["copilot", "--mode=plan"]);
+});
+
+test("native adapter keeps target execution and maps the complete SDK catalog without guessing effort", async () => {
+  const calls = [];
+  const adapter = createLaunchProfileHost({
+    spaces: () => [{ id: "work", machine: "fictional", folder: "/fictional", tabs: [] }],
+    machines: () => [{ name: "fictional", layout: "ready" }], panes: () => [],
+    workspaceLaunchFolder: () => ({ folder: "/fictional" }),
+    knownAgents: async () => [{ key: "copilot", installed: true, run: ["copilot"] }],
+    exec: async (command, args, options) => {
+      calls.push({ command, args, options });
+      const request = JSON.parse(args.at(-1));
+      return { code: 0, stdout: JSON.stringify(request.operation === "inspect"
+        ? { identity: "installed", revision: "v1", flags: { model: true, reasoning: true, mode: true } }
+        : { identity: "installed", revision: "v1", models: [
+          { id: "fiction-a", name: "Fiction A", supportedReasoningEfforts: ["low", "max"] },
+          { id: "fiction-b", name: "Fiction B", policy: { state: "disabled" } },
+          { id: "fiction-c", name: "Fiction C", capabilities: { supports: { reasoningEffort: true } } },
+        ] }), stderr: "" };
+    },
+  });
+  const service = createLaunchProfileService(adapter);
+  const { value: description } = await service.describeLaunchProfile({ machine: "fictional", workspace: "work" });
+  assert.deepEqual(description.capabilities.models.models.map(m => m.label), ["Fiction A", "Fiction B", "Fiction C"]);
+  assert.equal(description.capabilities.models.models[1].available, false);
+  assert.equal(description.capabilities.models.models[2].efforts, null);
+  assert.ok(calls.every(call => call.command === "node" && call.options.on === "fictional"));
+  assert.ok(calls.every(call => call.options.cwd === "/fictional" && call.options.timeout <= 20000));
 });
