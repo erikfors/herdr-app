@@ -190,7 +190,6 @@ export class ChatLauncher {
         this.settings.view = copy(draft.view);
         this.settings.captured = this.captured;
         this.rememberModel = draft.edits.rememberModel;
-        cx.notify();
       });
     }
     if (!this.advancedSettingsOpener) {
@@ -322,9 +321,9 @@ export class ChatLauncher {
         .child(`Project: ${this.workspaceName}`))
       .child(h_flex().flex_wrap().gap(5)
         .child(settingsChoice(draft, "chat-model", "Model", editing ? view?.model : null,
-          draft.edits.model ?? view?.model?.value, value => draft.change("model", value, cx), cx))
+          draft.edits.model ?? view?.model?.value, (value, cx) => draft.change("model", value, cx), cx))
         .child(settingsChoice(draft, "chat-reasoning", "Reasoning", editing ? view?.reasoning : null,
-          draft.edits.reasoning ?? view?.reasoning?.value, value => draft.change("reasoning", value, cx), cx))
+          draft.edits.reasoning ?? view?.reasoning?.value, (value, cx) => draft.change("reasoning", value, cx), cx))
         .child(settingsToggle("chat-remember-model", "Remember model", this.rememberModel, (value, cx) => {
           this.rememberModel = value;
           draft.edits.rememberModel = this.rememberModel; cx.notify();
@@ -338,13 +337,13 @@ export class ChatLauncher {
     if (draft.error || this.error) form.child(draft.error ?? this.error);
     if (draft.error || [view?.model, view?.reasoning, ...Object.values(view?.connections ?? {})]
       .some(field => field?.state && !["ready", "unsupported"].includes(field.state)))
-      form.child(settingsButton("chat-settings-retry", "Retry discovery", () =>
+      form.child(settingsButton("chat-settings-retry", "Retry discovery", cx =>
         cx.spawn(async cx => { await draft.refresh(); cx.notify(); }), cx, editing));
     if (draft.loading) form.child("Checking setup…");
     form.child("Settings launch integration pending. No chat was started.");
     return form.child(h_flex().flex_wrap().gap(5).justify_between()
-      .child(settingsButton("chat-advanced-settings", "Advanced settings", () => this.openAdvanced(cx), cx, editing))
-      .child(settingsButton("chat-cancel", "Cancel", () => { this.close(); cx.notify(); }, cx))
-      .child(settingsButton("chat-submit", "Start chat", () => this.submit(cx), cx, editing)));
+      .child(settingsButton("chat-advanced-settings", "Advanced settings", cx => this.openAdvanced(cx), cx, editing))
+      .child(settingsButton("chat-cancel", "Cancel", cx => { this.close(); cx.notify(); }, cx))
+      .child(settingsButton("chat-submit", "Start chat", cx => this.submit(cx), cx, editing)));
   }
 }
