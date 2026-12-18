@@ -180,6 +180,26 @@ test("pending chat reload reconciles late identity once without relaunching or o
   assert.deepEqual(calls.at(-1), ["tab.rename", { id: "late-native", name: "" }]);
 });
 
+test("moving to another pane during checks preserves the newer native focus", async () => {
+  const calls = [];
+  let release, focus = { space: "s", tab: "source", pane: "first", terminal: "one" };
+  const adapter = profileFixture();
+  adapter.prepareProfileLaunch = async () => {
+    await new Promise(resolve => { release = resolve; });
+    return { ok: true, value: { schemaVersion: 1, argv: ["my-copilot"], snapshot: { agentKey: "copilot" } } };
+  };
+  const space = { id: "s", machine: null, active: true, folder: "/project", tabs: [{ id: "source", active: true }] };
+  const ui = mount(null, [space], calls, new Map(), {
+    launchProfiles: adapter, focused: () => focus,
+    knownAgents: async () => [{ key: "copilot", installed: true }],
+  });
+  ui.click("new-chat"); await ui.settle();
+  const pending = ui.click("chat-submit");
+  focus = { ...focus, pane: "second", terminal: "two" };
+  release(); await pending;
+  assert.equal(calls[0][1].focus, false);
+});
+
 test("target-machine choices remain visible while the real profile adapter is gated", async () => {
   const calls = [], space = { id: "remote/a", machine: "remote", active: true, tabs: [] };
   const ui = mount(null, [space], calls, new Map(), {
@@ -486,7 +506,9 @@ test("a folderless workspace binds its unassigned root after reload without anot
   const chats = mount(null, spaces, calls, store);
   chats.click("new-chat"); await chats.settle(); chats.click("chat-details"); await chats.settle();
   chats.click("shell"); await chats.click("chat-submit");
-  assert.deepEqual(calls.at(-1), ["tab.new", { space: "new", folder: "/home/test" }]);
+  assert.equal(calls.at(-1)[0], "tab.new");
+  assert.equal(calls.at(-1)[1].space, "new");
+  assert.equal(calls.at(-1)[1].folder, "/home/test");
 });
 
 test("create validates before persisting, guards duplicate submit, and cancellation prevents late creation", async () => {
@@ -661,7 +683,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     } },
     View: class {}, div: element, svg: element, v_flex: element, h_flex: element,
     props: () => props, spaces: () => spaces, panes: () => [],
-    terminals: () => [], agents: () => [],
+    terminals: () => [], agents: () => [], knownAgents: async () => [],
     machines: () => [{ name: null, layout: "ready" }], theme: () => ({}),
     window: () => ({ platform: "linux" }), settings: () => ({}), home: () => "/home/test",
     exec: async () => ({ code: 0 }), pickFolder: async () => null,
