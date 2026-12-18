@@ -1,0 +1,71 @@
+import { div } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { spaces, panes, machines, run, theme, openOverlay, closeOverlay } from "herdr";
+
+export function openChatMenu(mod, space, tab, at) {
+  return openOverlay({ mod, kind: "popup", width: 236, at,
+    props: { chatMenu: { machine: space.machine ?? null, space: space.id, tab: tab.id,
+      terminals: panes().filter(p => p.tab === tab.id).map(p => p.terminal).filter(Boolean) } } });
+}
+
+export class ChatMenu {
+  constructor(options, cx, mod) {
+    this.options = options;
+    this.target = options.chatMenu;
+    this.mod = mod;
+    this.at = 0;
+    this.handle = cx.focus_handle();
+    this.handle.focus();
+  }
+
+  close() { this.closed = true; }
+
+  items() {
+    const target = this.target;
+    const space = spaces().find(s => s.id === target.space && (s.machine ?? null) === target.machine);
+    const exists = space?.tabs.some(t => t.id === target.tab);
+    const connection = machines().find(m => m.name === target.machine)?.layout;
+    const ready = connection === "ready";
+    const reason = !exists ? "Chat no longer available" : connection === "loading" ? "Machine connecting. Wait to rename."
+      : !ready ? "Machine disconnected. Reconnect to rename." : null;
+    return [
+      { id: "rename", label: "Rename", enabled: exists && ready, reason,
+        action: () => run("tab.rename", { id: target.tab }) },
+      { id: "edit", label: "Edit chat...", enabled: exists, reason: !exists ? reason : null,
+        action: () => openOverlay({ mod: this.mod, kind: "dialog", width: 320, height: 300,
+          props: { space: target.space, tab: target.tab } }) },
+    ];
+  }
+
+  choose(index) {
+    if (this.closed) return;
+    const item = this.items()[index];
+    if (!item?.enabled) return;
+    closeOverlay(this.options.overlay);
+    item.action();
+  }
+
+  render(cx) {
+    const t = theme(), items = this.items();
+    if (!items[this.at]?.enabled) this.at = items.findIndex(item => item.enabled);
+    return v_flex().id("chat-menu").w_full().p(5).gap(2).bg(t.popover).text_size(12.8)
+      .track_focus(this.handle).on_key_down((e, cx) => {
+        if (this.closed) return;
+        if (e.key === "escape") closeOverlay(this.options.overlay);
+        else if (e.key === "down" || e.key === "up") {
+          const enabled = items.map((item, index) => item.enabled ? index : -1).filter(index => index >= 0);
+          const at = enabled.indexOf(this.at);
+          this.at = enabled.length ? enabled[(at + (e.key === "down" ? 1 : enabled.length - 1)) % enabled.length] : -1;
+        } else if (e.key === "enter" || e.key === "space") this.choose(this.at);
+        else return;
+        cx.stop_propagation(); cx.notify();
+      })
+      .children(items.map((item, index) => v_flex()
+        .child(h_flex().id(`chat-action-${item.id}`).h(32).px(9).items_center().rounded(5)
+          .text_color(item.enabled ? t.foreground : t.dim)
+          .when(index === this.at && item.enabled, el => el.bg(t.selected))
+          .when(item.enabled, el => el.cursor_pointer().hover(s => s.bg(t.hover)))
+          .on_click(() => this.choose(index)).child(item.label))
+        .when(Boolean(item.reason), el => el.child(div().px(9).pb(5).text_size(11).text_color(t.dim).child(item.reason)))));
+  }
+}

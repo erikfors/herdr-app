@@ -4,6 +4,92 @@ import { readFileSync } from "node:fs";
 
 const read = path => readFileSync(new URL("../defaults/" + path, import.meta.url), "utf8");
 
+test("chat menus capture the pointer and inactive chat without selecting or mutating reminders", () => {
+  const calls = [], store = new Map([["fictional-unread", true]]);
+  const space = { id: "remote/s", machine: "remote", active: true,
+    tabs: [{ id: "remote/current", active: true }, { id: "remote/target", name: "Target", named: true }] };
+  const host = {
+    machines: () => [{ name: "remote", layout: "ready" }],
+    panes: () => [{ tab: "remote/target", terminal: "remote/root" }],
+  };
+  const ui = mount(null, [space], calls, store, host);
+  ui.right("chat-remote/target", { position: { x: 997, y: 731 } });
+  assert.equal(ui.stopped, 1);
+  assert.deepEqual(calls, [{ mod: "erik-conversations", kind: "popup", width: 236,
+    at: { x: 997, y: 731 }, props: { chatMenu: {
+      machine: "remote", space: "remote/s", tab: "remote/target", terminals: ["remote/root"],
+    } } }]);
+  assert.equal(space.tabs[0].active, true);
+  assert.deepEqual([...store], [["fictional-unread", true]]);
+  const menu = calls.pop();
+  space.tabs[0].active = false;
+  space.tabs[1].active = true;
+  mount(menu.props, [space], calls, store, host).click("chat-action-rename");
+  assert.deepEqual(calls, [["tab.rename", { id: "remote/target" }]]);
+});
+
+test("chat menus skip disabled Rename, cancel safely and explain connecting or stale targets", async () => {
+  const calls = [], space = { id: "s", machine: null, active: true, tabs: [{ id: "t" }] };
+  let layout = "loading";
+  const host = { machines: () => [{ name: null, layout }] };
+  const options = { chatMenu: { machine: null, space: "s", tab: "t", terminals: [] } };
+  const menu = mount(options, [space], calls, new Map(), host);
+  assert.ok(menu.text.includes("Machine connecting. Wait to rename."));
+  menu.click("chat-action-rename");
+  assert.deepEqual(calls, []);
+  menu.key("chat-menu", "down");
+  menu.key("chat-menu", "enter");
+  assert.equal(calls.pop().props.tab, "t");
+  layout = "unavailable";
+  const cancel = mount(options, [space], calls, new Map(), host);
+  assert.ok(cancel.text.includes("Machine disconnected. Reconnect to rename."));
+  cancel.key("chat-menu", "escape");
+  cancel.click("chat-action-edit");
+  assert.deepEqual(calls, []);
+  layout = "ready";
+  const stale = mount(options, [space], calls, new Map(), host);
+  space.tabs = [];
+  stale.click("chat-action-rename");
+  await stale.settle();
+  assert.ok(stale.text.includes("Chat no longer available"));
+  stale.key("chat-menu", "up");
+  stale.key("chat-menu", "enter");
+  assert.deepEqual(calls, []);
+});
+
+test("chat menu activation revalidates captured machine and space, never incidental focus", () => {
+  const calls = [], space = { id: "s", machine: "remote", tabs: [{ id: "t" }, { id: "current", active: true }] };
+  let layout = "ready";
+  const options = { chatMenu: { machine: "remote", space: "s", tab: "t", terminals: ["remote/root"] } };
+  const host = { machines: () => [{ name: "remote", layout }] };
+  const menu = mount(options, [space], calls, new Map(), host);
+  layout = "unavailable";
+  menu.key("chat-menu", "enter");
+  assert.deepEqual(calls, []);
+  layout = "ready";
+  space.machine = "different";
+  menu.click("chat-action-rename");
+  menu.click("chat-action-edit");
+  assert.deepEqual(calls, []);
+});
+
+test("keyboard menu navigation and outside cancellation do not open the target chat", () => {
+  const calls = [], space = { id: "s", machine: null, tabs: [{ id: "t" }] };
+  const options = { chatMenu: { machine: null, space: "s", tab: "t", terminals: [] } };
+  const menu = mount(options, [space], calls);
+  menu.key("chat-menu", "down");
+  menu.key("chat-menu", "up");
+  menu.key("chat-menu", "space");
+  assert.deepEqual(calls, [["tab.rename", { id: "t" }]]);
+  calls.length = 0;
+  const cancelled = mount(options, [space], calls);
+  cancelled.cancel();
+  cancelled.key("chat-menu", "enter");
+  cancelled.click("chat-action-rename");
+  assert.deepEqual(calls, []);
+  assert.ok(!mount(null, [space], calls).has("children-t"));
+});
+
 test("workspace and chat selection target existing identities, not new terminals", () => {
   const layout = JSON.parse(read("layouts/erik-conversations.json"));
   const calls = [];
@@ -28,6 +114,7 @@ test("a renamed, collapsed group survives reload without changing terminal ident
   open().click("new-group");
   open(calls.pop().props).submit("Work");
   open().right("chat-x");
+  open(calls.pop().props).click("chat-action-edit");
   open(calls.pop().props).click("target-0");
   open().click("rename-0");
   open(calls.pop().props).submit("Build");
@@ -38,6 +125,7 @@ test("a renamed, collapsed group survives reload without changing terminal ident
   assert.ok(!restored.has("chat-x"));
   restored.click("fold-0");
   open().right("chat-x");
+  open(calls.pop().props).click("chat-action-edit");
   open(calls.pop().props).click("standalone");
   open().click("fold-0");
   assert.ok(open().has("chat-x"));
@@ -87,6 +175,7 @@ test("agent shortcuts select their direct session without taking over ordinary c
   const sidebar = mount(null, [space], calls, store, host);
   assert.ok(sidebar.text.includes("Bob") && sidebar.text.includes("My assistant"));
   sidebar.right("chat-direct");
+  mount(calls.pop().props, [space], calls, store, host).click("chat-action-edit");
   const edit = mount(calls.pop().props, [space], calls, store, host);
   assert.ok(!edit.has("standalone"));
 });
@@ -140,6 +229,7 @@ test("folded Tabs and inactive spaces count each non-idle report, unless offline
   mount(calls.pop().props, [space], calls, store).submit("Work");
   for (const id of ["0", "1", "2"]) {
     open().right(`chat-${id}`);
+    mount(calls.pop().props, [space], calls, store).click("chat-action-edit");
     mount(calls.pop().props, [space], calls, store).click("target-0");
   }
   open().click("fold-0");
@@ -167,7 +257,7 @@ test("split tabs distinguish errors from input and do not attribute them to the 
   assert.ok(ui.text.includes("1  2 panes"));
 });
 
-test("live descendants start folded and right-click toggles them without launching a session", async () => {
+test("live descendants use left arrow/count disclosure while right-click only opens the menu", async () => {
   const calls = [], space = { id: "s", machine: null, active: true, tabs: [{ id: "chat", named: true, name: "Build" }] };
   const host = {
     panes: () => [{ tab: "chat", terminal: "root" }],
@@ -182,11 +272,17 @@ test("live descendants start folded and right-click toggles them without launchi
   const ui = mount(null, [space], calls, new Map(), host);
   assert.ok(ui.text.includes("2") && !ui.text.includes("Research"));
   ui.right("chat-chat");
+  assert.equal(calls.pop().kind, "popup");
+  await ui.settle();
+  assert.ok(!ui.text.includes("Research"));
+  ui.click("children-chat");
+  assert.equal(ui.stopped, 2);
   await ui.settle();
   assert.ok(ui.text.includes("Research") && ui.text.includes("Review"));
+  assert.ok(ui.text.indexOf("\u25be") < ui.text.indexOf("2"));
   assert.ok(!ui.text.includes("Finished") && !ui.text.includes("Elsewhere"));
   ui.click("helper-child");
-  ui.right("chat-chat");
+  ui.click("children-chat");
   await ui.settle();
   assert.ok(!ui.text.includes("Review"));
   assert.deepEqual(calls, [["terminal.peek", { terminal: "child" }]]);
@@ -209,12 +305,27 @@ test("hidden subagents count only unseen turns, including when their parent has 
   child.labels = {};
   child.status = "done";
   const ui = mount(null, [space], [], store, host);
-  ui.right("chat-t");
+  ui.click("children-t");
   await ui.settle();
   ui.click("helper-child");
   assert.ok(!rail().tips.includes("Done: 1"));
   child.turn++;
   assert.ok(rail().tips.includes("Done: 1"));
+});
+
+test("disclosed children focus their existing panes without opening the parent or launching", async () => {
+  const calls = [], space = { id: "s", machine: null, active: true,
+    tabs: [{ id: "parent" }, { id: "current", active: true }] };
+  const ui = mount(null, [space], calls, new Map(), {
+    panes: () => [{ tab: "parent", terminal: "root" }, { tab: "current", terminal: "child" }],
+    terminals: () => [{ address: "root", state: "live" },
+      { address: "child", parent: "root", state: "live", name: "Fictional child" }],
+  });
+  ui.click("children-parent");
+  await ui.settle();
+  ui.click("helper-child");
+  assert.deepEqual(calls, [["pane.focus", { terminal: "child" }]]);
+  assert.equal(space.tabs[1].active, true);
 });
 
 test("Documents toggles a hidden Files panel without touching the selected tab", () => {
@@ -522,10 +633,12 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     ...overrides,
   };
   if (mod === "erik-conversations") {
-    const module = read("mods/erik-conversations/workspace-actions.js");
-    const names = [...module.matchAll(/^export (?:async )?(?:const|function|class) (\w+)/gm)].map(m => m[1]);
-    const src = module.replace(/^import .*;$/gm, "").replace(/^export /gm, "") + `\nreturn { ${names.join(", ")} };`;
-    Object.assign(host, new Function(...Object.keys(host), src)(...Object.values(host)));
+    for (const file of ["workspace-actions.js", "chat-menu.js"]) {
+      const module = read(`mods/erik-conversations/${file}`);
+      const names = [...module.matchAll(/^export (?:async )?(?:const|function|class) (\w+)/gm)].map(m => m[1]);
+      const src = module.replace(/^import .*;$/gm, "").replace(/^export /gm, "") + `\nreturn { ${names.join(", ")} };`;
+      Object.assign(host, new Function(...Object.keys(host), src)(...Object.values(host)));
+    }
   }
   const src = transform(read(`mods/${mod}/main.js`)).replace(/^import .*;$/gm, "").replace("export default class", "return class");
   const Mod = new Function(...Object.keys(host), src)(...Object.values(host));
@@ -548,6 +661,8 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     view.render(cx);
   }, input(index, value) { inputs[index].set_value(value); },
   submit(name) { inputs[0].set_value(name); submit({}, cx); },
+  key(id, key) { return this.click(`key:${id}`, { key }); },
+  cancel() { view.close?.(); },
   right(id, event) { return this.click(`right:${id}`, event); }, click: (id, event = {}) => {
     assert.ok(events.has(id), `missing ${id}`);
     return events.get(id)(event, cx);
