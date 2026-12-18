@@ -137,6 +137,38 @@ test("canonical bridge inherits saved Agent and Remember false without writing o
   assert.equal(f.writes, writes);
 });
 
+test("canonical bridge saves only selected defaults and preserves explicit preference errors and Terminal argv omission", async () => {
+  const f = canonicalProfileFixture();
+  let description = (await f.service.describeLaunchProfile({ machine: null, workspace: "s" })).value;
+  await f.service.saveLaunchDefaults({ description, scope: "workspace",
+    fields: { model: { id: "fictional-model", provider: null }, reasoning: "high" },
+    expectedRevisions: description.state.revisions });
+  const bridge = createChatProfileBinding(f.service), owner = {};
+  await bridge.describe(f.captured, {}, owner);
+  assert.equal((await bridge.saveProjectDefaults(f.captured, { autopilot: false, model: null },
+    ["autopilot"], owner)).ok, true);
+  assert.equal((await bridge.setRememberLastSetup(f.captured, false, owner)).code, "stale-state");
+  description = (await f.service.describeLaunchProfile({ machine: null, workspace: "s" })).value;
+  assert.deepEqual(description.draft.model, { id: "fictional-model", provider: null });
+  assert.equal(description.draft.reasoning, "high");
+  assert.equal(description.draft.autopilot, false);
+  await bridge.describe(f.captured, {}, owner);
+  assert.equal((await bridge.setRememberLastSetup(f.captured, false, owner)).ok, true);
+  const view = await bridge.describe(f.captured, { agent: "shell" }, owner);
+  assert.deepEqual(view.defaults.fields, ["agent"]);
+  const rejected = await bridge.saveProjectDefaults(f.captured, { agent: "shell" }, ["model"], owner);
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.field, "model");
+  assert.equal((await bridge.saveProjectDefaults(f.captured, { agent: "shell" }, ["agent"], owner)).ok, true);
+  await bridge.describe(f.captured, { agent: "shell" }, owner);
+  const terminal = await bridge.prepareLaunch(f.captured, { agent: "shell" }, owner);
+  assert.equal(terminal.ok, true);
+  assert.deepEqual(terminal.value.argv, []);
+  assert.ok(!Object.hasOwn(terminal.value.native, "argv"));
+  assert.equal(terminal.value.native.folder, "/fictional-transient");
+  assert.equal((await f.service.describeLaunchProfile({ machine: null, workspace: "s" })).value.target.preset, "shell");
+});
+
 test("canonical controller preserves saved and staged Remember false while native dispatch stays disconnected", async () => {
   const f = canonicalProfileFixture();
   const description = (await f.service.describeLaunchProfile({ machine: null, workspace: "s" })).value;
