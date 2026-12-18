@@ -76,7 +76,18 @@ makes future launches start at that machine's home. These controls never send
 Existing workspaces retain native folder-following behavior until a root is
 explicitly saved.
 
-**+ New chat** opens a compact setup pane with an optional title and captured
+**+ New chat** retains its working Bob/Copilot, Clanker/Hermes and Terminal choices
+while no profile adapter is connected. It snapshots the source workspace/folder
+when opened and does not steal focus after asynchronous agent checks. This legacy
+route creates ordinary native tabs without draft names or launch-state writes.
+Inherited folder arguments remain omitted, preserving native follow/home fallback
+even if the captured path disappears. Explicit roots/overrides remain explicit.
+If the native inherited context has changed or cannot be verified (for example,
+an inactive split with different pane folders), creation is safely gated: reopen
+New chat from the intended context. It never silently pins a different path.
+
+The **draft setup pane**, separately accessible through an explicitly configured
+profile adapter (currently fixtures only), has an optional title and captured
 workspace, machine and effective folder. **More options** exposes a temporary
 folder, target-machine presets (including Bob/Copilot and Clanker/Hermes when
 reported), and Terminal. Cancel before dispatch creates nothing. A launch targets
@@ -84,8 +95,10 @@ the original workspace even after focus moves; it does not select over newer foc
 An unresolved dispatch is not retried automatically, including after reload.
 Unnamed chats return to the neutral native label; automatic titles are a later slice.
 
-The shared profile adapter is **not connected yet**. Agent launch remains visibly
-gated rather than guessing argv, defaults, provenance or runtime settings. The
+The shared profile adapter is **not connected yet**. The production legacy launcher
+remains active; the draft setup does not replace it or reconcile dormant draft
+bookkeeping. Within the draft, agent launch requires the adapter rather than
+guessing argv, defaults, provenance or runtime settings. The
 `configureChatLauncher(adapter)` boundary consumes the agreed v0 fixture contract;
 its checks prove pane behavior, not real runtime support. Remember starts with the
 adapter's preference (On by default); edits are staged in memory and block submission
@@ -97,6 +110,9 @@ The inline rendering is provisional and separable from the launcher/controller;
 the profile lane's experience comparison has not selected a final presentation.
 Source publication does not install or activate it in a personal setup.
 Expanded provenance is a read-only v0 contract preview, not a finalized profile editor.
+Draft inheritance uses the same captured-context guard and native omission semantics
+as the legacy route. Only explicit one-chat/saved paths undergo mandatory path validation;
+an inherited directory disappearing is left to native safe home fallback.
 
 The launcher owns only additive `erik-conversations.chat-launch.v1.*` shared-state
 records, scoped by machine/workspace and then correlated native tab identity.

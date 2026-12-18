@@ -73,6 +73,7 @@ function pendingLaunch(context) {
 }
 
 export function chatLaunchTitle(space, tab) {
+  if (!profileAdapter) return null;
   try {
     const launch = pendingLaunch({ machine: space.machine ?? null, workspaceId: space.id });
     if (launch?.tab === tab.id && tab.named && tab.name === launch.token)
@@ -82,6 +83,7 @@ export function chatLaunchTitle(space, tab) {
 }
 
 export function reconcileChatLaunches(cx) {
+  if (!profileAdapter) return;
   for (const space of spaces()) {
     const context = { machine: space.machine ?? null, workspaceId: space.id };
     if (!ready(context)) continue;

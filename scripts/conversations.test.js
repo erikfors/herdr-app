@@ -284,6 +284,40 @@ test("a disappearing inherited folder keeps native follow and home-fallback inte
   assert.deepEqual(checks, []);
 });
 
+test("saved workspace and chat folders remain explicit and never silently fall back when invalid", async () => {
+  for (const scope of ["workspace", "chat"]) {
+    const calls = [], checks = [], store = new Map();
+    const space = { id: "s", active: true, machine: null, folder: "/inherited", tabs: [{ id: "source", active: true }] };
+    const key = scope === "workspace" ? workspaceKey(space) : chatFolderKey(space, "source");
+    const value = scope === "workspace" ? { root: "/missing-explicit" } : "/missing-explicit";
+    store.set(key, value);
+    const ui = mount(null, [space], calls, store, {
+      launchProfiles: profileFixture(), knownAgents: async () => [{ key: "copilot", installed: true }],
+      exec: async (_cmd, argv) => { checks.push(argv.at(-1)); return { code: 1 }; },
+    });
+    ui.click("new-chat"); await ui.settle(); await ui.click("chat-submit"); await ui.settle();
+    assert.deepEqual(checks, ["/missing-explicit"], scope);
+    assert.deepEqual(calls, [], scope);
+    assert.deepEqual([...store], [[key, value]], scope);
+  }
+});
+
+test("draft inherited-context drift gates creation rather than silently retargeting or pinning a different folder", async () => {
+  const calls = [], store = new Map();
+  const space = { id: "s", active: true, machine: null, folder: "/workspace", tabs: [{ id: "source", active: true }] };
+  let cwd = "/captured";
+  const ui = mount(null, [space], calls, store, {
+    launchProfiles: profileFixture(), knownAgents: async () => [{ key: "copilot", installed: true }],
+    panes: () => [{ tab: "source", pane: "p", cwd, focused: true }],
+  });
+  ui.click("new-chat"); await ui.settle();
+  cwd = "/changed";
+  await ui.click("chat-submit"); await ui.settle();
+  assert.ok(ui.text.includes("Inherited launch folder changed or cannot be verified. Reopen New chat; no chat was started."));
+  assert.deepEqual(calls, []);
+  assert.equal(store.size, 0);
+});
+
 test("remember failure reports the settings error without retrying launch or using a mutated profile snapshot", async () => {
   const calls = [], received = [], store = new Map(), snapshot = { agentKey: "copilot", model: "fixture-model" };
   const space = { id: "s", active: true, machine: null, folder: "/project", tabs: [] };
@@ -450,6 +484,41 @@ test("unconfigured production views leave dormant draft launch bookkeeping and n
   await ui.settle();
   assert.deepEqual(calls, []);
   assert.deepEqual(store.get(key), pending);
+});
+
+test("legacy inherited disappearance retains native fallback and newer workspace focus without launch bookkeeping", async () => {
+  const calls = [], checks = [], store = new Map();
+  const a = { id: "a", active: true, machine: null, folder: "/gone", tabs: [{ id: "source", active: true }] };
+  const b = { id: "b", active: false, machine: null, folder: "/other", tabs: [] };
+  let release;
+  const ui = mount(null, [a, b], calls, store, {
+    knownAgents: () => new Promise(resolve => { release = resolve; }),
+    panes: () => [{ tab: "source", pane: "p", cwd: "/gone", focused: a.active }],
+    exec: async (...args) => { checks.push(args); return { code: 1 }; },
+  });
+  ui.click("new-chat"); await ui.settle();
+  const pending = ui.click("copilot");
+  a.active = false; b.active = true;
+  release([{ key: "copilot", installed: true, run: ["configured-copilot"] }]); await pending;
+  assert.deepEqual(calls, [["tab.new", { space: "a", argv: ["configured-copilot"], focus: false }]]);
+  assert.deepEqual(checks, []);
+  assert.equal(store.size, 0);
+});
+
+test("legacy source folder drift before dispatch is reported rather than silently changing the captured folder", async () => {
+  const calls = [], notices = [], store = new Map();
+  const space = { id: "s", active: true, machine: null, tabs: [{ id: "source", active: true }] };
+  let cwd = "/captured";
+  const ui = mount(null, [space], calls, store, {
+    knownAgents: async () => [{ key: "copilot", installed: true, run: ["configured-copilot"] }],
+    panes: () => [{ tab: "source", pane: "p", cwd, focused: true }],
+    notify: notice => notices.push(notice),
+  });
+  ui.click("new-chat"); await ui.settle();
+  cwd = "/changed"; await ui.click("copilot");
+  assert.deepEqual(calls, []);
+  assert.equal(store.size, 0);
+  assert.equal(notices[0].title, "Inherited launch folder changed or cannot be verified. Reopen New chat; no chat was started.");
 });
 
 test("agent shortcuts select their direct session without taking over ordinary chats", async () => {

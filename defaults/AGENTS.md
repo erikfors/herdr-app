@@ -202,14 +202,14 @@ Blank overrides inherit; a blank workspace root uses that machine's home.
 The live folder is separate: saving never changes a running session's working
 directory, loaded instructions or tools. Existing spaces keep native folder
 following until a default is explicitly saved.
-Use + New chat to review an optional title, captured workspace/machine and launch
-folder. More options keeps installed presets and Terminal available. Agent launch
-is gated until the shared launch-profile adapter is connected; the pane reports
-that limitation rather than choosing another provider. Remember is staged: changing
-it currently blocks submission pending the profile contract, and Cancel saves nothing.
-Pending native creation is not permission to retry; confirmation uses a scoped
-correlation identity, never focus or the last tab. See `docs/conversations.md` in
-the source checkout for the integration and verification gates.
+Use + New chat for the existing Bob/Copilot, Clanker/Hermes and Terminal choices.
+The profile setup pane remains a separate draft until its adapter is explicitly
+connected; ordinary creation does not write draft launch bookkeeping. New chat
+captures its source workspace/folder and preserves newer focus during agent checks.
+Inherited folders retain native home fallback; explicit folders never silently
+fall back. If inherited context changes or cannot be verified, reopen New chat
+rather than retargeting it. See `docs/conversations.md` in the source checkout for
+the draft setup and its integration/verification gates.
 Agents selects the workspace's direct tab by ID or launches it on first use.
 Pending launches are matched on workspace updates, including after reload.
 An unresolved launch or missing saved tab never triggers an automatic retry.
