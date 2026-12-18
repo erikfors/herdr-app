@@ -13,11 +13,11 @@ const catalog = { status: "ready", revision: "catalog-1", models: [
 ] };
 function fixture(initial = {}) {
   const values = structuredClone(initial);
-  let writes = 0, fail = false;
+  let writes = 0, fail = false, currentCatalog = structuredClone(catalog);
   const host = {
     captureTarget: request => ({ ...target, ...request }),
     readRuntime: async () => structuredClone(runtime),
-    readCatalog: async () => structuredClone(catalog),
+    readCatalog: async () => structuredClone(currentCatalog),
     shared: key => structuredClone(values[key] ?? null),
     setShared: (key, value) => {
       if (fail) throw Error("fictional write failure");
@@ -26,7 +26,8 @@ function fixture(initial = {}) {
     },
   };
   const service = createStoredLaunchProfileService(host);
-  return { service, values, host, get writes() { return writes; }, fail: () => { fail = true; } };
+  return { service, values, host, get writes() { return writes; }, fail: () => { fail = true; },
+    catalog: value => { currentCatalog = value; } };
 }
 const describe = (f, overrides = {}) => f.service.describeLaunchProfile({ ...target, ...overrides });
 async function prepare(f, order, changes = {}, rememberModel, overrides = {}) {
@@ -132,4 +133,21 @@ test("malformed and future records remain untouched; failed writes cannot record
   assert.equal((await f.service.recordSuccessfulProfileLaunch({ snapshot, native: created(snapshot) })).code, "write-failed");
   assert.equal((await describe(f)).value.state.remembered.model.status, "missing");
   assert.equal(f.writes, 0);
+});
+
+test("stale remembered models stay visible but cannot block an unrelated save or disabling memory", async () => {
+  const f = fixture();
+  const snapshot = (await prepare(f, 1, { model: { id: "fictional-a", provider: null } })).value.snapshot;
+  await f.service.recordSuccessfulProfileLaunch({ snapshot, native: created(snapshot) });
+  f.catalog({ status: "ready", revision: "changed", models: [] });
+  let { value: description } = await describe(f);
+  assert.equal(description.draft.model.id, "fictional-a");
+  assert.equal(description.issues[0].code, "model-unavailable");
+  assert.equal((await f.service.saveLaunchDefaults({ description, scope: "workspace",
+    fields: { autopilot: false }, expectedRevisions: description.state.revisions })).ok, true);
+  ({ value: description } = await describe(f));
+  assert.equal(description.draft.model.id, "fictional-a");
+  assert.equal((await f.service.setRememberLastSetup({ description, rememberModel: false,
+    expectedRevisions: description.state.revisions })).ok, true);
+  assert.equal((await describe(f)).value.draft.model, null);
 });
