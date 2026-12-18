@@ -43,7 +43,7 @@ export function createLaunchProfileHost(host) {
         if (!text(discovered.identity) || !text(discovered.revision)) return base;
         return { ...base, identity: discovered.identity, revision: discovered.revision,
           flags: { model: discovered.flags?.model === true, reasoning: discovered.flags?.reasoning === true,
-            mode: discovered.flags?.mode === true },
+            mode: discovered.flags?.mode === true, noAutoUpdate: discovered.flags?.noAutoUpdate === true },
           ...(Array.isArray(discovered.reasoningValues) && discovered.reasoningValues.every(text)
             ? { reasoningValues: discovered.reasoningValues } : {}), source: "copilot-help" };
       } catch { return base; }

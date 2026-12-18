@@ -103,6 +103,10 @@ export function createLaunchProfileService(host) {
     if (draft.reasoning !== null) argv.push("--reasoning-effort", draft.reasoning);
     if (draft.autopilot !== null)
       argv.push("--mode", draft.autopilot ? "autopilot" : "interactive");
+    if (runtime.source === "copilot-help" && Object.values(draft).some(value => value !== null)) {
+      if (!runtime.flags.noAutoUpdate) return failure("unsupported", "agent", "Runtime pin unavailable.");
+      if (!hasFlag(argv, ["--no-auto-update"])) argv.push("--no-auto-update");
+    }
     if (!same(host.captureTarget(description.target), description.target))
       return failure("stale-target", "target", "Target changed.");
     if (!same((await readState(description.target)).revisions, state.revisions))

@@ -71,7 +71,10 @@ Every result is deeply frozen:
   autopilot:null|boolean}`. Null means runtime inheritance, never disabled.
   Initial supported Bob Autopilot is true. Explicit false adds `--mode
   interactive`; true adds `--mode autopilot`. Configured arguments remain
-  unchanged. Existing conflicting flags require inheritance or an explicit
+  unchanged. Customized Copilot launches also add the help-proven
+  `--no-auto-update`, so startup uses the inspected installed runtime rather
+  than replacing it with a downloaded update. Fully inherited presets are
+  byte-for-byte unchanged. Existing conflicting flags require inheritance or an explicit
   preset edit elsewhere. Neither mode grants permissions.
 - `capabilities.models:{status,source,scope,revision,models}`. Status is `ready`,
   `empty`, `unsupported`, `stale` or `failed`. Ready entries carry

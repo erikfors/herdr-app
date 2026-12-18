@@ -119,7 +119,8 @@ function metadataMain() {
       const reasoningValues = /\[possible values:\s*([^\]]+)\]/.exec(section("--reasoning-effort"))?.[1]
         .split(",").map(value => value.trim()) ?? [];
       return { identity, revision, flags: { model: !!section("--model"),
-        reasoning: reasoningValues.length > 0, mode: mode.includes("interactive") && mode.includes("autopilot") },
+        reasoning: reasoningValues.length > 0, mode: mode.includes("interactive") && mode.includes("autopilot"),
+        noAutoUpdate: !!section("--no-auto-update") },
         reasoningValues };
     }
     if (request.operation !== "catalog") throw Error("operation");
