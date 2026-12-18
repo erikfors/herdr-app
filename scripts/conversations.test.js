@@ -242,11 +242,11 @@ test("canonical Retry recovers the saved preference and clears only discovery er
   f.failTarget(true);
   ui.click("new-chat"); await ui.flush();
   ui.input(0, "Keep the recovered draft");
-  assert.ok(ui.text.some(text => /Fictional target unavailable/.test(text)));
+  assert.ok(ui.text.some(text => /Setup unavailable/.test(text)));
   f.failTarget(false);
   ui.click("chat-settings-retry"); await ui.flush();
   assert.ok(ui.text.includes("☐ Remember model"));
-  assert.ok(!ui.text.some(text => /Fictional target unavailable/.test(text)));
+  assert.ok(!ui.text.some(text => /Setup unavailable/.test(text)));
   assert.equal(ui.inputValue(0), "Keep the recovered draft");
 
   ui.click("chat-remember-model"); await ui.flush();
@@ -258,11 +258,11 @@ test("canonical Retry recovers the saved preference and clears only discovery er
   f.failTarget(true);
   ui.click("chat-model"); await ui.flush();
   ui.click("chat-model-option-1"); await ui.flush();
-  assert.ok(ui.text.some(text => /Fictional target unavailable/.test(text)));
+  assert.ok(ui.text.some(text => /Setup unavailable/.test(text)));
   f.failTarget(false);
   ui.click("chat-settings-retry"); await ui.flush();
   assert.ok(ui.text.includes("☐ Remember model"), "explicit false survives a newer saved true");
-  assert.ok(!ui.text.some(text => /Fictional target unavailable/.test(text)));
+  assert.ok(!ui.text.some(text => /Setup unavailable/.test(text)));
   assert.equal(f.writes, explicitWrites);
   assert.equal(explicitWrites, writes + 1);
   assert.deepEqual(calls, []);
