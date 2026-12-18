@@ -17,7 +17,7 @@ export function createStoredLaunchProfileService(host) {
         [...Object.keys(fields), ...reset].some(key => !defaultFields.includes(key)) ||
         reset.some(key => Object.hasOwn(fields, key)) || !expectedRevisions)
       return profileFailure("invalid-request");
-    const draft = { ...description.draft, ...fields };
+    const draft = { ...description.draft, model: null, reasoning: null, autopilot: null, ...fields };
     const checked = await producer.prepareProfileLaunch({ description, draft, attemptId: "validate-defaults", order: 1 });
     if (!checked.ok) return checked;
     return store.save(description.target, scope, fields, reset, expectedRevisions);
@@ -30,7 +30,8 @@ export function createStoredLaunchProfileService(host) {
   async function setRememberLastSetup({ description, rememberModel, expectedRevisions }) {
     if (!description || typeof rememberModel !== "boolean" || !expectedRevisions)
       return profileFailure("invalid-request", "rememberModel");
-    const checked = await producer.prepareProfileLaunch({ description, draft: description.draft,
+    const checked = await producer.prepareProfileLaunch({ description,
+      draft: { ...description.draft, model: null, reasoning: null, autopilot: null },
       attemptId: "validate-preference", order: 1 });
     if (!checked.ok) return checked;
     return store.setRemember(description.target, rememberModel, expectedRevisions);
