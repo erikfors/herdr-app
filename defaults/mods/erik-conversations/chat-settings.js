@@ -5,19 +5,19 @@ import { theme, openOverlay, closeOverlay, spaces, knownAgents } from "herdr";
 // binding is installed until #14 supplies its agreed description/save mapping.
 // describe(captured, edits) returns presentation fields/options and warnings.
 // saveProjectDefaults(captured, edits, fields) returns { ok, errors? }.
-let settingsBinding = null;
+let boundSettingsProjection = null;
 const editors = new Map();
 let nextEditor = 0;
 const clone = value => JSON.parse(JSON.stringify(value));
 
-export function configureChatSettings(binding) { settingsBinding = binding ?? null; }
-export function chatSettingsBinding() { return settingsBinding; }
+export function configureChatSettings(binding) { boundSettingsProjection = binding ?? null; }
+export function chatSettingsBinding() { return boundSettingsProjection; }
 
 export function settingsButton(id, label, action, cx, enabled = true) {
   const t = theme();
   return h_flex().id(id).h(28).px(7).gap(4).items_center().rounded(5)
     .text_color(enabled ? t.foreground : t.muted)
-    .track_focus(cx.focus_handle()).on_key_down((e, cx) => {
+    .role("button").accessibility_label(label).tab_index(0).on_key_down((e, cx) => {
       if (enabled && ["enter", "space"].includes(e.key)) { action(); cx.stop_propagation(); }
     })
     .when(enabled, el => el.cursor_pointer().hover(s => s.bg(t.hover)))
@@ -45,7 +45,8 @@ export function connectionSummary(kind, category, cx) {
   const names = known ? selected.map(item => item.name).join(", ") || "None selected" :
     category?.message ?? "Discovery unavailable";
   return settingsButton(`chat-summary-${kind}`, `${label}: ${known ? `${selected.length} selected` : category?.state ?? "unavailable"}`,
-    () => {}, cx).tooltip(`${names}. Selected launch intent; not a live health check.`);
+    () => {}, cx).tooltip(`${names}. Selected launch intent; not a live health check.`)
+    .accessibility_label(`${label}: ${names}. Selected launch intent; not a live health check.`);
 }
 
 export class ChatSettingsDraft {
