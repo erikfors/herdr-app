@@ -7314,11 +7314,11 @@ mod tests {
         });
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
-        view.update_in(cx, |this, window, cx| {
+        view.update_in(cx, |this, window, _| {
             assert!(this.overlays.is_empty());
             assert_eq!(this.model.active_tab().unwrap().id, "a");
             assert_eq!(this.model.focused_pane(), before);
-            assert!(this.terms["pa"].focus.is_focused(window, cx));
+            assert!(this.terms["pa"].focus.is_focused(window));
         });
     }
 
