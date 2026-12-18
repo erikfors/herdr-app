@@ -233,6 +233,60 @@ test("v1 Advanced stages canonical per-chat requests while policy restrictions a
   assert.equal(store.size, 0);
 });
 
+test("v1 unavailable discovery preserves explicit intent and keeps model, reasoning and connection inheritance reachable", async () => {
+  for (const status of ["failed", "unsupported", "unknown"]) {
+    const description = v1ConnectionsDescription();
+    description.capabilities.models = { ...description.capabilities.models, status: status === "unknown" ? "failed" : status, models: [] };
+    description.capabilities.mcp = { ...description.capabilities.mcp, status, entries: [],
+      counts: { detected: null, configuredEnabled: null, configuredDisabled: null, unknown: null, healthy: null } };
+    description.draft = { model: { id: "removed-model", provider: null }, reasoning: "removed-effort", autopilot: null,
+      connections: { mcp: { enabled: ["removed-opaque"], disabled: ["another-opaque"] },
+        builtins: null, plugins: { enabled: [], disabled: [] } } };
+    const before = structuredClone(description), edits = [], calls = [], store = new Map();
+    const projected = projectChatProfile(description);
+    assert.deepEqual(projected.connections.mcp.items?.map(item => [item.id, item.selected]),
+      [["removed-opaque", true], ["another-opaque", false]], status);
+    assert.equal(projected.connections.mcp.counts.detected, null);
+    assert.equal(projected.connections.plugins.state, "ready", "one category failure must not erase the other");
+    const ui = mount(null, [{ id: "work", machine: "fictional", active: true, tabs: [] }], calls, store, {
+      launchProfiles: profileFixture(),
+      settingsBinding: { describe: async (_captured, draft) => {
+        edits.push(structuredClone(draft));
+        return projectChatProfile(description, { draft: { ...description.draft,
+          ...(Object.hasOwn(draft, "model") ? { model: draft.model } : {}),
+          ...(Object.hasOwn(draft, "reasoning") ? { reasoning: draft.reasoning } : {}),
+          ...(Object.hasOwn(draft, "connections") ? { connections: draft.connections } : {}) } });
+      } },
+      knownAgents: async () => [{ key: "copilot", installed: true }],
+      machines: () => [{ name: "fictional", layout: "ready" }],
+    });
+    ui.click("new-chat"); await ui.flush();
+    assert.ok(ui.text.includes("Model: removed-model"));
+    assert.ok(ui.text.includes(`MCPs: ${status}`));
+    assert.ok(ui.tips.some(tip => tip.includes("removed-opaque") && /unavailable/i.test(tip)));
+    assert.ok(!Object.hasOwn(edits.at(-1), "connections"), "opening must not silently clear saved intent");
+    ui.click("chat-model"); await ui.flush();
+    ui.click("chat-model-option-0"); await ui.flush();
+    assert.equal(edits.at(-1).model, null);
+    assert.ok(ui.text.includes("Model: Inherit runtime"));
+    ui.click("chat-reasoning"); await ui.flush();
+    ui.click("chat-reasoning-option-0"); await ui.flush();
+    assert.equal(edits.at(-1).reasoning, null);
+    ui.click("chat-advanced-settings");
+    const editor = ui.openOverlay(); await editor.flush();
+    assert.ok(editor.text.some(text => text.includes("removed-opaque") && /unavailable/i.test(text)));
+    editor.click("advanced-connections"); await editor.flush();
+    editor.click("advanced-connections-inherit"); await editor.flush();
+    assert.equal(edits.at(-1).connections, null);
+    editor.click("advanced-apply"); await ui.flush();
+    assert.ok(ui.text.includes(`MCPs: ${status}`), "resetting intent is not discovery success or an empty catalog");
+    assert.ok(!ui.tips.some(tip => tip.includes("removed-opaque")));
+    assert.deepEqual(description, before);
+    assert.deepEqual(calls.filter(Array.isArray), []);
+    assert.equal(store.size, 0);
+  }
+});
+
 test("v1 presentation projects every supplied model and staged effort without exposing native context", () => {
   const description = v1ProfileDescription();
   const before = structuredClone(description);
