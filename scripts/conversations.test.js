@@ -318,6 +318,21 @@ test("draft inherited-context drift gates creation rather than silently retarget
   assert.equal(store.size, 0);
 });
 
+test("ambiguous inherited pane folders are displayed as unavailable and gated, not labeled as machine home", async () => {
+  const calls = [], store = new Map(), space = { id: "s", active: true, machine: null,
+    tabs: [{ id: "source", active: true }] };
+  const ui = mount(null, [space], calls, store, {
+    launchProfiles: profileFixture(), knownAgents: async () => [{ key: "copilot", installed: true }],
+    panes: () => [{ tab: "source", pane: "one", cwd: "/first", focused: false },
+      { tab: "source", pane: "two", cwd: "/second", focused: false }],
+  });
+  ui.click("new-chat"); await ui.settle();
+  assert.ok(ui.text.includes("Effective folder: Unavailable — inherited source pane is ambiguous"));
+  await ui.click("chat-submit"); await ui.settle();
+  assert.deepEqual(calls, []);
+  assert.equal(store.size, 0);
+});
+
 test("remember failure reports the settings error without retrying launch or using a mutated profile snapshot", async () => {
   const calls = [], received = [], store = new Map(), snapshot = { agentKey: "copilot", model: "fixture-model" };
   const space = { id: "s", active: true, machine: null, folder: "/project", tabs: [] };
