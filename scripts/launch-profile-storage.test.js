@@ -151,3 +151,29 @@ test("stale remembered models stay visible but cannot block an unrelated save or
     expectedRevisions: description.state.revisions })).ok, true);
   assert.equal((await describe(f)).value.draft.model, null);
 });
+
+test("partial model saves validate dependent saved effort, while resets restore lower-layer inheritance", async () => {
+  const f = fixture();
+  let { value: description } = await describe(f);
+  await f.service.saveLaunchDefaults({ description, scope: "app",
+    fields: { model: { id: "fictional-a", provider: null }, reasoning: "high" },
+    expectedRevisions: description.state.revisions });
+  ({ value: description } = await describe(f));
+  assert.equal((await f.service.saveLaunchDefaults({ description, scope: "workspace",
+    fields: { model: { id: "fictional-b", provider: null } },
+    expectedRevisions: description.state.revisions })).code, "incompatible");
+  assert.equal((await f.service.saveLaunchDefaults({ description, scope: "workspace",
+    fields: { model: null, reasoning: null },
+    expectedRevisions: description.state.revisions })).ok, true);
+  ({ value: description } = await describe(f));
+  assert.equal(description.draft.model, null);
+  assert.equal((await f.service.saveLaunchDefaults({ description, scope: "workspace",
+    reset: ["model", "reasoning"], expectedRevisions: description.state.revisions })).ok, true);
+  assert.equal((await describe(f)).value.draft.model.id, "fictional-a");
+  for (const scope of [{ machine: "other" }, { workspace: "other" }, { preset: "other" }]) {
+    const isolated = (await describe(f, scope)).value;
+    assert.equal(isolated.state.remembered.model.status, "missing");
+    if (scope.workspace) assert.equal(isolated.draft.model.id, "fictional-a");
+    else assert.equal(isolated.draft.model, null);
+  }
+});
