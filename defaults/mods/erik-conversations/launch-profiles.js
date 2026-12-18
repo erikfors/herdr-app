@@ -1,3 +1,5 @@
+import { describeConnections, prepareConnections } from "./launch-connections.js";
+
 const copy = value => JSON.parse(JSON.stringify(value));
 const freeze = value => {
   if (value && typeof value === "object") {
@@ -32,19 +34,23 @@ export function createLaunchProfileService(host) {
     const state = await readState(target);
     const runtime = copy(await host.readRuntime(target));
     const models = await readCatalog(target, runtime);
+    const connections = await describeConnections(host, target, runtime);
     if (!same(host.captureTarget(target), target)) return failure("stale-target", "target", "Target changed.");
     const presetMode = hasFlag(runtime.argv, ["--mode", "--autopilot", "--plan"]);
-    const draft = { model: null, reasoning: null, autopilot: runtime.flags.mode && !presetMode ? true : null,
+    const draft = { model: null, reasoning: null, autopilot: runtime.flags.mode && !presetMode ? true : null, connections: null,
       ...state.draft };
     const issues = [];
     if (draft.model && (models.status !== "ready" || !models.models.some(model =>
       same({ id: model.id, provider: model.provider }, draft.model) && model.available)))
       issues.push({ code: "model-unavailable", field: "model", message: "Choose an available model." });
+    const connectionCheck = await prepareConnections({ readConnections: async () => connections },
+      target, runtime, connections, draft.connections);
+    if (!connectionCheck.ok) issues.push(connectionCheck);
     const result = success({ target, runtime, capabilities: { models,
       autopilot: { status: runtime.flags.mode ? "ready" : "unsupported", source: runtime.source, scope: "launch" },
-      mcp: { status: "unsupported", source: null, scope: "launch" },
-      plugins: { status: "unsupported", source: null, scope: "launch" } },
-      draft, state, provenance: { model: "runtime", reasoning: "runtime",
+      ...connections },
+      draft, state, connectionProvenance: connectionCheck.ok ? connectionCheck.provenance : {},
+      provenance: { model: "runtime", reasoning: "runtime", connections: "runtime",
         autopilot: presetMode ? "preset" : runtime.flags.mode ? "default" : "runtime", ...state.provenance }, issues });
     descriptions.add(result.value);
     return result;
@@ -60,7 +66,7 @@ export function createLaunchProfileService(host) {
         (rememberModel !== undefined && typeof rememberModel !== "boolean"))
       return failure("invalid-request", "draft", "Invalid setup.");
     draft = copy(draft);
-    if (Object.keys(draft).some(key => !["model", "reasoning", "autopilot"].includes(key)))
+    if (Object.keys(draft).some(key => !["model", "reasoning", "autopilot", "connections"].includes(key)))
       return failure("unsupported", "draft", "Setting unavailable.");
     if (!same(host.captureTarget(description.target), description.target))
       return failure("stale-target", "target", "Target changed.");
@@ -71,12 +77,14 @@ export function createLaunchProfileService(host) {
     if (!runtime.installed) return failure("runtime-unavailable", "agent", "Preset unavailable.");
     if (!same(runtime, description.runtime))
       return failure("stale-runtime", "agent", "Runtime changed.");
+    const connections = await prepareConnections(host, description.target, runtime, description.capabilities, draft.connections);
+    if (!connections.ok) return freeze(connections);
     const models = draft.model !== null ? await readCatalog(description.target, runtime) : null;
     const argv = [...description.runtime.argv];
     if ((draft.model !== null && hasFlag(argv, ["--model"])) ||
         (draft.reasoning !== null && hasFlag(argv, ["--reasoning-effort"])) ||
         (draft.autopilot !== null && hasFlag(argv, ["--mode", "--autopilot", "--plan"])) ||
-        (Object.values(draft).some(value => value !== null) && (argv.includes("--") ||
+        ((draft.model !== null || draft.reasoning !== null || draft.autopilot !== null || connections.argv.length > 0) && (argv.includes("--") ||
           hasFlag(argv, ["--prompt", "-p", "--interactive", "-i", "--resume", "-r", "--continue",
             "--connect", "--acp", "--headless", "--stdio", "--decision"]))))
       return failure("preset-conflict", "agent", "Preset already sets this option.", "Use inherited settings.");
@@ -104,7 +112,9 @@ export function createLaunchProfileService(host) {
     if (draft.reasoning !== null) argv.push("--reasoning-effort", draft.reasoning);
     if (draft.autopilot !== null)
       argv.push("--mode", draft.autopilot ? "autopilot" : "interactive");
-    if (runtime.source === "copilot-help" && Object.values(draft).some(value => value !== null)) {
+    argv.push(...connections.argv);
+    if (runtime.source === "copilot-help" &&
+        (draft.model !== null || draft.reasoning !== null || draft.autopilot !== null || connections.argv.length > 0)) {
       if (!runtime.flags.noAutoUpdate || typeof runtime.executable !== "string" || !runtime.executable)
         return failure("unsupported", "agent", "Runtime pin unavailable.");
       argv[0] = runtime.executable;
@@ -116,7 +126,8 @@ export function createLaunchProfileService(host) {
       return failure("stale-state", "defaults", "Defaults changed.");
     const snapshot = { version: 1, attemptId, order, target: description.target, intent: draft,
       runtime, capabilities: description.capabilities, revisions: description.state.revisions,
-      rememberModel: rememberModel ?? description.state.rememberModel, connections: null };
+      rememberModel: rememberModel ?? description.state.rememberModel, connections: connections.intent,
+      connectionProvenance: connections.provenance };
     return success({ argv, native: { space: description.target.workspace, folder: description.target.folder,
       ...(argv.length ? { argv } : {}) },
       snapshot });

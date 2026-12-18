@@ -217,6 +217,12 @@ independently. Cancel and uncertain dispatch save nothing. Feature state stays
 in local `shared.json`, including for remote targets; workspace paths remain
 owned by the workspace. Consumers read `docs/launch-profiles.md` in the source
 repository for revisions, correlation and read-only schema rules.
+Connection metadata lists configured MCP/plugin names on the captured target,
+not running health. Only validated opaque-ID intent belongs in profiles.
+MCP enable/disable requests are next-launch-only and remain subject to native
+policy; unknown policy is requested-policy-unverified, not connected/healthy.
+Plugin switches remain unsupported without isolated-launch proof.
+Additional MCP configuration augments configuration, never acts as an allowlist.
 Agents selects the workspace's direct tab by ID or launches it on first use.
 Pending launches are matched on workspace updates, including after reload.
 An unresolved launch or missing saved tab never triggers an automatic retry.

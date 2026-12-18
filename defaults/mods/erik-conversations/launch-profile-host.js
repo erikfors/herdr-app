@@ -1,4 +1,5 @@
 import { copilotMetadataScript } from "./copilot-metadata.js";
+import { safeConnectionName, unavailableConnections } from "./launch-connections.js";
 
 const text = value => typeof value === "string" && value.length > 0 && value.length < 4096 &&
   !/[\x00-\x1f\x7f]/.test(value);
@@ -54,13 +55,54 @@ export function createLaunchProfileHost(host) {
         if (!text(discovered.identity) || !text(discovered.revision) || !text(discovered.executable)) return base;
         const runtime = { ...base, identity: discovered.identity, executable: discovered.executable, revision: discovered.revision,
           flags: { model: discovered.flags?.model === true, reasoning: discovered.flags?.reasoning === true,
-            mode: discovered.flags?.mode === true, noAutoUpdate: discovered.flags?.noAutoUpdate === true },
+            mode: discovered.flags?.mode === true, noAutoUpdate: discovered.flags?.noAutoUpdate === true,
+            ...Object.fromEntries(["mcpEnable", "mcpDisable", "builtinDisable", "mcpList", "pluginList"]
+              .map(flag => [flag, discovered.flags?.[flag] === true])) },
           ...(Array.isArray(discovered.reasoningValues) && discovered.reasoningValues.every(text)
             ? { reasoningValues: discovered.reasoningValues } : {}), source: "copilot-help" };
         if (runtimeCache.size >= 64 && !runtimeCache.has(key)) runtimeCache.delete(runtimeCache.keys().next().value);
         runtimeCache.set(key, { at: time, runtime });
         return runtime;
       } catch { return base; }
+    },
+    async readConnections(target, runtime) {
+      if (runtime.source !== "copilot-help" || (!runtime.flags.mcpList && !runtime.flags.pluginList))
+        return unavailableConnections();
+      if (runtime.argv.slice(1).some(arg => ["--config-dir", "--plugin-dir", "--additional-mcp-config",
+        "--enable-mcp-server", "--disable-mcp-server", "--disable-builtin-mcps"]
+        .some(flag => arg === flag || arg.startsWith(flag + "="))))
+        return unavailableConnections();
+      try {
+        const result = await metadata(target, runtime.argv[0], "connections",
+          { expectedIdentity: runtime.identity, expectedRevision: runtime.revision,
+            mcpList: runtime.flags.mcpList, pluginList: runtime.flags.pluginList,
+            mcpEnable: runtime.flags.mcpEnable, mcpDisable: runtime.flags.mcpDisable });
+        if (result.identity !== runtime.identity || result.revision !== runtime.revision)
+          return unavailableConnections("stale");
+        return Object.fromEntries(["mcp", "plugins"].map(category => {
+          try {
+            const value = result.connections?.[category];
+            if (!value || !["ready", "empty", "unknown", "failed", "unsupported"].includes(value.status) ||
+                !Array.isArray(value.entries) || value.entries.length > 512) throw Error("invalid metadata");
+            const entries = value.entries.map(row => {
+              if (!text(row.id) || !/^[\w:.-]+$/.test(row.id) || !safeConnectionName(row.name) ||
+                  !["user", "workspace", "plugin", "builtin", "unknown"].includes(row.source))
+                throw Error("invalid identity");
+              const restriction = ["allowed", "blocked", "required"].includes(row.restriction) ? row.restriction : "unknown";
+              const selectable = row.source !== "unknown" && !["blocked", "required"].includes(restriction);
+              return { id: row.id, name: row.name, source: row.source,
+                enabled: [true, false].includes(row.enabled) ? row.enabled : null,
+                restriction, availability: row.source === "unknown" ? "unknown" : "detected",
+                connectivity: "unknown",
+                control: category === "mcp" && (runtime.flags.mcpEnable || runtime.flags.mcpDisable) ? "launch-only" : "unsupported",
+                actions: { enable: category === "mcp" && selectable && runtime.flags.mcpEnable === true && row.enabled !== true,
+                  disable: category === "mcp" && selectable && runtime.flags.mcpDisable === true } };
+            });
+            return [category, { status: value.status, source: category === "mcp" ? "copilot-mcp-list" : "copilot-plugin-list",
+              scope: category === "mcp" ? "launch" : "inherited", revision: text(value.revision) ? value.revision : null, entries }];
+          } catch { return [category, unavailableConnections("failed")[category]]; }
+        }));
+      } catch { return unavailableConnections("failed"); }
     },
     async readCatalog(target, runtime) {
       if (runtime.source !== "copilot-help") return unavailable("unsupported", "knownAgents");

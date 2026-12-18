@@ -1,4 +1,4 @@
-# Launch profile producer (#35; incomplete)
+# Launch profile service (#35, #34 and #33; integration verification pending)
 
 No UI or dispatch is activated. Consumers import
 `describeLaunchProfile` and `prepareProfileLaunch` from the Conversations mod's
@@ -6,6 +6,79 @@ No UI or dispatch is activated. Consumers import
 writer with the native shared store; #34 owns connection discovery/intent.
 Describe and prepare remain read-only: neither installs, creates a runtime
 session or sends a prompt.
+
+## Connections: metadata and isolated intent
+
+The same captured-target helper runs only help/version, `mcp list --json`
+and `plugin list --json` for connection discovery. Installed help must prove
+each list command and session flag separately. CLI help describes listing
+configured metadata from User, Workspace, Plugin and Builtin sources, not
+connecting to servers. Hooks execute on session lifecycle events; extensions
+start in sessions or on tool/canvas/command use. These list operations create
+no session and invoke none of those extension surfaces.
+Sources: installed Copilot 1.0.124 `mcp list --help`, `plugin list --help`,
+`help hooks`, `help extensions`, `help mcp`; and the
+[CLI MCP guide](https://docs.github.com/copilot/how-tos/copilot-cli/use-mcp-servers).
+Actual bounded verification found three MCP entries (two builtin, one user)
+and three plugins; no account/configuration values were printed.
+
+Raw list output stays inside the bounded target helper. Only a whitelist of
+safe names, opaque source/name hashes and configuration booleans leaves it.
+No server command, arguments, URL, environment, plugin path or raw source
+configuration is returned. Unknown/unsafe rows make the category unknown,
+not empty. Malformed/failed categories do not erase another category's success.
+
+`capabilities.mcp` and `.plugins` carry `{status,source,scope,revision,entries,counts}`.
+Rows carry `{id,name,source,enabled,restriction,availability,connectivity,control,actions}`.
+`enabled:null` means unknown configured state. `connectivity:"unknown"` and
+`counts.healthy:null` are deliberate: listing and creation prove no health.
+Counts distinguish detected, configuredEnabled, configuredDisabled and unknown;
+unready category totals are null. Source is user/workspace/plugin/builtin/unknown.
+Plugin rows are informational (`control:"unsupported"`), never session toggles.
+
+Connection draft/snapshot shape:
+
+```js
+null // runtime inheritance, including independently remembered inheritance
+// or
+({
+  mcp: { enabled: ["opaque-id"], disabled: ["another-opaque-id"] },
+  builtins: null, // or "disabled": --disable-builtin-mcps
+  plugins: { enabled: [], disabled: [] } // nonempty rejected: isolation unproven
+})
+```
+
+Only IDs enter intent; preparation resolves exact detected names into literal
+`--enable-mcp-server` / `--disable-mcp-server` arguments. Case-folded collisions
+are rejected, even when the CLI might choose an exact match. Enable/disable
+overlap and built-in enable/disable conflicts are errors. Existing connection
+flags/config/plugin-directory presets require inheritance, not guessed merging.
+`--additional-mcp-config` **augments** configuration: it is never generated as
+an allowlist or used to implement selection. Broader config-directory presets
+remain unchanged/unsupported for metadata customization.
+
+Installed listing does not expose a managed-policy verdict. Actual rows retain
+`restriction:"unknown"`. Installed Copilot 1.0.124 help explicitly documents
+`--enable-mcp-server` as enabling a server **disabled in settings for this run
+only; nothing is persisted**, not merely selecting a registry entry.
+Detected launch-only rows may request enabling with that proven flag when policy
+is unknown or allowed; `actions.enable` is offered for disabled/unknown configured
+state, not already-enabled rows. The description and prepared snapshot expose
+`connectionProvenance:{[opaqueId]:"requested-policy-unverified"}` for selected
+unknown-policy requests (`requested-policy-allowed` when known allowed).
+This is requested intent, not policy clearance or effective connectivity.
+
+The [GitHub policy evaluation rules](https://docs.github.com/en/copilot/how-tos/administer-copilot/manage-mcp-usage/configure-enterprise-allowlist#evaluation-rules)
+leave allowlist/denylist enforcement with the native client. Installed `help mcp`
+also documents blocking on organization policy and fail-closed policy retrieval.
+Preparation adds no permission, registry or policy override. Name-based disabling
+and disabling built-ins likewise use only help-proven session flags.
+Known required/blocked restrictions are rejected, not silently overridden;
+unknown policy and `healthy:null` remain unknown after preparation.
+No persistent MCP/plugin enable command,
+config/home change, extension installation or live-session control exists here.
+Changed target, agent/runtime identity or MCP revision invalidates old choices.
+Stale remembered IDs remain visible with a field issue until explicitly changed.
 
 ## Metadata transport and bounded verification
 
@@ -62,7 +135,7 @@ still-open gates. A changed helper still needs its affected verification.
 ## Consumer contract (version 1)
 
 `describeLaunchProfile({machine:null|string, workspace, sourceTab?, preset?})`
-defaults `preset` to `copilot` (Bob); `shell` means Terminal. Supply a stable
+defaults `preset` to saved Agent then `copilot` (Bob); `shell` means Terminal. Supply a stable
 workspace and machine, not the current focus. `sourceTab` pins the workspace
 owner's chat-folder override. The workspace owner resolves paths; the service
 captures explicit effective `folder`, falling back to that tab's focused pane
@@ -72,12 +145,14 @@ target machine's home.
 Every result is deeply frozen:
 
 - `{ok:true, value}` or `{ok:false, code, message, field, remedy}`.
-- Description value: `{target,runtime,capabilities,draft,state,provenance,issues}`.
+- Description value: `{target,runtime,capabilities,draft,state,provenance,
+  connectionProvenance,issues}`.
   Keep the original description object with its service instance; preparation
   rejects reconstructed descriptions. No serialization or persistence of it.
 - `target:{machine,workspace,sourceTab,preset,folder}`.
 - `draft:{model:null|{id,provider:null|string},reasoning:null|string,
-  autopilot:null|boolean}`. Null means runtime inheritance, never disabled.
+  autopilot:null|boolean,connections:null|object}`. Connection shape is above.
+  Null means runtime inheritance, never disabled.
   Initial supported Bob Autopilot is true unless the configured preset already
   supplies `--mode`, `--autopilot` or `--plan`; those inherit with preset
   provenance. Explicit false adds `--mode
@@ -94,9 +169,8 @@ Every result is deeply frozen:
   Null efforts means unknown; empty means no explicit efforts. Disabled/unknown
   policies remain visible but not selectable. Duplicate CLI IDs are ambiguous
   even across providers because the CLI cannot select a provider separately.
-- `capabilities.autopilot`, `.mcp`, `.plugins` use `{status,source,scope}`.
-  MCP/plugins are currently explicitly unsupported; #34 extends them, retaining
-  opaque IDs and the same category readiness/provenance convention.
+- `capabilities.autopilot` uses `{status,source,scope}`; connection categories
+  extend that convention as described above.
 
 The single injected `readState(target)` returns one copied value per read:
 
@@ -105,10 +179,11 @@ The single injected `readState(target)` returns one copied value per read:
   status: "missing", // #33: ready / malformed / newer (read-only)
   revisions: {
     modelDefaults: 0, connectionDefaults: 0,
-    modelPreference: 0, connectionPreference: 0
+    modelPreference: 0, connectionPreference: 0, intentDefaults: 0
   },
   rememberModel: true,
-  draft: {}, // #33 resolves saved layers/seeds into model/reasoning/autopilot
+  nextOrder: 1,
+  draft: {}, // saved layers/seeds for model/reasoning/autopilot/connections
   provenance: {}, // field -> runtime/default/app/workspace/remembered
   remembered: { model: {status:"missing"}, connections: {status:"missing"} }
 }
@@ -118,8 +193,9 @@ The reader owns persistence schema validation and saved-layer/seed resolution,
 not the UI. Unknown/newer scopes stay read-only. A stale remembered model must
 remain in `draft.model` with remembered provenance/status, not disappear into
 inheritance. The service surfaces an issue and rejects preparation until the
-caller explicitly changes it. Connection intents use only opaque ID arrays;
-this ticket neither applies nor implicitly remembers connections.
+caller explicitly changes it. Connection intents use only opaque IDs and
+supported inheritance/builtin markers; model and connection remembering are
+independent.
 
 `prepareProfileLaunch({description,draft,attemptId,order,rememberModel?})`
 revalidates target, installed preset/runtime, catalog and revision fences. Caller
@@ -131,22 +207,24 @@ Success value is `{argv,native,snapshot}`:
   dispatch acknowledgment. Terminal omits `argv`. Pass arrays unchanged to
   native quoting; no shell concatenation or new quoting layer.
 - `snapshot:{version:1,attemptId,order,target,intent,runtime,capabilities,
-  revisions,rememberModel,connections:null}`. All are detached immutable copies;
-  no post-await focus/state mutation retargets an attempt. #34 extends the
-  connections slot with validated intent, never runtime/config bodies.
-- The snapshot is **not persistable**: `runtime.argv`, `runtime.executable` and
+  revisions,rememberModel,connections,connectionProvenance}`. Connections is validated ID-only intent
+  (or null inheritance), independently rememberable even when rememberModel is
+  false. All are detached immutable copies; no post-await focus/state mutation
+  retargets an attempt. No runtime/config bodies enter connection intent.
+- The snapshot is **not persistable**: `connectionProvenance`, `runtime.argv`, `runtime.executable` and
   `target.folder` are transient native launch context. #33 must project only
   feature-owned non-secret intent, opaque connection IDs, preferences and
   revision/idempotence fences; never save the raw snapshot.
 - #33 owns `saveLaunchDefaults`, `setRememberLastSetup` (model-only compatibility
   name) and `recordSuccessfulProfileLaunch`. Use the exact snapshot with #22's
   positive native correlation. Revision fences do not promise cross-process CAS.
-  This producer does not implement success recording or manufacture native IDs.
+  The service requires #22's native verification; it never manufactures native IDs.
 
 Errors include `stale-target`, `stale-runtime`, `stale-state`,
 `stale-capabilities`, `runtime-unavailable`, `preset-conflict`, `unsupported`,
 `discovery-failed`, `no-models`, `model-unavailable`, `ambiguous-model`,
-`model-required`, `incompatible`, `invalid-request` and `unavailable`.
+`model-required`, `incompatible`, `invalid-request`, `connection-unavailable`,
+`ambiguous-connection`, `managed-policy`, `policy-unverified` and `unavailable`.
 
 ## Defaults and remembering (#33)
 
