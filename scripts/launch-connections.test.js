@@ -54,5 +54,5 @@ test("isolated intent uses only discovered literal names and pins an immutable I
   assert.ok(Object.isFrozen(result.value.snapshot.connections.mcp.enabled));
   selected.mcp.enabled.length = 0;
   assert.deepEqual(result.value.snapshot.connections.mcp.enabled, ["opaque-literal"]);
-  assert.ok(!JSON.stringify(result.value.snapshot.connections).includes("literal"));
+  assert.ok(!JSON.stringify(result.value.snapshot.connections).includes("quotes'; $(literal)"));
 });
