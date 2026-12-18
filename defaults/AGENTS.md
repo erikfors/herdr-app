@@ -204,6 +204,20 @@ directory, loaded instructions or tools. Existing spaces keep native folder
 following until a default is explicitly saved.
 Use + New chat for Bob, Clanker or a terminal. Bob and Clanker open the space machine's installed Copilot and Hermes
 presets in new tabs, with normal shell permissions. Names do not imply session recovery.
+Launch-profile consumers use `mods/erik-conversations/profile-service.js` for
+read-only description and immutable argv preparation; dispatch remains native.
+Model metadata uses the target's installed Copilot SDK catalog protocol and
+requires Node there. Discovery failure is not an empty catalog. Autopilot is
+runtime mode, not permission bypass. This producer does not activate setup UI
+or persist choices.
+Connection metadata lists configured MCP/plugin names on the captured target,
+not running health. Only validated opaque-ID intent belongs in profiles.
+MCP enable/disable requests are next-launch-only and remain subject to native
+policy; unknown policy is requested-policy-unverified, not connected/healthy.
+Plugin switches remain unsupported without isolated-launch proof.
+Additional MCP configuration augments configuration, never acts as an allowlist.
+For profile consumers, connection shapes, unknown states and safety gates are in
+`docs/launch-profiles.md` in the source repository.
 Agents selects the workspace's direct tab by ID or launches it on first use.
 Pending launches are matched on workspace updates, including after reload.
 An unresolved launch or missing saved tab never triggers an automatic retry.
