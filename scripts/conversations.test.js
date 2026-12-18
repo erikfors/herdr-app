@@ -843,6 +843,106 @@ test("canonical owner isolation rejects superseded failed closed and post-Apply 
   assert.equal(f.writes, 0);
 });
 
+test("native setup launches the prepared chat once and remembers only after terminal confirmation", async () => {
+  const f = canonicalProfileFixture(), bridge = createChatProfileBinding(f.service), calls = [];
+  const space = { id: "s", active: true, machine: null, folder: "/fictional-transient", tabs: [] };
+  const livePanes = [], liveTerminals = [];
+  const ui = mount(null, [space], calls, f.store, {
+    launchProfiles: bridge, settingsBinding: bridge, nativeDispatch: true,
+    knownAgents: async () => [{ key: "copilot", installed: true, run: ["fictional-copilot"] }],
+    panes: () => livePanes, terminals: () => liveTerminals,
+  });
+  ui.click("new-chat"); await ui.settle();
+  ui.input(0, "Fictional launch");
+  ui.click("chat-model"); await ui.settle();
+  ui.click("chat-model-option-1"); await ui.settle();
+  ui.click("chat-remember-model");
+  await ui.click("chat-submit"); await ui.settle();
+  const launches = calls.filter(call => Array.isArray(call) && call[0] === "tab.new");
+  assert.equal(launches.length, 1, "Start chat must dispatch instead of showing an integration placeholder");
+  assert.deepEqual(launches[0][1].argv, ["fictional-copilot", "--model", "fictional-model", "--mode", "autopilot"]);
+  assert.equal(launches[0][1].folder, undefined, "native inherited-folder fallback is preserved");
+  assert.equal(f.writes, 0, "dispatch alone must not remember a setup");
+  space.tabs.push({ id: "new", named: true, name: launches[0][1].name });
+  await ui.settle(); await ui.settle();
+  assert.equal(f.verified.length, 0, "a tab alone is not proof of terminal creation");
+  livePanes.push({ tab: "new", pane: "new-pane", terminal: "new-terminal", program: { key: "copilot" } });
+  liveTerminals.push({ address: "new-terminal", state: "live", created_ms: 123 });
+  await ui.settle(); await ui.settle();
+  assert.equal(f.verified.length, 1);
+  assert.equal(f.verified[0].snapshot, f.prepared[0].snapshot);
+  const current = await f.service.describeLaunchProfile({ machine: null, workspace: "s" });
+  assert.equal(current.value.state.rememberModel, false);
+  assert.equal(current.value.draft.model, null);
+  await ui.click("chat-submit"); await ui.settle();
+  assert.equal(calls.filter(call => Array.isArray(call) && call[0] === "tab.new").length, 1);
+});
+
+test("production startup connects New chat setup and Terminal preserves the source and newer focus", async () => {
+  const f = canonicalProfileFixture(), calls = [], livePanes = [], liveTerminals = [];
+  const space = { id: "s", active: true, machine: null, folder: "/fictional-transient", tabs: [] };
+  const other = { id: "other", active: false, machine: null, folder: "/other", tabs: [] };
+  let verifier;
+  const host = {
+    nativeProfiles: true,
+    createNativeLaunchProfileService: options => {
+      verifier = options.verifyNativeCreation;
+      f.host.verifyNativeCreation = options.verifyNativeCreation;
+      return f.service;
+    },
+    knownAgents: async () => [{ key: "copilot", installed: true, run: ["fictional-copilot"] }],
+    panes: () => livePanes, terminals: () => liveTerminals,
+  };
+  const ui = mount(null, [space, other], calls, f.store, host);
+  ui.click("new-chat"); await ui.settle();
+  assert.ok(ui.has("chat-model") && ui.has("chat-advanced-settings"));
+  ui.click("chat-advanced-settings");
+  const editor = ui.openOverlay(); await editor.settle();
+  editor.click("advanced-agent"); await editor.settle();
+  editor.click("advanced-agent-option-1"); await editor.settle();
+  editor.click("advanced-apply"); await ui.settle();
+  assert.ok(ui.text.includes("Agent: Terminal"));
+  space.active = false; other.active = true;
+  await ui.click("chat-submit"); await ui.settle();
+  const launch = calls.find(call => Array.isArray(call) && call[0] === "tab.new")[1];
+  assert.equal(launch.space, "s");
+  assert.equal(launch.focus, false);
+  assert.equal(launch.argv, undefined);
+  assert.equal(launch.folder, undefined);
+  assert.equal(f.writes, 0);
+  space.tabs.push({ id: "terminal", named: true, name: launch.name, index: 1 });
+  livePanes.push({ tab: "terminal", pane: "p", terminal: "t", program: { key: "shell" } });
+  liveTerminals.push({ address: "t", state: "live", created_ms: 99 });
+  await ui.settle(); await ui.settle();
+  assert.ok(f.writes > 0, "native verification permits confirmed Terminal remembrance");
+  assert.equal(await verifier(f.prepared[0].snapshot, { source: "native-reconciliation",
+    status: "created", attemptId: f.prepared[0].snapshot.attemptId, machine: null, workspace: "s", tabId: "other" }), false);
+  assert.equal(calls.filter(call => Array.isArray(call) && call[0] === "tab.rename").length, 0);
+  space.tabs[0].name = "Manual name";
+  await ui.settle();
+  assert.ok(!calls.some(call => Array.isArray(call) && call[0] === "tab.rename"));
+});
+
+test("production setup cancellation starts nothing and discovery failure stays actionable", async () => {
+  for (const failed of [false, true]) {
+    const f = canonicalProfileFixture(), calls = [];
+    if (failed) f.failTarget(true);
+    const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, f.store, {
+      nativeProfiles: true, createNativeLaunchProfileService: () => f.service,
+      knownAgents: async () => [{ key: "copilot", installed: true }],
+    });
+    ui.click("new-chat"); await ui.settle();
+    if (failed) {
+      assert.ok(ui.has("chat-settings-retry"));
+      await ui.click("chat-submit"); await ui.settle();
+      assert.ok(ui.text.some(text => /Setup unavailable/.test(text)));
+    }
+    ui.click("chat-cancel");
+    assert.ok(!calls.some(call => Array.isArray(call) && call[0] === "tab.new"));
+    assert.equal(f.writes, 0);
+  }
+});
+
 test("canonical controller preserves saved and staged Remember false while native dispatch stays disconnected", async () => {
   const f = canonicalProfileFixture();
   const description = (await f.service.describeLaunchProfile({ machine: null, workspace: "s" })).value;
@@ -3005,7 +3105,8 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   }
   let submit;
   const host = {
-    ChatProfileDraft, describeLegacyChatProfile,
+    ChatProfileDraft, describeLegacyChatProfile, createChatProfileBinding,
+    initializeNativeChatLauncher() {},
     openOverlay: options => calls.push(options), closeOverlay(id) { (overlayViews.get(id) ?? view)?.close?.(); },
     Input: { new: (...args) => runtimeHost.element(...args) }, InputState: { new: ({ value = "" } = {}) => {
       const input = {
@@ -3030,7 +3131,8 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   const moduleExports = overrides.moduleExports ?? {};
   if (mod === "erik-conversations" && !overrides.moduleExports) {
     for (const file of ["profile-helpers.js", "workspace-actions.js", "chat-settings.js", "chat-launcher.js", "chat-titles.js",
-      "unread.js", "tree-controls.js", "tree-panel.js", "chat-mcp.js", "chat-menu.js"]) {
+      "unread.js", "tree-controls.js", "tree-panel.js", "chat-mcp.js", "chat-menu.js",
+      ...(overrides.nativeProfiles ? ["native-chat-launch.js"] : [])]) {
       const module = read(`mods/erik-conversations/${file}`);
       const names = [...module.matchAll(/^export (?:async )?(?:const|function|class) (\w+)/gm)].map(m => m[1]);
       const src = module.replace(/^import .*;$/gm, "").replace(/^export /gm, "") + `\nreturn { ${names.join(", ")} };`;
@@ -3041,6 +3143,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     if (overrides.launchProfiles) host.configureChatLauncher(overrides.launchProfiles, {
       openAdvancedSettings: overrides.openAdvancedSettings,
       settingsBinding: overrides.settingsBinding,
+      nativeDispatch: overrides.nativeDispatch,
     });
     if (overrides.chatTitles) host.configureChatTitles(true);
   }

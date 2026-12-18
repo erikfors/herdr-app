@@ -9,6 +9,7 @@ import { isUnread, openUnreadChat, reconcileUnread } from "./unread.js";
 import { ChatLauncher, reconcileChatLaunches, chatLaunchWarning, hasLaunchProfileAdapter, captureChatLaunchContext, chatLaunchFolderArgs, chatLaunchFocus } from "./chat-launcher.js";
 import { reconcileChatTitles, chatDisplayTitle } from "./chat-titles.js";
 import { ChatSettingsEditor } from "./chat-settings.js";
+import { initializeNativeChatLauncher } from "./native-chat-launch.js";
 
 const workspaceMod = { mod: "erik-conversations" };
 const colors = () => /** @type {Record<string, `#${string}`>} */ (theme());
@@ -326,6 +327,7 @@ function chat(space, tab, report, connection, expanded) {
 
 export default class Conversations extends View {
   init(_props, cx) {
+    initializeNativeChatLauncher();
     this.expanded = new Set();
     const p = props();
     if (p?.chatMcp) {

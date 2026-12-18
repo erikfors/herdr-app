@@ -3,8 +3,10 @@ import { spaces, panes, terminals, machines, knownAgents, run, theme, shared, se
 import { workspaceLaunchFolder, validateWorkspaceFolder } from "./workspace-actions.js";
 import { configureChatSettings, chatSettingsBinding, ChatSettingsDraft, settingsButton, settingsToggle, settingsChoice, connectionSummary, openChatSettings } from "./chat-settings.js";
 import { describeLegacyChatProfile } from "./chat-profile-binding.js";
+import { formatProfileError } from "./profile-helpers.js";
 
 let profileAdapter = null;
+let nativeDispatch = false;
 let advancedSettingsOpener = null;
 const launchObservers = new Set();
 
@@ -13,6 +15,7 @@ export function registerChatLaunchObserver(listener) { launchObservers.add(liste
 // The profile lane installs its implemented adapter here; no local substitute.
 export function configureChatLauncher(adapter, options = {}) {
   profileAdapter = adapter;
+  nativeDispatch = options.nativeDispatch === true;
   advancedSettingsOpener = typeof options.openAdvancedSettings === "function" ? options.openAdvancedSettings : null;
   configureChatSettings(options.settingsBinding);
 }
@@ -62,14 +65,27 @@ const launchKey = context => `erik-conversations.chat-launch.v1.${JSON.stringify
 const saving = new Set();
 // The original service and prepared snapshot are transient proof, never shared state.
 const launchProofs = new Map();
+const nativeReceipts = new WeakMap();
 const proofKey = (context, token) => JSON.stringify([context.machine, context.workspaceId, token]);
+const nameKey = (context, tab) => `erik-conversations.chat-name.v1.${JSON.stringify([context.machine, context.workspaceId, tab])}`;
 const remembranceFailure = "Chat created; profile remembrance failed. Staged preferences may not have been applied. Do not launch again.";
 const proofLoss = "Chat created, but launch proof was lost after reload. Model and connection remembrance were skipped; staged preferences were not applied. Do not launch again.";
 const ledgerFields = new Set(["schemaVersion", "status", "token", "title", "agentKey",
-  "beforeTerminals", "before", "tab", "requiresProof", "error", "snapshot"]);
+  "beforeTerminals", "before", "tab", "requiresProof", "error", "snapshot", "canonical"]);
 function terminalBaseline() {
   const ids = [...new Set([...terminals().map(t => t.address), ...panes().map(p => p.terminal).filter(Boolean)])];
   return ids.length <= 512 && ids.every(id => typeof id === "string" && id.length > 0 && id.length <= 512) ? ids : null;
+}
+
+export function verifyNativeProfileLaunch(snapshot, native) {
+  const proof = nativeReceipts.get(snapshot);
+  if (!proof || JSON.stringify(proof.native) !== JSON.stringify(native) ||
+      !ready({ machine: snapshot.target.machine })) return false;
+  const space = spaces().find(s => s.id === native.workspace && (s.machine ?? null) === native.machine);
+  return Boolean(space?.tabs.some(t => t.id === native.tabId) &&
+    panes().some(p => p.tab === native.tabId && p.terminal === proof.terminal) &&
+    terminals().some(t => t.address === proof.terminal && t.created_ms === proof.created &&
+      ["live", "running"].includes(t.state)));
 }
 
 function pendingLaunch(context) {
@@ -78,6 +94,7 @@ function pendingLaunch(context) {
   if (value.schemaVersion !== 1 || typeof value.token !== "string" || !value.token.startsWith("Chat pending ") ||
       typeof value.title !== "string" || !Array.isArray(value.before) || !value.before.every(id => typeof id === "string") ||
       Object.keys(value).some(key => !ledgerFields.has(key)) ||
+      (value.canonical !== undefined && typeof value.canonical !== "boolean") ||
       (value.requiresProof !== undefined && typeof value.requiresProof !== "boolean") ||
       (value.agentKey != null && typeof value.agentKey !== "string") ||
       (value.beforeTerminals != null && (!Array.isArray(value.beforeTerminals) ||
@@ -90,6 +107,7 @@ function pendingLaunch(context) {
     requiresProof: value.requiresProof ?? Boolean(value.snapshot),
   };
   if (typeof value.tab === "string") safe.tab = value.tab;
+  if (value.canonical !== undefined) safe.canonical = value.canonical;
   if (value.agentKey != null) safe.agentKey = value.agentKey;
   if (value.beforeTerminals != null) safe.beforeTerminals = value.beforeTerminals;
   if (value.status === "remember-failed") safe.error = remembranceFailure;
@@ -100,8 +118,13 @@ function pendingLaunch(context) {
 
 export function chatLaunchTitle(space, tab) {
   if (!profileAdapter) return null;
+  const context = { machine: space.machine ?? null, workspaceId: space.id };
+  const name = shared(nameKey(context, tab.id));
+  if (name?.schemaVersion === 1 && typeof name.token === "string" && name.token.startsWith("Chat pending ") &&
+      typeof name.title === "string" && tab.named && tab.name === name.token)
+    return name.title || `Chat ${tab.index}`;
   try {
-    const launch = pendingLaunch({ machine: space.machine ?? null, workspaceId: space.id });
+    const launch = pendingLaunch(context);
     if (launch?.tab === tab.id && tab.named && tab.name === launch.token)
       return launch.title || `Chat ${tab.index}`;
   } catch { /* Unknown bookkeeping must not hide an existing manual title. */ }
@@ -138,30 +161,50 @@ export function reconcileChatLaunches(cx) {
     }
     const tab = space.tabs.find(t => t.id === launch.tab);
     if (!tab) continue;
-    if (tab.named && tab.name === launch.token) run("tab.rename", { id: tab.id, name: launch.title });
+    const key = proofKey(context, launch.token), proof = launchProofs.get(key);
+    if (launch.canonical) {
+      // Keep native correlation immutable; a queued rename could overwrite a later manual name.
+      if (shared(nameKey(context, tab.id)) == null)
+        setShared(nameKey(context, tab.id), { schemaVersion: 1, token: launch.token, title: launch.title });
+    } else if (tab.named && tab.name === launch.token) run("tab.rename", { id: tab.id, name: launch.title });
     if (!launch.requiresProof) {
       setShared(launchKey(context), { ...launch, status: "completed" });
       continue;
     }
     const identity = JSON.stringify([context.machine, context.workspaceId, tab.id, launch.token]);
-    const key = proofKey(context, launch.token), proof = launchProofs.get(key);
     if (!proof) {
       setShared(launchKey(context), { ...launch, status: "proof-lost", error: proofLoss });
       continue;
+    }
+    let native;
+    if (proof.canonical) {
+      const candidates = panes().filter(p => p.tab === tab.id && p.terminal &&
+        !launch.beforeTerminals?.includes(p.terminal));
+      if (candidates.length !== 1) continue;
+      const terminal = terminals().find(t => t.address === candidates[0].terminal &&
+        ["live", "running"].includes(t.state) && Number.isSafeInteger(t.created_ms));
+      if (!terminal) continue;
+      native = { source: "native-reconciliation", status: "created",
+        attemptId: proof.snapshot.attemptId, machine: context.machine,
+        workspace: context.workspaceId, tabId: tab.id };
+      nativeReceipts.set(proof.snapshot, { native, terminal: terminal.address, created: terminal.created_ms });
     }
     if (saving.has(identity)) continue;
     saving.add(identity);
     cx.spawn(async cx => {
       try {
-        const result = await proof.adapter.recordSuccessfulProfileLaunch(context, {
-          launchId: identity, snapshot: proof.snapshot,
-        });
+        const result = await (proof.canonical
+          ? proof.adapter.recordSuccessfulProfileLaunch({ snapshot: proof.snapshot, native })
+          : proof.adapter.recordSuccessfulProfileLaunch(context, { launchId: identity, snapshot: proof.snapshot }));
         if (!result.ok) throw new Error(remembranceFailure);
         setShared(launchKey(context), { ...launch, status: "completed" });
       } catch {
         setShared(launchKey(context), { ...launch, status: "remember-failed",
           error: remembranceFailure });
-      } finally { saving.delete(identity); launchProofs.delete(key); cx.notify(); }
+      } finally {
+        nativeReceipts.delete(proof.snapshot);
+        saving.delete(identity); launchProofs.delete(key); cx.notify();
+      }
     });
   }
 }
@@ -173,6 +216,7 @@ export class ChatLauncher {
     this.source = this.captured.source;
     this.workspaceName = space.name ?? space.id;
     this.adapter = profileAdapter;
+    this.nativeDispatch = nativeDispatch;
     this.advancedSettingsOpener = advancedSettingsOpener;
     this.title = InputState.new({ value: "", placeholder: "Optional chat title" });
     this.agentKey = "copilot";
@@ -271,15 +315,25 @@ export class ChatLauncher {
     const key = this.agentKey, rememberModel = this.rememberModel;
     return cx.spawn(async cx => {
       try {
-        if (this.settings) throw new Error("Settings launch integration pending. No chat was started.");
+        if (this.settings && !this.nativeDispatch) throw new Error("Settings launch integration pending. No chat was started.");
         this.target();
         const pending = pendingLaunch(this.context);
         if (pending && ["pending", "created"].includes(pending.status))
           throw new Error("Creation pending — do not retry. Native confirmation required.");
-        if (!rememberModel)
+        if (!this.settings && !rememberModel)
           throw new Error("Model-only Remember changes await the revised profile contract. Connections remember independently; no chat was started.");
         let prepared = null;
-        if (key !== "shell") {
+        if (this.settings) {
+          if (this.settings.loading || this.settings.error || !this.settings.view)
+            throw new Error(this.settings.error ?? "Wait for setup discovery before starting a chat.");
+          const result = await this.settings.binding.prepareLaunch(this.captured,
+            { ...this.settings.edits, rememberModel }, this.settings);
+          if (!result.ok) throw new Error(formatProfileError(result));
+          prepared = result.value;
+          if (prepared.snapshot?.version !== 1 || prepared.native?.space !== this.context.workspaceId ||
+              !Array.isArray(prepared.argv) || !prepared.argv.every(arg => typeof arg === "string"))
+            throw new Error("Profile adapter returned an invalid prepared launch.");
+        } else if (key !== "shell") {
           if (!this.choices.some(agent => agent.key === key && agent.installed))
             throw new Error("Selected agent is not installed on the target machine.");
           if (!this.adapter || !this.description) throw new Error("Profile integration pending. Agent launch unavailable.");
@@ -299,17 +353,21 @@ export class ChatLauncher {
           throw new Error("Creation pending — do not retry. Native confirmation required.");
         const folder = chatLaunchFolderArgs(this.captured, target);
         const focus = chatLaunchFocus(this.captured, target);
+        const beforeTerminals = terminalBaseline();
+        if (this.settings && beforeTerminals === null)
+          throw new Error("Terminal identities are unavailable. No chat was started.");
         this.launch = {
           schemaVersion: 1, status: "pending",
           token: `Chat pending ${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
-          title, agentKey: key, beforeTerminals: terminalBaseline(),
+          title, agentKey: key, beforeTerminals,
           requiresProof: prepared !== null, before: target.tabs.map(t => t.id),
+          ...(this.settings ? { canonical: true } : {}),
         };
         setShared(launchKey(this.context), this.launch);
         if (prepared) launchProofs.set(proofKey(this.context, this.launch.token),
-          { adapter: this.adapter, snapshot: prepared.snapshot });
+          { adapter: this.settings?.binding ?? this.adapter, snapshot: prepared.snapshot, canonical: Boolean(this.settings) });
         this.state = "dispatched";
-        run("tab.new", { space: this.context.workspaceId, ...(prepared ? { argv: prepared.argv } : {}),
+        run("tab.new", { space: this.context.workspaceId, ...(prepared?.argv.length ? { argv: prepared.argv } : {}),
           ...folder,
           name: this.launch.token, focus });
       } catch (error) {
@@ -397,7 +455,9 @@ export class ChatLauncher {
       form.child(settingsButton("chat-settings-retry", "Retry discovery", cx =>
         cx.spawn(async cx => { await this.refreshSettings(); if (!this.closed) cx.notify(); }), cx, editing));
     if (draft.loading) form.child("Checking setup…");
-    form.child("Settings launch integration pending. No chat was started.");
+    form.child(!this.nativeDispatch ? "Settings launch integration pending. No chat was started." :
+      this.state === "dispatched" ? "Creation pending - do not retry. Waiting for native confirmation." :
+      this.state === "created" ? "Chat created" : this.state === "validating" ? "Validating..." : "Review setup");
     return form.child(h_flex().flex_wrap().gap(5).justify_between()
       .child(settingsButton("chat-advanced-settings", "Advanced settings", cx => this.openAdvanced(cx), cx, editing))
       .child(settingsButton("chat-cancel", "Cancel", cx => { this.close(); cx.notify(); }, cx))
