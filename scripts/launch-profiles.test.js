@@ -116,3 +116,16 @@ test("saved state is pinned and snapshot revisions fence independent remember ca
   assert.equal(prepared.snapshot.revisions.modelDefaults, 4);
   assert.equal((await service.prepareProfileLaunch(input)).code, "stale-state");
 });
+
+test("profile flags never enter prompt/resume presets or an unsupported CLI effort", async () => {
+  let installed = { ...runtime, argv: ["copilot", "-p", "a literal task"] };
+  const service = createLaunchProfileService(host({ readRuntime: async () => installed }));
+  let { value: description } = await service.describeLaunchProfile(target);
+  const prepare = draft => service.prepareProfileLaunch({ description, draft, attemptId: "a", order: 1 });
+  assert.equal((await prepare(description.draft)).code, "preset-conflict");
+  assert.deepEqual((await prepare({ ...description.draft, autopilot: null })).value.argv, installed.argv);
+  installed = { ...runtime, reasoningValues: ["low"] };
+  ({ value: description } = await service.describeLaunchProfile(target));
+  assert.equal((await prepare({ model: { id: "fictional-a", provider: "fictional" },
+    reasoning: "high", autopilot: false })).code, "unsupported");
+});
