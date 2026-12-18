@@ -35,17 +35,20 @@ export function settingsChoice(owner, id, label, field, value, change, cx) {
       owner.picker = null; change(option.id);
     }, cx)));
   if (field?.message) box.child(field.message);
+  else if (field?.state && field.state !== "ready") box.child(`${label}: ${field.state}`);
   return box;
 }
 
 export function connectionSummary(kind, category, handle, cx) {
   const label = kind === "mcp" ? "MCPs" : "Plugins";
   const known = category?.state === "ready" && Array.isArray(category.items);
+  const unknown = known && category.items.some(item => typeof item.selected !== "boolean");
   const selected = known ? category.items.filter(item => item.selected) : [];
-  const names = known ? selected.map(item => item.name).join(", ") || "None selected" :
+  const names = known ? category.items.filter(item => item.selected || typeof item.selected !== "boolean")
+    .map(item => `${item.name}${typeof item.selected !== "boolean" ? " (unknown)" : ""}`).join(", ") || "None selected" :
     category?.message ?? "Discovery unavailable";
   const summary = v_flex().min_w(0).gap(2)
-    .child(settingsButton(`chat-summary-${kind}`, `${label}: ${known ? `${selected.length} selected` : category?.state ?? "unavailable"}`,
+    .child(settingsButton(`chat-summary-${kind}`, `${label}: ${unknown ? "unknown" : known ? `${selected.length} selected` : category?.state ?? "unavailable"}`,
       () => handle.focus(), cx).track_focus(handle)
       .tooltip(`${names}. Selected launch intent; not a live health check.`)
       .accessibility_label(`${label}: ${names}. Selected launch intent; not a live health check.`));
@@ -173,7 +176,8 @@ export class ChatSettingsEditor {
     for (const [kind, category] of Object.entries(view?.connections ?? {})) {
       if (category.state !== "ready") form.child(`${kind}: ${category.message ?? category.state}`);
       for (const item of category.items ?? []) {
-        if (item.message) form.child(`${item.name}: ${item.message}`);
+        if (item.message || item.editable !== true && item.status)
+          form.child(`${item.name}: ${item.message ?? item.status}`);
         if (!this.connectionsOpen) continue;
         const selected = draft.edits.connections?.[kind]?.[item.id] ?? item.selected;
         form.child(settingsButton(`advanced-${kind}-${item.id}`,
