@@ -1051,7 +1051,8 @@ test("runtime title: initial cached, generic, correlation and inconsistent obser
   } });
   assert.ok(f.ui.text.includes("Chat 1"));
   for (const title of ["Copilot", "Copilot CLI", "GitHub Copilot", "Working...", "Idle", "t",
-    "Chat pending fictional-marker", "/fictional/project", "C:\\fictional\\project", "bad\u0007title", "x".repeat(513), ""]) {
+    "Chat pending fictional-marker", "Workspace fictional-abcdefgh",
+    "/fictional/project", "C:\\fictional\\project", "bad\u0007title", "x".repeat(513), ""]) {
     f.title(title); await f.ui.settle();
     assert.ok(f.ui.text.includes("Chat 1"), JSON.stringify(title));
   }

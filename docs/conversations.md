@@ -192,16 +192,17 @@ is not an authenticated conversation ID: a missed restart/PID reuse cannot be
 proved away by these existing snapshots, so runtime continuity remains a native
 verification gate, not a fixture claim.
 
-Current Copilot documentation describes `updateTerminalTitle` as updating the
-terminal title with current intent. This grounds the conservative policy, not proof
+Copilot CLI 1.0.128's build documentation describes `updateTerminalTitle` as updating
+the terminal title with current intent (default On; `COPILOT_DISABLE_TERMINAL_TITLE`
+can disable it). This grounds the conservative policy, not proof
 that a selected installed build delivers it through Herdr. The real-mod mount
 tests use fictional events. Native `check` proves module loading/initial rendering
 only. Actual selected-Copilot propagation, visual adoption/manual ownership and
 save/close/reopen remain distinct acceptance gates.
 
 Before any file-backed verification, resolve a fictional home outside Git through
-the real `src/mods.rs::app_dir` path and run Brain's `scripts/Assert-StorePath.ps1
--Path <absolute-shared-path>` **before opening it**. Reject checkout-local paths
+the real `src\mods.rs::app_dir` path and run Brain's
+`scripts\Assert-StorePath.ps1 -Path <absolute-shared-path>` **before opening it**. Reject checkout-local paths
 even when ignored. Back up feature-owned records outside Git; rollback removes or
 restores only known schema-1 `erik-conversations.chat-title.v1.*` records, preserving
 unknown/newer records, profile/workspace keys and every native name/session.
