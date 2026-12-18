@@ -113,6 +113,44 @@ test("malformed plugin metadata cannot erase a successfully discovered MCP categ
   assert.deepEqual(described.plugins.entries, []);
 });
 
+test("native metadata projection permits policy-unverified session enable requests without claiming health or changing permissions", async () => {
+  const detected = connections();
+  detected.mcp.entries[0].enabled = false;
+  detected.mcp.entries[2].enabled = true;
+  const calls = [];
+  const nativeRuntime = { ...runtime, source: "copilot-help", executable: "C:\\proven\\copilot.exe",
+    flags: { ...runtime.flags, noAutoUpdate: true, mcpList: true, pluginList: true } };
+  const adapter = createLaunchProfileHost({ exec: async (command, args, options) => {
+    calls.push({ command, args, options });
+    return { code: 0, stdout: JSON.stringify({ identity: "runtime-1", revision: "v1", connections: detected }) };
+  } });
+  const service = createLaunchProfileService(host({
+    readRuntime: async () => nativeRuntime, readConnections: adapter.readConnections,
+  }));
+  let { value: description } = await service.describeLaunchProfile(target);
+  assert.deepEqual(description.capabilities.mcp.entries.map(row => row.actions.enable), [true, true, false]);
+  assert.ok(description.capabilities.mcp.entries.every(row => row.restriction === "unknown"));
+  assert.equal(description.capabilities.mcp.counts.healthy, null);
+  for (const [id, name] of [["opaque-user", "user-server"], ["opaque-plugin", "plugin-server"]]) {
+    const result = await prepare(service, description, intent([id]));
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.value.argv,
+      ["C:\\proven\\copilot.exe", "--enable-mcp-server", name, "--no-auto-update"]);
+    assert.equal(result.value.snapshot.connectionProvenance[id], "requested-policy-unverified");
+    assert.deepEqual(result.value.snapshot.connections, intent([id]));
+    assert.equal(result.value.snapshot.capabilities.mcp.counts.healthy, null);
+  }
+  for (const restriction of ["blocked", "required"]) {
+    detected.mcp.entries[0].restriction = restriction;
+    ({ value: description } = await service.describeLaunchProfile(target));
+    assert.equal(description.capabilities.mcp.entries[0].actions.enable, false);
+    assert.equal((await prepare(service, description, intent(["opaque-user"]))).code, "managed-policy");
+  }
+  assert.ok(calls.every(call => call.command === "node" && call.options.on === target.machine &&
+    call.options.cwd === target.folder && JSON.parse(call.args.at(-1)).operation === "connections"));
+  assert.deepEqual(nativeRuntime.argv, ["copilot"]);
+});
+
 test("policy, name ambiguity, built-ins and plugin isolation reject unsafe overrides without mutation commands", async () => {
   let detected = connections();
   let installed = structuredClone(runtime);
@@ -121,7 +159,7 @@ test("policy, name ambiguity, built-ins and plugin isolation reject unsafe overr
   }));
   const describe = async () => (await service.describeLaunchProfile(target)).value;
   let description = await describe();
-  assert.equal((await prepare(service, description, intent(["opaque-user"]))).code, "policy-unverified");
+  assert.equal((await prepare(service, description, intent(["opaque-user"]))).ok, true);
   detected.mcp.entries[0].restriction = "blocked";
   description = await describe();
   assert.equal((await prepare(service, description, intent([], ["opaque-user"]))).code, "managed-policy");
