@@ -503,6 +503,40 @@ test("failed settings discovery keeps edits and offers a read-only retry without
   assert.deepEqual(calls, []);
 });
 
+test("Advanced Apply invalidates the owning setup snapshot without a forced parent render", async () => {
+  const calls = [];
+  const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, new Map(), {
+    launchProfiles: profileFixture(),
+    settingsBinding: { describe: async (_captured, edits) => ({
+      agent: { value: edits.agent ?? "copilot", label: edits.agent === "shell" ? "Terminal" : "Copilot" },
+    }) },
+    knownAgents: async () => [{ key: "copilot", name: "Copilot", installed: true }],
+  });
+  ui.click("new-chat"); await ui.flush();
+  assert.ok(ui.text.includes("Agent: Copilot"));
+  ui.click("chat-advanced-settings");
+  const editor = ui.openOverlay(); await editor.flush();
+  editor.click("advanced-agent"); await editor.flush();
+  editor.click("advanced-agent-option-1"); await editor.flush();
+  editor.click("advanced-apply"); await ui.flush();
+  assert.ok(ui.text.includes("Agent: Terminal"));
+});
+
+test("keyboard focus discloses connection names in the existing snapshot without a forced render", async () => {
+  const calls = [];
+  const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, new Map(), {
+    launchProfiles: profileFixture(),
+    settingsBinding: { describe: async () => ({
+      connections: { mcp: { state: "ready", items: [{ id: "f", name: "Focus-only MCP", selected: true }] } },
+    }) },
+    knownAgents: async () => [{ key: "copilot", installed: true }],
+  });
+  ui.click("new-chat"); await ui.flush();
+  assert.ok(!ui.text.includes("Focus-only MCP"));
+  ui.focus("chat-summary-mcp"); await ui.flush();
+  assert.ok(ui.text.includes("Focus-only MCP"));
+});
+
 test("main setup keeps a connection summary with honest unavailable counts and hover names gate, not inline tools", async () => {
   const calls = [], remembered = [], store = new Map();
   const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, store, {
@@ -1138,7 +1172,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   const overlayViews = overrides.overlayViews ?? new Map();
   const runtimeHost = overrides.runtimeHost ?? {};
   const text = [], tips = [], inputs = [];
-  let view, stopped = 0;
+  let view, stopped = 0, dirty = false;
   function element() {
     let id, checked = false;
     const el = new Proxy({}, { get: (_, key) => (...args) => {
@@ -1201,7 +1235,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   if (props?.overlay) overlayViews.set(props.overlay, view);
   const tasks = [], timers = [];
   let focusedHandle;
-  const cx = { notify() {}, stop_propagation() { stopped++; }, focus_handle: () => {
+  const cx = { notify() { dirty = true; }, stop_propagation() { stopped++; }, focus_handle: () => {
     const handle = { focus() { focusedHandle = handle; }, is_focused: () => focusedHandle === handle };
     return handle;
   },
@@ -1213,15 +1247,20 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   runtimeHost.element = element;
   view.init?.(props, cx);
   view.render(cx);
-  return { text, tips, get inputCount() { return inputs.length; }, get stopped() { return stopped; }, has: id => events.has(id), async settle() {
-    tips.length = 0;
+  dirty = false;
+  async function flush(force = false) {
     while (tasks.length) await Promise.all(tasks.splice(0));
     for (const fn of timers.splice(0)) fn(cx);
+    if (!force && !dirty) return;
+    dirty = false;
+    tips.length = 0;
     text.length = 0;
     events.clear();
     runtimeHost.element = element;
     view.render(cx);
-  }, openOverlay() {
+  }
+  return { text, tips, get inputCount() { return inputs.length; }, get stopped() { return stopped; }, has: id => events.has(id),
+  settle: () => flush(true), flush: () => flush(), openOverlay() {
     const options = calls.at(-1);
     return mount({ ...options.props, overlay: `overlay-${calls.length}` }, spaces, calls, store,
       { ...overrides, moduleExports, overlayViews, runtimeHost }, mod);
