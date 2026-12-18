@@ -224,6 +224,37 @@ test("Terminal preparation omits argv and keeps the workspace path owner", async
   assert.deepEqual(prepared.native, { space: "work", folder: "/owned" });
 });
 
+test("captured source cwd survives visible focus changes but not source changes or removal", async () => {
+  const allPanes = [
+    { pane: "source-a", tab: "chat-a", focused: true, cwd: "/source-a" },
+    { pane: "split-a", tab: "chat-a", focused: false, cwd: "/split-a" },
+    { pane: "source-b", tab: "chat-b", focused: false, cwd: "/source-b" },
+  ];
+  const service = createLaunchProfileService(createLaunchProfileHost({
+    spaces: () => [{ id: "work-a", machine: null, folder: "/workspace-a",
+      tabs: [{ id: "chat-a", active: true }] },
+    { id: "work-b", machine: null, folder: "/workspace-b", tabs: [{ id: "chat-b", active: true }] }],
+    machines: () => [{ name: null, layout: "ready" }],
+    panes: () => allPanes,
+    workspaceLaunchFolder: () => ({}),
+  }));
+  const { value: description } = await service.describeLaunchProfile({
+    machine: null, workspace: "work-a", preset: "shell",
+  });
+  assert.equal(description.target.folder, "/source-a");
+  allPanes[0].focused = false;
+  allPanes[2].focused = true;
+  const request = { description, draft: description.draft, attemptId: "focus-independent", order: 1 };
+  const prepared = await service.prepareProfileLaunch(request);
+  assert.equal(prepared.ok, true);
+  assert.deepEqual(prepared.value.native, { space: "work-a", folder: "/source-a" });
+  allPanes[0].cwd = "/changed-source-a";
+  assert.equal((await service.prepareProfileLaunch(request)).code, "stale-target");
+  allPanes[0].cwd = "/source-a";
+  allPanes.shift();
+  assert.equal((await service.prepareProfileLaunch(request)).ok, false);
+});
+
 test("configured command wrappers remain launchable without probing a different executable", async () => {
   let probes = 0;
   const adapter = createLaunchProfileHost({
