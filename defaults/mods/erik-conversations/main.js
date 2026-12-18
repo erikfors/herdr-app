@@ -3,7 +3,7 @@ import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { props, spaces, panes, machines, agents, terminals, theme, run, notify, shared, setShared, openOverlay, closeOverlay, knownAgents, nextCommand } from "herdr";
 import { WorkspacePanel, workspaceHidden, workspaceRoot, workspaceLaunchFolder, reconcileWorkspaceLaunches, openWorkspacePanel, setWorkspaceHidden } from "./workspace-actions.js";
 import { ChatMenu, openChatMenu } from "./chat-menu.js";
-import { ChatTreePanel, treeResultSummary } from "./tree-panel.js";
+import { ChatTreePanel, openTreeControl } from "./tree-panel.js";
 import { ChatMcpPanel } from "./chat-mcp.js";
 import { isUnread, openUnreadChat, reconcileUnread } from "./unread.js";
 import { ChatLauncher, reconcileChatLaunches, hasLaunchProfileAdapter, captureChatLaunchContext, chatLaunchFolderArgs, chatLaunchFocus, openNewChat, newChatEntry, openNewChatLauncher } from "./chat-launcher.js";
@@ -342,10 +342,7 @@ export default class Conversations extends View {
       return;
     }
     if (p?.treeControl) {
-      this.treePanel = new ChatTreePanel(p, cx, result => notify({
-        title: result.action === "close" ? "Chat tree close result" : "Agent tree stop result",
-        body: treeResultSummary(result), level: result.complete ? "success" : "warning",
-      }));
+      this.treePanel = new ChatTreePanel(p, cx);
       return;
     }
     if (p?.chatMenu) {
@@ -384,6 +381,12 @@ export default class Conversations extends View {
     const space = spaces().find(s => s.active);
     if (command === "new-chat" && space) return this.newChat(space, cx);
     if (command === "advanced") return openNewChatLauncher()?.openAdvanced(cx);
+    const tab = space?.tabs.find(t => t.active);
+    if (!tab) return;
+    if (command === "chat-menu") return openChatMenu(workspaceMod.mod, space, tab, "pointer");
+    const action = { "close-chat": "close", "stop-chat": "stop", "force-stop-chat": "force" }[command];
+    if (action) return openTreeControl(workspaceMod.mod, action, { machine: space.machine ?? null, space: space.id,
+      tab: tab.id, terminals: panes().filter(p => p.tab === tab.id && p.terminal).map(p => p.terminal) });
   }
 
   newChat(space, cx) {

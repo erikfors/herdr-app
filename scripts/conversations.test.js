@@ -136,7 +136,7 @@ test("MCP does not guess Bob from a title or focused preset; exact configured sh
   const unbound = open(calls.pop().props);
   unbound.click("chat-action-mcp");
   assert.deepEqual(calls, []);
-  assert.match(unbound.text.join(" "), /preset.*unavailable/i);
+  assert.match(unbound.tips.join(" "), /preset.*unavailable/i);
   store.set('erik-conversations.direct.["s","hermes"]', { id: "target" });
   open().right("chat-target");
   open(calls.pop().props).click("chat-action-mcp");
@@ -206,7 +206,7 @@ test("MCP capture rejects ambiguous terminal incarnations instead of selecting t
   open().right("chat-target"); const menu = open(calls.pop().props);
   menu.click("chat-action-mcp");
   assert.deepEqual(calls, []);
-  assert.match(menu.text.join(" "), /identity unavailable/i);
+  assert.match(menu.tips.join(" "), /identity unavailable/i);
 });
 
 test("MCP cancellation drops late validation results and unavailable runtimes never prepare", async () => {
@@ -242,123 +242,123 @@ test("MCP cancellation drops late validation results and unavailable runtimes ne
   }
 });
 
-test("a core-reset address reuse between menu capture and confirmation never stops the replacement", async () => {
-  const roots = [{ address: "t1", parent: null, created_ms: 1 }];
-  const row = { address: "t1", parent: null, created_ms: 2, state: "live", status: { state: "working" } };
-  const lifecycle = [];
-  const calls = [], store = new Map();
-  const space = { id: "s", machine: null, active: true, tabs: [{ id: "target", status: "idle" }] };
+function chatControlFixture({ tabs = [{ id: "current", active: true }, { id: "target" }], exec, run } = {}) {
+  const calls = [], interrupts = [];
+  const space = { id: "s", machine: null, active: true, tabs };
   const host = {
-    panes: () => [{ id: "p1", tab: "target", terminal: "t1" }],
-    terminals: () => roots,
-    notify: () => {},
-    exec: async (_bin, args) => {
-      let value;
-      if (args[0] === "server") value = { core: { id: "replacement-core", name: "local" } };
-      else if (args[0] === "machine") value = { machines: [] };
-      else if (args[0] === "ls") value = { terminals: [row], machines: [] };
-      else if (args[0] === "get") value = row;
-      else { lifecycle.push(args); value = { key: "esc", outcome: "stopped" }; }
-      return { stdout: JSON.stringify(value), code: 0, stderr: "" };
-    },
+    panes: () => [{ pane: "p1", tab: "target", terminal: "t1" }, { pane: "p9", tab: "current", terminal: "t9" }],
+    terminals: () => [{ address: "t1", state: "live" }, { address: "t2", parent: "t1", state: "live" },
+      { address: "t3", parent: "t2", state: "live" }, { address: "t4", parent: "t1", state: "finished" },
+      { address: "t9", state: "live" }],
+    // Another machine being offline must not block this chat.
+    machines: () => [{ name: null, layout: "ready" }, { name: "laptop", layout: "unavailable" }],
+    exec: exec ?? (async (bin, args) => { interrupts.push([bin, ...args]); return { code: 0, stdout: "{}", stderr: "" }; }),
+    ...(run ? { run: (...args) => run(space, calls, ...args) } : {}),
   };
-  const open = options => mount(options, [space], calls, store, host);
-  open().right("chat-target");
-  open(calls.pop().props).click("chat-action-stop");
-  const panel = open(calls.pop().props);
-  await panel.settle();
-  panel.click("tree-execute"); await panel.settle();
-  assert.deepEqual(lifecycle, []);
-  assert.match(panel.text.join(" "), /Incomplete/);
+  const open = options => mount(options, [space], calls, new Map(), host);
+  const dialog = action => {
+    open().right("chat-target");
+    open(calls.pop().props).click(`chat-action-${action}`);
+    return open(calls.pop().props);
+  };
+  return { calls, interrupts, space, dialog };
+}
+
+test("Close asks once, then ends the chat's subagents and closes its tab", async () => {
+  const f = chatControlFixture();
+  const panel = f.dialog("close");
+  assert.deepEqual(panel.text, ["Close chat?", "Ends the chat and its 2 subagents.", "Cancel", "Close"]);
+  await panel.click("tree-execute"); await panel.settle();
+  assert.deepEqual(f.calls, [
+    ["terminal.kill", { terminal: "t3" }], ["terminal.kill", { terminal: "t2" }],
+    ["tab.close", { id: "target", confirmed: true }]]);
+  assert.ok(panel.closed);
 });
 
-for (const action of ["force", "close"]) test(`mounted menu ${action} cancellation preserves focus and groups without lifecycle commands`, async () => {
-  const calls = [], lifecycle = [], store = new Map([["erik-conversations.v1.s",
-    [{ id: 1, name: "Keep group", members: ["target"], folded: false, tint: 0 }]]]);
-  const original = structuredClone([...store]);
-  const space = { id: "s", machine: null, active: true, tabs: [
-    { id: "current", active: true, status: "idle" }, { id: "target", status: "working" },
-  ] };
-  const row = { address: "t1", parent: null, created_ms: 1, state: "live", status: { state: "working" } };
-  const host = {
-    panes: () => [{ pane: "p1", tab: "target", terminal: "t1" }],
-    terminals: () => [{ address: "t1", parent: null, created_ms: 1 }],
-    notify: () => {},
-    exec: async (_bin, args) => {
-      let value;
-      if (args[0] === "server") value = { core: { id: "fictional", name: "local" } };
-      else if (args[0] === "machine") value = { machines: [] };
-      else if (args[0] === "ls") value = { terminals: [row], machines: [] };
-      else { lifecycle.push(args); value = row; }
-      return { code: 0, stdout: JSON.stringify(value), stderr: "" };
-    },
-  };
-  const open = options => mount(options, [space], calls, store, host);
-  open().right("chat-target");
-  open(calls.pop().props).click(`chat-action-${action}`);
-  const options = calls.pop().props;
-  assert.equal(options.treeControl.target.tab, "target");
-  const panel = open(options);
-  await panel.settle();
-  assert.match(panel.text.join(" "), /no retained transcript guarantee/i);
-  if (action === "close") assert.match(panel.text.join(" "), /whole clicked tab/);
-  panel.key("tree-control", "escape");
-  panel.click("tree-execute"); await panel.settle();
-  assert.deepEqual(lifecycle, []);
-  assert.deepEqual([...store], original);
-  assert.equal(space.tabs[0].active, true);
+test("closing a workspace's last chat keeps the workspace open", async () => {
+  // Like the app, tab.new only adds the tab a moment later.
+  const f = chatControlFixture({ tabs: [{ id: "target", active: true }], run: (space, calls, name, args) => {
+    calls.push([name, args, space.tabs.length]);
+    if (name === "tab.new") Promise.resolve().then(() => space.tabs.push({ id: "fresh" }));
+    return null;
+  } });
+  const panel = f.dialog("close");
+  await panel.click("tree-execute");
+  for (let i = 0; i < 5; i++) await panel.settle();
+  assert.deepEqual(f.calls.slice(-2), [["tab.new", { space: "s", focus: false }, 1],
+    ["tab.close", { id: "target", confirmed: true }, 2]]);
+  assert.ok(panel.closed);
 });
 
-test("mounted menu Stop requires an explicit root and reaches visible-child descendants while preserving inactive unread/grouped chats", async () => {
-  const calls = [], controls = [], store = new Map([["erik-conversations.v1.s",
-    [{ id: 1, name: "Keep group", members: ["target"], folded: false, tint: 0 }]]]);
-  const space = { id: "s", machine: null, active: true, tabs: [
-    { id: "current", active: true, status: "idle" }, { id: "target", status: "idle" }, { id: "child", status: "idle" },
-  ] };
-  const rows = [{ address: "t1", state: "live", status: { state: "idle" } },
-    { address: "t2", parent: "t1", state: "live", status: { state: "idle" } },
-    { address: "t3", parent: "t2", state: "live", status: { state: "idle" }, die_with_parent: false },
-    { address: "t4", state: "live", status: { state: "idle" } },
-    { address: "t9", state: "live", status: { state: "idle" } }];
-  const host = {
-    panes: () => [{ pane: "p1", tab: "target", terminal: "t1" }, { pane: "p2", tab: "child", terminal: "t2" },
-      { pane: "p4", tab: "target", terminal: "t4" },
-      { pane: "p9", tab: "current", terminal: "t9" }],
-    terminals: () => rows.map(t => ({ ...t, status: t.status.state })),
-    notify: notice => calls.push({ notice }),
-    exec: async (_, args) => {
-      let response;
-      if (args[0] === "server") response = { core: { id: "fictional", name: "fictional-host" } };
-      else if (args[0] === "machine") response = { machines: [] };
-      else if (args[0] === "ls") response = { terminals: structuredClone(rows), hidden_finished: 0, machines: [] };
-      else if (args[0] === "interrupt") {
-        controls.push(["interrupt", args[1]]);
-        response = { key: "esc", outcome: args[1] === "t1" ? "stopped" : "still_working" };
-      } else assert.fail(`Unexpected control ${args[0]}`);
-      return { code: 0, stdout: JSON.stringify(response), stderr: "" };
-    },
-  };
-  const open = options => mount(options, [space], calls, store, host);
-  open().right("chat-target");
-  open(calls.pop().props).click("chat-action-unread");
-  const original = structuredClone([...store]);
-  rows[1].status.state = rows[2].status.state = rows[3].status.state = "working";
-  open().right("chat-target");
-  const menu = open(calls.pop().props);
-  menu.click("chat-action-stop");
-  const panel = open(calls.pop().props);
-  await panel.settle();
-  panel.click("tree-execute");
-  assert.deepEqual(controls, [], "independent roots cannot be chosen from incidental focus");
-  panel.click("tree-root-t1"); await panel.settle();
-  assert.match(panel.text.join(" "), /t1.*3.*recursive/);
-  panel.click("tree-execute");
-  await panel.settle();
-  assert.deepEqual(controls, [["interrupt", "t1"], ["interrupt", "t2"], ["interrupt", "t3"]]);
-  assert.match(panel.text.join(" "), /Incomplete.*3.*Survivors: t2, t3/);
-  assert.deepEqual([...store], original);
-  assert.equal(space.tabs[0].active, true);
-  assert.ok(calls.some(c => c.notice?.body?.includes("t2, t3")));
+test("Stop interrupts the chat and every subagent; Force stop ends them", async () => {
+  const stop = chatControlFixture();
+  const panel = stop.dialog("stop");
+  assert.deepEqual(panel.text, ["Stop chat?", "Interrupts the chat and its 2 subagents.", "Cancel", "Stop"]);
+  await panel.click("tree-execute"); await panel.settle();
+  assert.deepEqual(stop.interrupts.map(args => args.slice(0, 3)),
+    [["hc", "interrupt", "t3"], ["hc", "interrupt", "t2"], ["hc", "interrupt", "t1"]]);
+  assert.deepEqual(stop.calls, []);
+  assert.ok(panel.closed);
+  const force = chatControlFixture();
+  const forced = force.dialog("force");
+  assert.deepEqual(forced.text, ["Force stop chat?", "Ends the chat and its 2 subagents now. The chat may close.",
+    "Cancel", "Force stop"]);
+  await forced.click("tree-execute"); await forced.settle();
+  assert.deepEqual(force.calls, [["terminal.kill", { terminal: "t3" }], ["terminal.kill", { terminal: "t2" }],
+    ["terminal.kill", { terminal: "t1" }]]);
+});
+
+test("chat commands act on the active chat: close-chat, stop-chat, force-stop-chat, chat-menu", async () => {
+  const tabs = [{ id: "other" }, { id: "target", active: true }];
+  for (const [command, action] of [["close-chat", "close"], ["stop-chat", "stop"], ["force-stop-chat", "force"]]) {
+    const calls = [], queue = [command];
+    const ui = mount(null, [{ id: "s", machine: null, active: true, tabs }], calls, new Map(),
+      { nextCommand: () => queue.length ? Promise.resolve(queue.shift()) : new Promise(() => {}) });
+    await ui.settle(); await ui.settle();
+    assert.deepEqual(calls.at(-1).props.treeControl, { action, target: { machine: null, space: "s", tab: "target", terminals: [] } });
+  }
+  const calls = [], queue = ["chat-menu"];
+  const ui = mount(null, [{ id: "s", machine: null, active: true, tabs }], calls, new Map(),
+    { nextCommand: () => queue.length ? Promise.resolve(queue.shift()) : new Promise(() => {}) });
+  await ui.settle(); await ui.settle();
+  assert.equal(calls.at(-1).props.chatMenu.tab, "target");
+  assert.equal(calls.at(-1).at, "pointer");
+});
+
+test("Cancel and Esc leave the chat alone", async () => {
+  for (const gesture of ["cancel", "escape"]) {
+    const f = chatControlFixture();
+    const panel = f.dialog("close");
+    if (gesture === "cancel") panel.click("tree-cancel");
+    else panel.key("tree-control", "escape");
+    await panel.settle();
+    assert.deepEqual(f.calls, []);
+    assert.deepEqual(f.interrupts, []);
+  }
+});
+
+test("a failed stop shows one short line and keeps the dialog open", async () => {
+  const f = chatControlFixture({ exec: async (_bin, args) =>
+    ({ code: args[1] === "t2" ? 1 : 0, stdout: "{}", stderr: "fictional failure" }) });
+  const panel = f.dialog("stop");
+  await panel.click("tree-execute"); await panel.settle();
+  assert.ok(panel.text.includes("Couldn't stop 1 of 3."));
+  assert.ok(!panel.closed);
+});
+
+test("a chat that is gone or on an offline machine can't be closed, and says why", async () => {
+  const f = chatControlFixture();
+  const panel = f.dialog("close");
+  f.space.tabs = f.space.tabs.filter(tab => tab.id !== "target");
+  await panel.click("tree-execute"); await panel.settle();
+  assert.ok(panel.text.includes("This chat is already gone."));
+  assert.deepEqual(f.calls, []);
+  const remote = chatControlFixture();
+  const offline = remote.dialog("close");
+  remote.space.machine = "laptop";
+  await offline.click("tree-execute"); await offline.settle();
+  assert.ok(offline.text.includes("Its machine is offline."));
+  assert.deepEqual(remote.calls, []);
 });
 
 test("manual unread persists through runtime changes and clears only on deliberate chat opening", async () => {
@@ -563,7 +563,7 @@ test("chat menus skip disabled Rename, cancel safely and explain connecting or s
   const host = { machines: () => [{ name: null, layout }] };
   const options = { chatMenu: { machine: null, space: "s", tab: "t", terminals: [] } };
   const menu = mount(options, [space], calls, new Map(), host);
-  assert.ok(menu.text.includes("Machine connecting. Wait to rename."));
+  assert.ok(menu.tips.includes("Machine connecting. Wait to rename."));
   menu.click("chat-action-rename");
   assert.deepEqual(calls, []);
   menu.key("chat-menu", "down");
@@ -571,7 +571,7 @@ test("chat menus skip disabled Rename, cancel safely and explain connecting or s
   assert.equal(calls.pop().props.tab, "t");
   layout = "unavailable";
   const cancel = mount(options, [space], calls, new Map(), host);
-  assert.ok(cancel.text.includes("Machine disconnected. Reconnect to rename."));
+  assert.ok(cancel.tips.includes("Machine disconnected. Reconnect to rename."));
   cancel.key("chat-menu", "escape");
   cancel.click("chat-action-edit");
   assert.deepEqual(calls, []);
@@ -580,10 +580,24 @@ test("chat menus skip disabled Rename, cancel safely and explain connecting or s
   space.tabs = [];
   stale.click("chat-action-rename");
   await stale.settle();
-  assert.ok(stale.text.includes("Chat no longer available"));
+  assert.ok(stale.tips.includes("Chat no longer available"));
   stale.key("chat-menu", "up");
   stale.key("chat-menu", "enter");
   assert.deepEqual(calls, []);
+});
+
+test("the chat menu is a compact Windows-style list: short labels, groups, reasons only on hover", async () => {
+  const space = { id: "s", machine: null, tabs: [{ id: "t", status: "idle" }] };
+  const host = { panes: () => [{ tab: "t", terminal: "root" }],
+    terminals: () => [{ address: "root", state: "live", status: "idle" }] };
+  const menu = mount({ chatMenu: { machine: null, space: "s", tab: "t", terminals: ["root"] } }, [space], [], new Map(), host);
+  assert.deepEqual(menu.text, ["Rename", "Edit chat…", "New group…", "Mark unread", "MCP servers…",
+    "Stop…", "Force stop…", "Close…"]);
+  assert.ok(menu.tips.some(tip => /reopen the menu/.test(tip)), "why MCP servers is greyed shows on hover");
+  space.tabs = [];
+  await menu.settle();
+  assert.ok(!menu.text.includes("Chat no longer available"), "reasons never push rows apart");
+  assert.ok(menu.tips.includes("Chat no longer available"));
 });
 
 test("chat menu activation revalidates captured machine and space, never incidental focus", () => {
