@@ -307,6 +307,37 @@ test("asynchronous creation retains its original service and exact snapshot afte
   assert.equal(calls.filter(([command]) => command === "tab.new").length, 1);
 });
 
+test("launch bookkeeping excludes raw snapshots and private native context including recorder errors", async () => {
+  const calls = [], writes = [], store = new Map(), marker = "fictional-private-launch-context";
+  const snapshot = Object.freeze({ version: 1,
+    target: Object.freeze({ folder: `C:\\${marker}` }),
+    runtime: Object.freeze({ executable: `C:\\${marker}\\cli.exe`, argv: Object.freeze(["cli", marker]) }),
+    intent: Object.freeze({ model: null, reasoning: null, autopilot: true }),
+  });
+  const space = { id: "s", active: true, machine: null, tabs: [] };
+  const adapter = profileFixture();
+  adapter.prepareProfileLaunch = async () => ({ ok: true, value: {
+    schemaVersion: 1, argv: ["my-copilot", marker], snapshot,
+  } });
+  adapter.recordSuccessfulProfileLaunch = () => ({ ok: false,
+    errors: [{ code: "storage-invalid", message: marker }] });
+  const ui = mount(null, [space], calls, store, {
+    launchProfiles: adapter, knownAgents: async () => [{ key: "copilot", installed: true }],
+    setShared(key, value) { writes.push(structuredClone(value)); store.set(key, structuredClone(value)); },
+  });
+  ui.click("new-chat"); await ui.settle(); await ui.click("chat-submit");
+  space.tabs.push({ id: "native", name: calls[0][1].name, named: true });
+  await ui.settle(); await ui.settle();
+  assert.ok(writes.length > 1);
+  const allowed = new Set(["schemaVersion", "status", "token", "title", "agentKey",
+    "beforeTerminals", "before", "tab", "requiresProof", "error"]);
+  assert.ok(writes.every(record => Object.keys(record).every(key => allowed.has(key))));
+  assert.ok(!JSON.stringify(writes).includes(marker));
+  assert.ok(!JSON.stringify([...store.values()]).includes(marker));
+  assert.ok(ui.text.some(text => /remembrance failed/i.test(text)));
+  assert.equal(calls.filter(([command]) => command === "tab.new").length, 1);
+});
+
 test("dismissing setup during validation creates nothing and never records a successful launch", async () => {
   const calls = [], remembered = [];
   let release;
