@@ -44,7 +44,7 @@ test("a renamed, collapsed group survives reload without changing terminal ident
   assert.deepEqual(calls, []);
 });
 
-test("New chat opens compact setup using the captured profile without creating or remembering", async () => {
+test("draft setup puts title first and agent then project in a read-only row without working-folder controls", async () => {
   const calls = [], remembered = [], space = { id: "s", machine: null, active: true, folder: "/project", tabs: [] };
   const ui = mount(null, [space], calls, new Map(), {
     launchProfiles: profileFixture(remembered),
@@ -53,11 +53,13 @@ test("New chat opens compact setup using the captured profile without creating o
   ui.click("new-chat");
   await ui.settle();
   assert.ok(ui.text.includes("Title (optional)"));
-  assert.ok(ui.text.includes("Machine: Local"));
-  assert.ok(ui.text.includes("Effective folder: /project"));
-  assert.ok(ui.text.includes("Remember my last setup: On"));
-  assert.ok(ui.text.includes("Profile: copilot"));
-  assert.ok(!ui.has("chat-folder"));
+  assert.ok(ui.text.includes("Agent: Copilot"));
+  assert.ok(ui.text.includes("Project: s"));
+  assert.ok(ui.text.indexOf("Title (optional)") < ui.text.indexOf("Agent: Copilot"));
+  assert.ok(ui.text.indexOf("Agent: Copilot") < ui.text.indexOf("Project: s"));
+  assert.equal(ui.inputCount, 1);
+  assert.ok(!ui.has("chat-details") && !ui.has("copilot") && !ui.has("shell"));
+  assert.ok(!ui.text.some(text => /folder|directory|workspace root|More options/i.test(text)));
   ui.click("chat-cancel");
   assert.deepEqual(calls, []);
   assert.deepEqual(remembered, []);
@@ -1027,7 +1029,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   } };
   view.init?.(props, cx);
   view.render(cx);
-  return { text, tips, get stopped() { return stopped; }, has: id => events.has(id), async settle() {
+  return { text, tips, get inputCount() { return inputs.length; }, get stopped() { return stopped; }, has: id => events.has(id), async settle() {
     tips.length = 0;
     while (tasks.length) await Promise.all(tasks.splice(0));
     for (const fn of timers.splice(0)) fn(cx);
