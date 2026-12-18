@@ -1122,7 +1122,6 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   } };
   runtimeHost.element = element;
   view.init?.(props, cx);
-  runtimeHost.element = element;
   view.render(cx);
   return { text, tips, get inputCount() { return inputs.length; }, get stopped() { return stopped; }, has: id => events.has(id), async settle() {
     tips.length = 0;
@@ -1130,6 +1129,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     for (const fn of timers.splice(0)) fn(cx);
     text.length = 0;
     events.clear();
+    runtimeHost.element = element;
     view.render(cx);
   }, openOverlay() {
     const options = calls.at(-1);
