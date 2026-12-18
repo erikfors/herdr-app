@@ -336,6 +336,10 @@ export class ChatLauncher {
       if (category.message) form.child(category.message);
     for (const warning of view?.warnings ?? []) form.child(warning);
     if (draft.error || this.error) form.child(draft.error ?? this.error);
+    if (draft.error || [view?.model, view?.reasoning, ...Object.values(view?.connections ?? {})]
+      .some(field => field?.state && !["ready", "unsupported"].includes(field.state)))
+      form.child(settingsButton("chat-settings-retry", "Retry discovery", () =>
+        cx.spawn(async cx => { await draft.refresh(); cx.notify(); }), cx, editing));
     if (draft.loading) form.child("Checking setup…");
     form.child("Settings launch integration pending. No chat was started.");
     return form.child(h_flex().flex_wrap().gap(5).justify_between()

@@ -1222,6 +1222,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     return mount({ ...options.props, overlay: `overlay-${calls.length}` }, spaces, calls, store,
       { ...overrides, moduleExports, overlayViews, runtimeHost }, mod);
   }, input(index, value) { inputs[index].set_value(value); },
+  inputValue(index) { return inputs[index].value(); },
   focus(id) { assert.ok(handles.has(id), `missing focus target ${id}`); handles.get(id).focus(); },
   submit(name) { inputs[0].set_value(name); submit({}, cx); },
   right(id, event) { return this.click(`right:${id}`, event); }, click: (id, event = {}) => {

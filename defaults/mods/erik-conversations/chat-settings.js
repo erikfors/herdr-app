@@ -84,7 +84,10 @@ export class ChatSettingsDraft {
     this.edits[field] = value;
     return cx.spawn(async cx => { await this.refresh(); cx.notify(); });
   }
-  close() { this.closed = true; ++this.revision; }
+  close() {
+    this.closed = true; ++this.revision;
+    if (this.editorId) editors.delete(this.editorId);
+  }
 }
 
 export function openChatSettings(draft, recapture, apply) {
@@ -189,6 +192,8 @@ export class ChatSettingsEditor {
     }
     for (const warning of view?.warnings ?? []) form.child(warning);
     if (draft.error || this.error) form.child(draft.error ?? this.error);
+    if (draft.error) form.child(settingsButton("advanced-retry", "Retry discovery", () =>
+      cx.spawn(async cx => { await draft.refresh(); cx.notify(); }), cx, enabled));
     form.child(`Save defaults for project: ${draft.captured.name}`);
     for (const [field, label] of [["agent", "Agent"], ["autopilot", "Autopilot"], ["connections", "Connections"], ["model", "Model and reasoning"]])
       form.child(settingsButton(`advanced-save-${field}`, `${this.fields.has(field) ? "☑" : "☐"} ${label}`, () => {
