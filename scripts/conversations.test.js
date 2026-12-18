@@ -379,22 +379,27 @@ test("unknown profile schema is an honest integration error, not permission to l
   assert.equal(store.size, 0);
 });
 
-test("target-machine choices remain visible while the real profile adapter is gated", async () => {
-  const calls = [], space = { id: "remote/a", machine: "remote", active: true, tabs: [] };
-  const ui = mount(null, [space], calls, new Map(), {
-    knownAgents: async ({ on }) => {
-      assert.equal(on, "remote");
-      return [{ key: "copilot", installed: true, run: ["my-copilot"] }, { key: "hermes", installed: false }];
-    },
-    machines: () => [{ name: "remote", layout: "ready" }],
-  });
-  ui.click("new-chat");
-  await ui.settle();
-  ui.click("chat-details"); await ui.settle();
-  assert.ok(ui.has("copilot") && ui.has("hermes") && ui.has("shell"));
-  await ui.click("chat-submit"); await ui.settle();
-  assert.ok(ui.text.includes("Profile integration pending. Agent launch unavailable."));
-  assert.deepEqual(calls, []);
+test("without an adapter ordinary Bob, Clanker and Terminal retain their working legacy route without bookkeeping", async () => {
+  for (const key of ["copilot", "hermes", "shell"]) {
+    const calls = [], store = new Map(), space = { id: "remote/a", machine: "remote", active: true, tabs: [] };
+    const ui = mount(null, [space], calls, store, {
+      knownAgents: async ({ on }) => {
+        assert.equal(on, "remote");
+        return [{ key: "copilot", installed: true, run: ["my-copilot"] },
+          { key: "hermes", installed: true, run: ["my-hermes"] }];
+      },
+      machines: () => [{ name: "remote", layout: "ready" }],
+    });
+    ui.click("new-chat"); await ui.settle();
+    assert.ok(ui.has("copilot") && ui.has("hermes") && ui.has("shell"));
+    await ui.click(key); await ui.settle();
+    assert.equal(calls.length, 1, key);
+    assert.equal(calls[0][0], "tab.new", key);
+    assert.equal(calls[0][1].space, space.id, key);
+    assert.deepEqual(calls[0][1].argv, key === "shell" ? undefined : [key === "copilot" ? "my-copilot" : "my-hermes"]);
+    assert.equal(calls[0][1].name, undefined, key);
+    assert.equal(store.size, 0, key);
+  }
 });
 
 test("agent shortcuts select their direct session without taking over ordinary chats", async () => {
