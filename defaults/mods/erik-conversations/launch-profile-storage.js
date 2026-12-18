@@ -2,7 +2,7 @@ export const launchProfileKey = "erik-conversations.launch-profiles.v1";
 const copy = value => JSON.parse(JSON.stringify(value));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const empty = () => ({ schema: 1, revision: 0, apps: [], workspaces: [] });
-const revisions = () => ({ modelDefaults: 0, connectionDefaults: 0,
+const revisions = () => ({ modelDefaults: 0, connectionDefaults: 0, intentDefaults: 0,
   modelPreference: 0, connectionPreference: 0 });
 const matches = (entry, target, workspace = false) => entry.machine === target.machine &&
   entry.preset === target.preset && (!workspace || entry.workspace === target.workspace);
@@ -52,10 +52,11 @@ export function createLaunchProfileStore(host) {
     const loaded = load();
     if (!loaded.record) return profileFailure("read-only");
     const state = stateFor(loaded.record, target, loaded.status);
-    if (!same(state.revisions, expected)) return profileFailure("stale-state");
+    if (expected && !same(state.revisions, expected)) return profileFailure("stale-state");
     const record = loaded.record;
     const result = operation(record, state);
     if (result?.ok === false) return result;
+    if (result?.skipWrite) return { ok: true, value: result.value };
     try { host.setShared(launchProfileKey, copy(record)); }
     catch { return profileFailure("write-failed"); }
     return { ok: true, value: result ?? { status: "saved" } };
@@ -80,7 +81,7 @@ export function createLaunchProfileStore(host) {
       if (changed.some(key => modelFields.includes(key))) entry.revisions.modelDefaults = record.revision;
       if (changed.some(key => connectionFields.includes(key))) entry.revisions.connectionDefaults = record.revision;
       // Autopilot is explicit-default intent, never successful-launch memory.
-      if (changed.includes("autopilot")) entry.revisions.modelDefaults = record.revision;
+      if (changed.includes("autopilot")) entry.revisions.intentDefaults = record.revision;
       return { status: "saved" };
     });
   }
@@ -94,16 +95,32 @@ export function createLaunchProfileStore(host) {
     });
   }
   function recordSuccess(snapshot, native) {
-    return update(snapshot.target, snapshot.revisions, record => {
+    return update(snapshot.target, null, (record, state) => {
       const entry = entryFor(record, snapshot.target, "workspace");
-      entry.rememberModel = snapshot.rememberModel;
-      if (snapshot.rememberModel) {
-        entry.modelSeed = { defaults: snapshot.revisions.modelDefaults,
-          intent: { model: copy(snapshot.intent.model), reasoning: snapshot.intent.reasoning } };
-      } else {
-        delete entry.modelSeed;
+      const previous = (entry.receipts ?? []).find(item => item.attemptId === snapshot.attemptId);
+      if (previous) {
+        if (previous.tabId !== native.tabId) return profileFailure("invalid-success", "native");
+        return { skipWrite: true, value: { status: "duplicate" } };
       }
-      return { status: "recorded", model: "recorded", connections: "unsupported" };
+      let model = "recorded";
+      if (snapshot.revisions.modelDefaults !== state.revisions.modelDefaults ||
+          snapshot.revisions.modelPreference !== state.revisions.modelPreference) model = "stale";
+      else if (snapshot.order <= (entry.modelOrder ?? 0)) model = "out-of-order";
+      if (model === "recorded") {
+        if (snapshot.rememberModel !== state.rememberModel)
+          entry.revisions.modelPreference = ++record.revision;
+        entry.rememberModel = snapshot.rememberModel;
+        entry.modelOrder = snapshot.order;
+        if (snapshot.rememberModel) {
+          entry.modelSeed = { defaults: snapshot.revisions.modelDefaults,
+            intent: { model: copy(snapshot.intent.model), reasoning: snapshot.intent.reasoning } };
+        } else {
+          delete entry.modelSeed;
+        }
+      }
+      entry.receipts = [...(entry.receipts ?? []), { attemptId: snapshot.attemptId, tabId: native.tabId,
+        order: snapshot.order }].slice(-64);
+      return { status: "recorded", model, connections: "unsupported" };
     });
   }
   return { readState, save, setRemember, recordSuccess };
