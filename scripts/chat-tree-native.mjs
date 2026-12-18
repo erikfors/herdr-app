@@ -64,7 +64,11 @@ function connectRpc() {
     pending.set(id, { resolve, reject, timer });
     child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
   });
-  return { call, close() { child.stdin.end(); child.kill(); } };
+  return { call, async close() {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    const closed = new Promise(resolve => child.once("close", resolve));
+    child.stdin.end(); child.kill(); await closed;
+  } };
 }
 let started = false;
 try {
@@ -193,9 +197,9 @@ export default class extends View { render() { return div().child("Fictional tre
   console.log(JSON.stringify({ stopped: stopped.members.length, forced: forced.members.length,
     unrelatedPreserved: true, nativeModCheck: true, closeBlocked: true, structuralAppProof: "pending" }));
 } finally {
-  rpc?.close();
+  await rpc?.close();
   if (started) invoke(core, ["server", "stop", "--json"]);
   process.chdir(parent);
-  rmSync(name, { recursive: true, force: true });
+  rmSync(name, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   process.chdir(repo);
 }
