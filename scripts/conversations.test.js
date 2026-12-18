@@ -31,6 +31,97 @@ test("manual unread persists through runtime changes and clears only on delibera
   assert.deepEqual(store.get("legacy-group"), [{ name: "Keep" }]);
 });
 
+test("unread menu revalidates idle reports and qualified identity at activation", () => {
+  const calls = [], store = new Map();
+  const space = { id: "s", machine: "remote", active: true, tabs: [{ id: "t", status: "idle" }] };
+  let layout = "ready", status = "idle";
+  const host = { machines: () => [{ name: "remote", layout }],
+    panes: () => [{ tab: "t", terminal: "remote/root" }],
+    terminals: () => [{ address: "remote/root", state: "live", status }] };
+  const options = { chatMenu: { machine: "remote", space: "s", tab: "t", terminals: ["remote/root"] } };
+  const open = () => mount(options, [space], calls, store, host);
+  for (const value of ["working", "blocked", "error", "done", null]) {
+    status = value;
+    space.tabs[0].status = value;
+    assert.ok(!open().has("chat-action-unread"));
+  }
+  status = "idle";
+  space.tabs[0].status = "idle";
+  for (const value of ["loading", "unavailable"]) {
+    layout = value;
+    assert.ok(!open().has("chat-action-unread"));
+  }
+  layout = "ready";
+  const stale = open();
+  status = "blocked";
+  stale.click("chat-action-unread");
+  assert.equal(store.size, 0);
+  status = "idle";
+  const moved = open();
+  space.machine = "different";
+  moved.click("chat-action-unread");
+  assert.equal(store.size, 0);
+  space.machine = "remote";
+  const deleted = open();
+  space.tabs = [];
+  deleted.click("chat-action-unread");
+  assert.equal(store.size, 0);
+});
+
+test("unread survives offline deletion gaps and clears only after authoritative deletion", () => {
+  const calls = [], store = new Map();
+  const remote = { id: "s", machine: "remote", active: true, tabs: [{ id: "t", status: "idle" }] };
+  const other = { id: "s", machine: "other", tabs: [{ id: "t", status: "idle" }] };
+  let layout = "ready";
+  const host = { machines: () => [{ name: "remote", layout }, { name: "other", layout: "ready" }] };
+  const all = [remote, other], open = options => mount(options, all, calls, store, host);
+  open().right("chat-t");
+  open(calls.pop().props).click("chat-action-unread");
+  other.active = true;
+  remote.active = false;
+  assert.ok(!open().tips.includes("Unread"));
+  open().click("chat-t");
+  remote.active = true;
+  other.active = false;
+  layout = "unavailable";
+  assert.ok(open().tips.includes("Unread"));
+  remote.tabs = [];
+  open();
+  remote.tabs = [{ id: "t", status: "idle" }];
+  layout = "loading";
+  assert.ok(open().tips.includes("Unread"));
+  layout = "ready";
+  assert.ok(open().tips.includes("Unread"));
+  remote.tabs = [];
+  open();
+  remote.tabs = [{ id: "t", status: "idle" }];
+  assert.ok(!open().tips.includes("Unread"));
+});
+
+test("folded attention counts unread once per chat independently of urgent runtime and shortcut opening", () => {
+  const calls = [], store = new Map();
+  const space = { id: "s", machine: null, active: true,
+    tabs: [{ id: "t", status: "idle" }, { id: "b", status: "blocked" }] };
+  store.set("erik-conversations.v1.s", [{ id: 0, name: "Work", members: ["t", "t", "b"], folded: true }]);
+  store.set('erik-conversations.direct.["s","copilot"]', { id: "t" });
+  const host = { panes: () => [{ tab: "t", terminal: "root" }],
+    terminals: () => [{ address: "root", state: "live", status: "idle" },
+      { address: "child", parent: "root", state: "live", status: "idle" }] };
+  const open = options => mount(options, [space], calls, store, host);
+  const menu = open({ chatMenu: { machine: null, space: "s", tab: "t", terminals: [] } });
+  menu.click("chat-action-unread");
+  assert.ok(open().tips.includes("Unread: 1"));
+  assert.ok(open().tips.includes("Awaiting input: 1"));
+  assert.ok(!open().has("chat-t"));
+  open().click("fold-0");
+  assert.ok(open().tips.includes("Unread"));
+  const ui = open();
+  ui.click("children-t");
+  assert.ok(open().tips.includes("Unread"));
+  open({ part: "rail" }).click("agent-copilot");
+  assert.ok(!open().tips.includes("Unread"));
+});
+
 test("chat menus capture the pointer and inactive chat without selecting or mutating reminders", () => {
   const calls = [], store = new Map([["fictional-unread", true]]);
   const space = { id: "remote/s", machine: "remote", active: true,

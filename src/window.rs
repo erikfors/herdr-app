@@ -7288,7 +7288,7 @@ mod tests {
         validate_chat_menu_fixture_home(&crate::mods::app_dir());
         let folder = crate::mods::mods_dir().join("chat-native");
         std::fs::create_dir_all(&folder).unwrap();
-        for name in ["workspace-actions.js", "chat-menu.js"] {
+        for name in ["workspace-actions.js", "unread.js", "chat-menu.js"] {
             std::fs::copy(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("defaults/mods/erik-conversations").join(name), folder.join(name)).unwrap();
         }
