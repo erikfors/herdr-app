@@ -11,18 +11,19 @@ The sidebar's colored Tabs are local groups, not native tabs. Use Edit chat
 to move or rename a chat. Right-click a child count to reveal live descendants.
 Agents selects or launches a direct tab. A saved chat does not confirm a
 running agent. Start fresh and New chat open separate tabs, not resumed sessions.
-New chat retains the native preset/Terminal choices until the draft profile setup
-is explicitly integrated. It captures source context and keeps native inherited
+New chat opens title, model and reasoning setup. Advanced settings selects the
+agent/project, Autopilot and supported next-launch MCP intent.
+It captures source context and keeps native inherited
 folder fallback; changed/ambiguous inheritance requires reopening New chat.
-Draft setup is title-first with read-only agent/project and no working-folder
+Setup is title-first with read-only agent/project and no working-folder
 controls. Remember is model-only (including dependent reasoning); connection
-remembrance is independent. Real catalogs, revised profile semantics and the
-separate Advanced settings editor remain gated; legacy launches are unchanged.
-The canonical source-only bridge now connects descriptions, projection and
-explicit project saves without connecting native dispatch. It keeps original
-service/description proof in RAM and honors saved false preferences; it does not
-clear the inherited-folder or queued-rename safety gates.
-Draft launch snapshots and their original service stay in RAM, not the pending
+remembrance is independent. Discovery failures stay visible and offer retry;
+inherited runtime settings remain available when customization is unsupported.
+The canonical bridge connects descriptions, projection, project saves and native
+dispatch. A new tab and live terminal must be verified before remembering.
+Internal correlation names are displayed as the requested or neutral title;
+native manual names win and no queued cleanup rename overwrites them.
+Launch snapshots and their original service stay in RAM, not the pending
 ledger. Proof-losing reloads may confirm native creation, but warn that both
 remembrance categories were skipped and staged preferences were not applied;
 they never reprepare or redispatch.

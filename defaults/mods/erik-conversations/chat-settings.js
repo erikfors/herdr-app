@@ -4,7 +4,7 @@ import { formatProfileError } from "./profile-helpers.js";
 import { ChatProfileDraft } from "./chat-profile-binding.js";
 
 // UI-only projection boundary, NOT the producer's profile schema.
-// The canonical bridge remains opt-in; production dispatch is disconnected.
+// The native launcher connects this projection to the canonical profile service.
 // describe(captured, edits) returns presentation fields/options and warnings.
 // saveProjectDefaults(captured, edits, fields) returns { ok, errors? }.
 let boundSettingsProjection = null;

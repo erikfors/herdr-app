@@ -202,15 +202,14 @@ Blank overrides inherit; a blank workspace root uses that machine's home.
 The live folder is separate: saving never changes a running session's working
 directory, loaded instructions or tools. Existing spaces keep native folder
 following until a default is explicitly saved.
-Use + New chat for the existing Bob/Copilot, Clanker/Hermes and Terminal choices.
-The profile setup pane remains a separate draft until its adapter is explicitly
-connected; ordinary creation does not write draft launch bookkeeping. New chat
+Use + New chat for title, model and reasoning setup. Advanced settings selects
+the agent/project, Autopilot and supported next-launch MCP intent. New chat
 captures its source workspace/folder and preserves newer focus during agent checks.
 Inherited folders retain native home fallback; explicit folders never silently
 fall back. If inherited context changes or cannot be verified, reopen New chat
 rather than retargeting it. See `docs/conversations.md` in the source checkout for
-the draft setup and its integration/verification gates.
-The draft is title-first with read-only agent/project context and no folder controls.
+the setup contract and its separate inactive features.
+Setup is title-first with read-only agent/project context and no folder controls.
 Remember model includes its dependent reasoning only; connections remember
 independently through the profile engine. A source-only UI projection renders
 supplied model/reasoning choices and connection counts/names, with names also
@@ -225,13 +224,14 @@ and blocked/required MCP restrictions stay locked. Advanced stages per-chat MCP
 requests without changing global configuration or depending on Remember model.
 Unavailable selections stay visible; explicit runtime-inheritance reset remains
 available when discovery fails, without silently clearing intent.
-Native UI binding remains disconnected; project-default saves require the real
-writer binding. Autopilot belongs only in Advanced and stays gated until that
-integration.
-An opt-in canonical UI bridge keeps original descriptions with their service
+The native UI binding uses the real profile writer. Autopilot belongs only in
+Advanced and remains subject to native permission policy.
+The canonical UI bridge keeps original descriptions with their service
 outside copied views, seeds saved Remember preferences and restricts project
-saves to selected supported groups. Its shared ordering and prepare/record
-delegation are source-only; production/native dispatch remains disconnected.
+saves to selected supported groups. Native dispatch preserves inherited-folder
+fallback and newer focus. Remembering waits for a new native tab and live terminal,
+not merely a queued command. Internal correlation names are displayed as the
+requested title or neutral chat label without queued native renames.
 Runtime chat titles are a separate, inactive draft: eligible newly bound Copilot
 chats can cache their first subsequent useful intent title for display only.
 Native manual names always win; fallback remains neutral when origin or freshness
