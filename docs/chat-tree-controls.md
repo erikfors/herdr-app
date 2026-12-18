@@ -39,14 +39,29 @@ Even successful observed controls are not a guarantee against future work.
 
 ## Verification
 
-Focused adapter behavior tests: `node --test scripts\chat-tree-controls.test.js`.
+Focused behavior tests:
+`node --test scripts\chat-tree-controls.test.js scripts\chat-tree-panel.test.js`.
 They use fictional snapshots and exercise cancellation, deep/outliving trees,
 machine identity changes, graceful survivors, reconciliation and capability
 gates. The installed core's built-in schema was inspected: InterruptResult's
 `key` is the stop key (`esc`/`ctrl+c`), **not** a terminal identity.
 
-Mounted-menu integration and the shipped guide are deferred until #27 is
-integrated. Native mod checking and isolated fake-agent proof are pending.
+The separate mounted panel verifies explicit root selection, Force-stop
+confirmation, cancellation and visible per-member survivor results.
+Mounted-menu integration and the shipped guide remain serialized behind the
+coordinator's grouping/unread integration release.
+
+`scripts\chat-tree-native.mjs <core.exe> <app.exe>` creates fresh sibling homes
+outside every Git ancestor, clears inherited `HC_*` routing, and removes its
+own home after stopping its own isolated core. First native proof passed:
+four fake agents were interrupted, then all four were explicitly terminated;
+an unrelated fifth agent remained working/live. The visible child carries a
+space label, its deeper children outlive their parent, and a fictional mixed
+tab preserves the unrelated pane. The adapter module passed native app
+checking; Close sent no operation and reported its capability gate.
+This is native **core** lifecycle evidence with fictional app structure,
+not proof of mounted native app layout cleanup. Native structural app proof
+remains blocked by the Close capability gap.
 Use only fresh, muted app/core homes outside Git, clear inherited `HC_*`
 routing, and never control live user sessions. This adapter checkpoint is
 not completed acceptance for #29.

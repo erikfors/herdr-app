@@ -208,3 +208,43 @@ test("local core replacement and unresolved ancestry invalidate completion even 
   assert.equal(result.complete, false);
   assert.ok(result.gaps.includes("Missing retained ancestor: t9."));
 });
+
+test("ownership changes before the first command and duplicate ancestry never authorize destructive guessing", async () => {
+  const { controlChatTree } = adapter();
+  for (const changed of ["ownership", "duplicate"]) {
+    const rows = [{ address: "t1", state: "live" }, { address: "t2", parent: "t1", state: "live" }];
+    if (changed === "duplicate") rows.push({ address: "t2", parent: "other", state: "live" });
+    const f = fixture(rows);
+    let reads = 0;
+    const snapshot = f.runtime.snapshot;
+    f.runtime.snapshot = async () => {
+      const s = await snapshot();
+      if (changed === "ownership" && ++reads > 1) s.panes[0].terminal = "other";
+      return s;
+    };
+    const result = await controlChatTree("force", f.target, { root: "t1", confirmed: true }, f.runtime);
+    assert.deepEqual(f.calls, [], changed);
+    assert.equal(result.complete, false, changed);
+    assert.ok(result.gaps.length > 0, changed);
+  }
+});
+
+test("spawn-pending loss and an unprocessed last-wave idle child are unknown, never full-tree success", async () => {
+  const { controlChatTree } = adapter();
+  const lost = fixture([{ address: "t1", state: "finished", reason: "spawn_pending" }]);
+  const pending = await controlChatTree("force", lost.target, { root: "t1", confirmed: true }, lost.runtime);
+  assert.deepEqual(pending.unknown, ["t1"]);
+  assert.equal(pending.complete, false);
+  const rows = [{ address: "t1", state: "live" }];
+  const f = fixture(rows);
+  const command = f.runtime.command;
+  f.runtime.command = async (...args) => {
+    const response = await command(...args);
+    if (args[0] === "interrupt") rows.push({ address: `t${rows.length + 1}`, parent: args[1],
+      state: "live", status: { state: "idle" } });
+    return response;
+  };
+  const result = await controlChatTree("stop", f.target, { root: "t1" }, f.runtime);
+  assert.equal(result.complete, false);
+  assert.deepEqual(result.unknown, ["t5"]);
+});

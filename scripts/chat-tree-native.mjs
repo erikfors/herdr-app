@@ -107,9 +107,11 @@ report("working"); setInterval(() => {}, 1000);`);
   assert.ok(controlCalls.every(([, address]) => address !== unrelated));
   mkdirSync("native-mod");
   copyFileSync(join(repo, "defaults", "mods", "erik-conversations", "tree-controls.js"), "native-mod\\tree-controls.js");
+  copyFileSync(join(repo, "defaults", "mods", "erik-conversations", "tree-panel.js"), "native-mod\\tree-panel.js");
   writeFileSync("native-mod\\mod.json", '{"name":"Fictional tree proof"}');
   writeFileSync("native-mod\\main.js", `import {View,div} from "gpui-kit";
 import {controlChatTree} from "./tree-controls.js";
+import {ChatTreePanel} from "./tree-panel.js";
 export default class extends View { render() { return div().child("Fictional tree boundary loaded"); } }`);
   invoke(app, ["check", join(home, "native-mod")], 30000);
   console.log(JSON.stringify({ stopped: stopped.members.length, forced: forced.members.length,

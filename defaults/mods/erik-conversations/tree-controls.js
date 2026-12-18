@@ -88,6 +88,21 @@ export async function controlChatTree(action, target, options = {}, runtime = cr
     return result;
   }
   if (expired()) return result;
+  result.gaps.push(...(snapshot.gaps ?? []));
+  const duplicate = () => {
+    const seen = new Set();
+    for (const t of snapshot.terminals) {
+      if (seen.has(t.address)) {
+        if (!result.gaps.includes("Duplicate core address; ancestry is ambiguous.")) {
+          result.gaps.push("Duplicate core address; ancestry is ambiguous.");
+        }
+        return true;
+      }
+      seen.add(t.address);
+    }
+    return false;
+  };
+  if (duplicate()) return result;
   const space = snapshot.spaces.find(s => s.id === target.space && (s.machine ?? null) === target.machine);
   const owned = snapshot.panes.filter(p => p.tab === target.tab && p.terminal).map(p => p.terminal);
   if (!["stop", "force", "close"].includes(action) || !options.root || !target.terminals.includes(options.root)
@@ -100,11 +115,22 @@ export async function controlChatTree(action, target, options = {}, runtime = cr
   }
   const ledger = new Map();
   const identities = { ...snapshot.identities };
+  let rootControlled = false;
   const safe = address => {
     const name = address.includes("/") ? address.split("/")[0] : null;
     const key = name ?? "$local";
+    const currentSpace = snapshot.spaces.find(s => s.id === target.space && (s.machine ?? null) === target.machine);
+    const currentTab = currentSpace?.tabs.some(t => t.id === target.tab);
+    const currentPanes = snapshot.panes.filter(p => p.tab === target.tab && p.terminal);
+    const captured = currentTab && currentPanes.every(p => target.terminals.includes(p.terminal))
+      && (rootControlled || currentPanes.some(p => p.terminal === options.root));
+    if (!captured && !(rootControlled && !currentTab && currentPanes.length === 0)) {
+      if (!result.gaps.includes("Captured chat ownership changed.")) result.gaps.push("Captured chat ownership changed.");
+      return false;
+    }
     return snapshot.machines.find(m => m.name === name)?.layout === "ready"
-      && Boolean(identities[key]) && identities[key] === snapshot.identities[key];
+      && Boolean(identities[key]) && identities[key] === snapshot.identities[key]
+      && (!target.identities || target.identities[key] === identities[key]);
   };
   const add = address => {
     if (ledger.has(address)) return;
@@ -127,6 +153,7 @@ export async function controlChatTree(action, target, options = {}, runtime = cr
       try {
         snapshot = await runtime.snapshot(remaining());
         if (expired()) break;
+        if (duplicate()) break;
         if (!safe(member.address)) {
           member.error = "Machine disconnected or identity changed.";
           attempted.add(member.address);
@@ -136,7 +163,10 @@ export async function controlChatTree(action, target, options = {}, runtime = cr
         if (!current) current = await runtime.command("get", member.address, remaining());
         if (expired()) break;
         if (current?.state === "live" || current?.state === "running") {
-          await runtime.command(action === "stop" ? "interrupt" : "kill", member.address, remaining());
+          const response = await runtime.command(action === "stop" ? "interrupt" : "kill", member.address, remaining());
+          member.operation = action === "stop" ? "interrupt" : "kill";
+          member.evidence = response;
+          if (member.address === options.root) rootControlled = true;
         }
       } catch (error) {
         member.error = String(error);
@@ -145,6 +175,7 @@ export async function controlChatTree(action, target, options = {}, runtime = cr
       attempted.add(member.address);
     }
     if (expired()) break;
+    if (duplicate()) break;
     try { snapshot = await runtime.snapshot(remaining()); } catch (error) {
       result.gaps.push(String(error));
       break;
@@ -163,7 +194,9 @@ export async function controlChatTree(action, target, options = {}, runtime = cr
         }
       } catch (error) { member.error = String(error); }
       const status = typeof current?.status === "string" ? current.status : current?.status?.state;
-      member.outcome = current?.state === "finished" ? "stopped"
+      const uncertain = ["spawn_pending", "holder_lost", "stopped_by_restart", "server_stop"].includes(current?.reason);
+      member.outcome = uncertain || !attempted.has(member.address) && current?.state !== "finished" ? "unknown"
+        : current?.state === "finished" ? "stopped"
         : action === "stop" && current?.state === "live" && ["idle", "done", "blocked", "error"].includes(status)
           ? "stopped" : current?.state === "live" ? "survivor" : "unknown";
     }
@@ -174,6 +207,9 @@ export async function controlChatTree(action, target, options = {}, runtime = cr
   result.survivors = result.members.filter(m => m.outcome === "survivor").map(m => m.address);
   result.observedComplete = result.members.length > 0 && result.unknown.length === 0 && result.survivors.length === 0;
   result.observedAt = now();
-  result.complete = result.observedComplete && result.gaps.length === 0;
+  result.complete = result.observedComplete && result.gaps.length === 0 && result.failures.length === 0;
+  const inScope = new Set(ledger.keys());
+  result.remainingPanes = snapshot.panes.filter(p => inScope.has(p.terminal)).map(p => p.pane);
+  result.remainingTabs = [...new Set(snapshot.panes.filter(p => inScope.has(p.terminal)).map(p => p.tab))];
   return result;
 }
