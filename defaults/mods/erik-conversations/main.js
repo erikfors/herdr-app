@@ -2,6 +2,9 @@ import { View, div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { props, spaces, panes, machines, agents, terminals, theme, run, notify, shared, setShared, openOverlay, closeOverlay, knownAgents } from "herdr";
 import { WorkspacePanel, workspaceHidden, workspaceRoot, workspaceLaunchFolder, reconcileWorkspaceLaunches, openWorkspacePanel, setWorkspaceHidden } from "./workspace-actions.js";
+import { ChatLauncher, reconcileChatLaunches, chatLaunchWarning, hasLaunchProfileAdapter, captureChatLaunchContext, chatLaunchFolderArgs, chatLaunchFocus } from "./chat-launcher.js";
+import { reconcileChatTitles, chatDisplayTitle } from "./chat-titles.js";
+import { ChatSettingsEditor } from "./chat-settings.js";
 
 const workspaceMod = { mod: "erik-conversations" };
 const colors = () => /** @type {Record<string, `#${string}`>} */ (theme());
@@ -207,9 +210,9 @@ function startDirect(space, key, argv, folder) {
   run("tab.new", { space: space.id, argv, name, ...folder });
 }
 
-function launch(space, key, cx, direct = false, replace = null) {
+function launch(space, key, cx, direct = false, replace = null, captured = null) {
   const choice = shortcuts(space).get(key);
-  const folder = workspaceLaunchFolder(space);
+  const folder = captured?.folder ?? workspaceLaunchFolder(space);
   if (direct && !replace) {
     const state = reconcile(space, key);
     if (state.tab) return run("tab.select", { id: state.tab.id });
@@ -221,13 +224,15 @@ function launch(space, key, cx, direct = false, replace = null) {
   return cx.spawn(async cx => {
     const machine = space.machine ?? "this computer";
     try {
-      const available = await knownAgents({ on: space.machine });
-      const preset = available.find(a => a.key === key);
+      const available = key === "shell" ? [] : await knownAgents({ on: space.machine });
+      const preset = key === "shell" ? { installed: true } : available.find(a => a.key === key);
       if (!preset?.installed) {
         notify({ title: `${choice.name} not found on ${machine}`, level: "warning" });
         return;
       }
-      const current = spaces().find(s => s.id === space.id && s.machine === space.machine && s.active);
+      const current = spaces().find(s => s.id === space.id && (s.machine ?? null) === (space.machine ?? null) && (!direct || s.active));
+      if (!direct && (!current || !machines().some(m => m.name === (space.machine ?? null) && m.layout === "ready")))
+        throw new Error("Target workspace or machine unavailable. No chat was started.");
       if (current) {
         if (direct) {
           const state = reconcile(current, key);
@@ -240,9 +245,12 @@ function launch(space, key, cx, direct = false, replace = null) {
           if (state.kind === "empty") startDirect(current, key, preset.run, folder);
           return;
         }
-        run("tab.new", { space: space.id, argv: preset.run, ...folder });
+        if (captured.source && !current.tabs.some(t => t.id === captured.source))
+          throw new Error("Source chat no longer exists. Reopen New chat from the intended workspace.");
+        run("tab.new", { space: space.id, ...(preset.run ? { argv: preset.run } : {}),
+          ...chatLaunchFolderArgs(captured, current), focus: chatLaunchFocus(captured, current) });
       }
-    } catch { notify({ title: `Cannot check agents on ${machine}`, level: "error" }); }
+    } catch (error) { notify({ title: direct ? `Cannot check agents on ${machine}` : String(error.message ?? error), level: "error" }); }
   });
 }
 
@@ -268,7 +276,7 @@ function dialog(space, options) {
 
 function chat(space, tab, report, connection, expanded) {
   const t = colors(), helpers = report.helpers.get(tab.id) ?? [];
-  const title = tab.named ? tab.name : tab.panes > 1 ? `${tab.index}  ${tab.panes} panes` : `Chat ${tab.index}`;
+  const title = chatDisplayTitle(space, tab);
   const state = displayState(report.state(tab), connection);
   const tone = { blocked: t.blocked, done: t.done, error: t.ansi1 }[state];
   const wash = tone ? mix(t.background, tone, 0.4) : t.selected;
@@ -306,6 +314,10 @@ export default class Conversations extends View {
   init(_props, cx) {
     this.expanded = new Set();
     const p = props();
+    if (p?.chatSettings) {
+      this.chatSettingsEditor = new ChatSettingsEditor(p, cx);
+      return;
+    }
     if (p?.workspaceAction) {
       this.workspacePanel = new WorkspacePanel(p, cx, workspaceMod.mod);
       return;
@@ -317,7 +329,7 @@ export default class Conversations extends View {
     }
   }
 
-  close() { this.workspacePanel?.close(); }
+  close() { this.workspacePanel?.close(); this.chatLauncher?.close(); this.chatSettingsEditor?.close(); }
 
   availableShortcuts(space, cx) {
     return cx.spawn(async cx => {
@@ -429,6 +441,10 @@ export default class Conversations extends View {
   }
 
   render(cx) {
+    if (this.chatSettingsEditor) return this.chatSettingsEditor.render(cx);
+    reconcileChatLaunches(cx);
+    reconcileChatTitles();
+    this.chatLauncher?.reconcile(cx);
     if (this.workspacePanel) return this.workspacePanel.render(cx);
     reconcileWorkspaceLaunches();
     const t = colors(), all = spaces(), p = props();
@@ -479,23 +495,30 @@ export default class Conversations extends View {
     const groups = groupsFor(space);
     const grouped = new Set(groups.flatMap(g => g.members));
     const connection = connections.get(space.machine);
+    const launchWarning = chatLaunchWarning(space);
     const row = tab => chat(space, tab, report, connection, this.expanded);
     const list = column.id(`chats-${space.id}`).overflow_y_scrollbar()
       .child(div().px(7).py(6).font_semibold().truncate().child("Chats"))
       .child(h_flex().flex_none().gap(6)
-        .child(button("new-chat", this.creating === space.id ? "Cancel" : "+ New chat", (_, cx) => {
-          this.creating = this.creating === space.id ? null : space.id;
+        .child(button("new-chat", (this.creating || this.chatLauncher && !this.chatLauncher.closed) ? "Cancel" : "+ New chat", (_, cx) => {
+          if (!hasLaunchProfileAdapter()) this.creating = this.creating ? null : captureChatLaunchContext(space);
+          else if (this.chatLauncher && !this.chatLauncher.closed) this.chatLauncher.close();
+          else this.chatLauncher = new ChatLauncher(space, cx);
           cx.notify();
         }).h(38).flex_1().justify_center().bg(t.solid).text_color(t.solid_foreground).font_semibold())
         .child(button("new-group", "+ Tab", () => dialog(space, {})).h(38)))
-      .when(this.creating === space.id, el => {
+      .when(Boolean(this.chatLauncher && !this.chatLauncher.closed), el => el.child(this.chatLauncher.render(cx)))
+      .when(Boolean(launchWarning && (!this.chatLauncher || this.chatLauncher.closed)), el => el.child(launchWarning))
+      .when(Boolean(this.creating), el => {
         const choice = (key, label) => button(key, label, (_, cx) => {
+          if (!this.creating) return;
+          const captured = this.creating;
           this.creating = null;
           cx.notify();
-          if (key === "shell") return run("tab.new", { space: space.id, ...workspaceLaunchFolder(space) });
-          return launch(space, key, cx);
+          return launch({ id: captured.context.workspaceId, machine: captured.context.machine }, key, cx, false, null, captured);
         }).h(36);
         return el.child(v_flex().flex_none().p(5).bg(t.background).rounded(8)
+          .child(`New chat in ${this.creating.name}`)
           .children(Array.from(presets, ([key, preset]) => choice(key, `${preset.role} / ${preset.name}`)))
           .child(choice("shell", "Terminal")));
       });
@@ -526,7 +549,7 @@ export default class Conversations extends View {
       if (tabs.length) {
         const focus = tabs.find(tab => tab.active) ?? tabs[0];
         if (g.folded) items.child(div().truncate().text_size(12).text_color(t.muted)
-          .child(focus.named ? focus.name : `Chat ${focus.index}`));
+          .child(chatDisplayTitle(space, focus)));
         items.child(attention(tabs, connection, report));
       }
       if (!g.folded) items.children(tabs.map(row));
