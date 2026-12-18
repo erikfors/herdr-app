@@ -6,11 +6,23 @@ import { launchProfileKey } from "../defaults/mods/erik-conversations/launch-pro
 const target = { machine: "fictional", workspace: "work", sourceTab: null, preset: "copilot",
   folder: "C:\\Fictional\\never-persist-this" };
 const runtime = { installed: true, identity: "fictional-runtime", revision: "1",
-  argv: ["copilot"], flags: { model: true, reasoning: true, mode: true }, source: "fictional" };
+  argv: ["copilot"], flags: { model: true, reasoning: true, mode: true,
+    mcpEnable: true, mcpDisable: true, builtinDisable: true }, source: "fictional" };
 const catalog = { status: "ready", revision: "catalog-1", models: [
   { id: "fictional-a", provider: null, efforts: ["low", "high"], available: true },
   { id: "fictional-b", provider: null, efforts: ["low"], available: true },
 ] };
+const connectionCatalog = {
+  mcp: { status: "ready", source: "fictional", scope: "launch", revision: "mcp-1", entries: [
+    { id: "opaque-a", name: "fictional alpha server", source: "user", enabled: false,
+      restriction: "unknown", availability: "detected", connectivity: "unknown", control: "launch-only" },
+    { id: "opaque-b", name: "fictional beta server", source: "workspace", enabled: true,
+      restriction: "allowed", availability: "detected", connectivity: "unknown", control: "launch-only" },
+  ] },
+  plugins: { status: "empty", source: "fictional", scope: "inherited", revision: "plugins-1", entries: [] },
+};
+const connectionIntent = (enabled = [], disabled = []) => ({ mcp: { enabled, disabled }, builtins: null,
+  plugins: { enabled: [], disabled: [] } });
 function fixture(initial = {}) {
   const values = structuredClone(initial);
   let writes = 0, fail = false, nativeVerified = true, currentCatalog = structuredClone(catalog);
@@ -18,6 +30,7 @@ function fixture(initial = {}) {
     captureTarget: request => ({ ...target, ...request }),
     readRuntime: async () => structuredClone(runtime),
     readCatalog: async () => structuredClone(currentCatalog),
+    readConnections: async () => structuredClone(connectionCatalog),
     verifyNativeCreation: async () => nativeVerified,
     shared: key => structuredClone(values[key] ?? null),
     setShared: (key, value) => {
@@ -233,4 +246,29 @@ test("a matching-looking native receipt still needs the native owner's positive 
   assert.equal(f.writes, 0);
   f.nativeVerified(true);
   assert.equal((await f.service.recordSuccessfulProfileLaunch({ snapshot, native: created(snapshot) })).value.model, "recorded");
+});
+
+test("opaque connection choices remember with model off and remembered inheritance cancels a saved override", async () => {
+  const f = fixture();
+  const selected = connectionIntent(["opaque-a"], ["opaque-b"]);
+  const first = await prepare(f, 1, { connections: selected }, false);
+  assert.equal(first.ok, true);
+  assert.equal(first.value.snapshot.connectionProvenance["opaque-a"], "requested-policy-unverified");
+  await f.service.recordSuccessfulProfileLaunch({ snapshot: first.value.snapshot, native: created(first.value.snapshot) });
+  let { value: description } = await describe(f);
+  assert.equal(description.state.rememberModel, false);
+  assert.deepEqual(description.draft.connections, selected);
+  assert.equal(description.provenance.connections, "remembered");
+  assert.ok(!JSON.stringify(f.values).includes('"fictional alpha server"'));
+  assert.ok(!JSON.stringify(f.values).includes("requested-policy-unverified"));
+  for (const scope of [{ machine: "other" }, { workspace: "other" }, { preset: "other" }])
+    assert.equal((await describe(f, scope)).value.draft.connections, null);
+  await f.service.saveLaunchDefaults({ description, scope: "workspace",
+    fields: { connections: connectionIntent([], ["opaque-b"]) }, expectedRevisions: description.state.revisions });
+  assert.deepEqual((await describe(f)).value.draft.connections, connectionIntent([], ["opaque-b"]));
+  const inherited = (await prepare(f, 2, { connections: null }, false)).value.snapshot;
+  await f.service.recordSuccessfulProfileLaunch({ snapshot: inherited, native: created(inherited) });
+  description = (await describe(f)).value;
+  assert.equal(description.draft.connections, null);
+  assert.equal(description.state.remembered.connections.intent, null);
 });
