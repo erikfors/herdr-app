@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createLaunchProfileService } from "../defaults/mods/erik-conversations/launch-profiles.js";
 import { createLaunchProfileHost } from "../defaults/mods/erik-conversations/launch-profile-host.js";
+import { metadataFixture } from "./launch-profile-metadata-fixture.js";
 
 const target = { machine: "fictional", workspace: "work", sourceTab: "chat", preset: "copilot",
   folder: "C:\\Fictional work\\O'Brien;$(literal)" };
@@ -335,3 +336,73 @@ test("inherited prepare avoids catalog refresh and reuses only identity-checked 
   identity = "replacement";
   assert.equal((await prepare(description.draft)).code, "stale-runtime");
 });
+
+for (const [platform, command] of [["win32", ".\\copilot.exe"], ["linux", "./copilot"]]) {
+  test(`explicit relative ${platform} Copilot pins the captured cwd binary for default Autopilot`, async () => {
+    const f = metadataFixture({ platform, command });
+    const described = await f.describe();
+    assert.equal(described.ok, true);
+    const description = described.value;
+    assert.equal(description.draft.autopilot, true);
+    const prepared = await f.service.prepareProfileLaunch({ description, draft: description.draft,
+      attemptId: "relative-autopilot", order: 1 });
+    assert.equal(prepared.ok, true);
+    assert.deepEqual(prepared.value.argv,
+      [f.localBinary, "--mode", "autopilot", "--no-auto-update"]);
+    assert.ok(f.launches.every(launch => launch.file === f.localBinary));
+  });
+
+  test(`missing explicit relative ${platform} Copilot never falls back to PATH`, async () => {
+    const f = metadataFixture({ platform, command, localInstalled: false });
+    const { value: description } = await f.describe();
+    const prepared = await f.service.prepareProfileLaunch({ description, draft: description.draft,
+      attemptId: "missing-relative", order: 1 });
+    assert.equal(prepared.ok, true);
+    assert.deepEqual(prepared.value.argv, [command]);
+    assert.notEqual(description.capabilities.models.status, "ready");
+    assert.equal(f.launches.length, 0);
+  });
+
+  test(`bare ${platform} Copilot retains PATH lookup rather than selecting a cwd binary`, async () => {
+    const f = metadataFixture({ platform });
+    const { value: description } = await f.describe();
+    const prepared = await f.service.prepareProfileLaunch({ description, draft: description.draft,
+      attemptId: "bare-command", order: 1 });
+    assert.equal(prepared.ok, true);
+    assert.deepEqual(prepared.value.argv,
+      [f.pathBinary, "--mode", "autopilot", "--no-auto-update"]);
+    assert.ok(f.launches.every(launch => launch.file === f.pathBinary));
+  });
+}
+
+for (const presetArgs of [["--config-dir", "fictional-alternate"], ["--config-dir=fictional-alternate"]]) {
+  const form = presetArgs.length === 2 ? "value" : "equals";
+  test(`alternate config ${form} cannot customize a model from the default account catalog`, async () => {
+    const f = metadataFixture({ presetArgs });
+    const { value: description } = await f.describe();
+    const prepared = await f.service.prepareProfileLaunch({ description,
+      draft: { ...description.draft, model: { id: "fictional-model", provider: null }, reasoning: "high" },
+      attemptId: "alternate-model", order: 1 });
+    assert.equal(prepared.ok, false, "an unrepresented account context must fail closed");
+    assert.notEqual(description.capabilities.models.status, "ready");
+    assert.deepEqual(description.capabilities.models.models, []);
+    assert.ok(f.launches.every(launch => !launch.args.includes("--headless")),
+      "do not query a different config's model catalog");
+  });
+
+  test(`alternate config ${form} keeps unchanged native preset launch available`, async () => {
+    const f = metadataFixture({ presetArgs });
+    const { value: description } = await f.describe();
+    assert.equal(description.draft.autopilot, true);
+    const defaultLaunch = await f.service.prepareProfileLaunch({ description, draft: description.draft,
+      attemptId: "alternate-autopilot", order: 1 });
+    assert.equal(defaultLaunch.ok, true);
+    assert.deepEqual(defaultLaunch.value.argv,
+      [f.pathBinary, ...presetArgs, "--mode", "autopilot", "--no-auto-update"]);
+    const prepared = await f.service.prepareProfileLaunch({ description,
+      draft: { ...description.draft, autopilot: null }, attemptId: "alternate-inherited", order: 2 });
+    assert.equal(prepared.ok, true);
+    assert.deepEqual(prepared.value.argv, f.argv);
+    assert.ok(f.launches.every(launch => !launch.args.includes("--headless")));
+  });
+}

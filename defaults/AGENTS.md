@@ -243,6 +243,9 @@ read-only description and immutable argv preparation; dispatch remains native.
 Model metadata uses the target's installed Copilot SDK catalog protocol and
 requires Node there. Discovery failure is not an empty catalog. Autopilot is
 runtime mode, not permission bypass. This service activates no setup UI.
+Explicit relative Copilot executables resolve from the captured launch folder,
+without PATH fallback. Presets with `--config-dir` retain inherited models and
+Autopilot; alternate-config model customization stays unsupported.
 Explicit defaults and successful-launch remembering use the same service:
 `saveLaunchDefaults` saves only named fields, `setRememberLastSetup` means
 model/reasoning only, and `recordSuccessfulProfileLaunch` needs the exact

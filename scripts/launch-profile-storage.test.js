@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createStoredLaunchProfileService } from "../defaults/mods/erik-conversations/stored-profile-service.js";
 import { launchProfileKey } from "../defaults/mods/erik-conversations/launch-profile-storage.js";
 
@@ -331,4 +334,51 @@ test("reordered expected revision fields save and prepare without a false stale 
   assert.equal(prepared.value.snapshot.intent.autopilot, false);
   assert.equal((await f.service.saveLaunchDefaults({ description, scope: "workspace",
     fields: { autopilot: true }, expectedRevisions: reordered })).code, "stale-state");
+});
+
+test("checked-in store guard accepts fictional outside-Git paths and rejects ignored checkout paths", t => {
+  const repo = fileURLToPath(new URL("../", import.meta.url));
+  const outside = resolve(repo, "..", "herdr-profile-guard-fictional", "app-home", "shared.json");
+  const inside = join(repo, "target", "fictional-profile-guard", "shared.json");
+  const ignored = spawnSync("git", ["check-ignore", "--quiet", inside], { cwd: repo, encoding: "utf8" });
+  assert.equal(ignored.status, 0, ignored.stderr);
+  const command = `
+    $ErrorActionPreference = 'Stop'
+    if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 verifier required; guard not verified.' }
+    $tokens = $null; $errors = $null
+    $ast = [Management.Automation.Language.Parser]::ParseFile(
+      $env:HERDR_PROFILE_GUARD_SOURCE, [ref]$tokens, [ref]$errors)
+    if ($errors.Count) { throw 'Store proof script must parse.' }
+    $guards = @($ast.FindAll({
+      param($node)
+      $node -is [Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -eq 'Assert-OutsideGit'
+    }, $true))
+    if ($guards.Count -ne 1) { throw 'Expected one checked-in store path guard.' }
+    # Load only the actual guard definition, never the ignored native restart proof.
+    . ([scriptblock]::Create($guards[0].Extent.Text))
+    Assert-OutsideGit $env:HERDR_PROFILE_GUARD_OUTSIDE
+    try { Assert-OutsideGit $env:HERDR_PROFILE_GUARD_INSIDE }
+    catch {
+      if ($_.Exception.Message -ne 'Fictional stores must be outside Git, even when ignored.') { throw }
+      Write-Output 'outside accepted; ignored checkout rejected'
+      exit 0
+    }
+    throw 'Ignored checkout store was accepted.'
+  `;
+  const result = spawnSync("pwsh", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command], {
+    cwd: repo, encoding: "utf8", windowsHide: true, timeout: 20000,
+    env: { ...process.env,
+      HERDR_PROFILE_GUARD_SOURCE: join(repo, "scripts", "check-launch-profile-store.ps1"),
+      HERDR_PROFILE_GUARD_OUTSIDE: outside, HERDR_PROFILE_GUARD_INSIDE: inside },
+  });
+  if (result.error?.code === "ENOENT" && process.platform !== "win32") {
+    t.skip("PowerShell verifier unavailable; guard not verified");
+    return;
+  }
+  assert.equal(result.error, undefined, process.platform === "win32"
+    ? "PowerShell 7 verifier unavailable on Windows; guard not verified."
+    : "PowerShell verifier could not start; guard not verified.");
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), "outside accepted; ignored checkout rejected");
 });

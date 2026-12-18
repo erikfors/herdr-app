@@ -1,3 +1,5 @@
+import { hasConnectionPreset } from "./profile-helpers.js";
+
 export const unavailableConnections = (status = "unsupported") => Object.fromEntries(
   ["mcp", "plugins"].map(category => [category, { status, source: null, scope: "inherited", revision: null, entries: [] }]));
 
@@ -38,8 +40,7 @@ export async function prepareConnections(host, target, runtime, capabilities, in
     return fail("unsupported", "Plugins have no proven isolated launch switch.");
   const anyMcp = intent.mcp.enabled.length || intent.mcp.disabled.length || intent.builtins !== null;
   if (!anyMcp) return { ok: true, argv: [], intent, provenance: {} };
-  if (runtime.argv.slice(1).some(arg => ["--enable-mcp-server", "--disable-mcp-server", "--disable-builtin-mcps",
-    "--additional-mcp-config", "--plugin-dir", "--config-dir"].some(flag => arg === flag || arg.startsWith(flag + "="))))
+  if (hasConnectionPreset(runtime.argv))
     return fail("preset-conflict", "Preset already configures connections.", "Use inherited connections or edit the preset elsewhere.");
   const current = await describeConnections(host, target, runtime);
   if (!["ready", "empty"].includes(current.mcp.status))

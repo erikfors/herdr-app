@@ -56,6 +56,10 @@ flags/config/plugin-directory presets require inheritance, not guessed merging.
 `--additional-mcp-config` **augments** configuration: it is never generated as
 an allowlist or used to implement selection. Broader config-directory presets
 remain unchanged/unsupported for metadata customization.
+For `--config-dir <value>` and `--config-dir=<value>`, model customization
+is also unsupported: the catalog transport does not represent that alternate
+account configuration. Inherited models, unchanged native presets and
+help-proven default Autopilot remain available; no other runtime home is read.
 
 Installed listing does not expose a managed-policy verdict. Actual rows retain
 `restriction:"unknown"`. Installed Copilot 1.0.124 help explicitly documents
@@ -89,6 +93,9 @@ exist on the target. Missing Node or an unsupported wrapper leaves unchanged
 installed-preset launching available, with explicit customization unsupported.
 Custom `.cmd`/`.ps1` wrappers are never assumed equivalent to a neighboring
 Copilot executable. Linux musl/native package availability is unverified.
+Explicit relative executables resolve against the captured launch folder;
+a missing explicit executable stays unavailable instead of falling back to
+PATH. Bare `copilot` commands retain PATH lookup.
 No runtime home/environment replacement, credential reading or settings edit.
 All target executions retain the captured machine and effective folder.
 
@@ -120,6 +127,14 @@ machine/workspace/source-tab/folder/preset/argv keys. Every reuse first checks
 the resolved native path and file fingerprint on that target. Catalog reads
 require that inspected identity and do not repeat help/version. Preparation
 without an explicit model never refreshes the account catalog.
+
+The profile modules and `profile-helpers.js` use same-directory ES imports
+and no development dependencies. Node's `scripts\launch-profile-payload.js`
+loads that graph directly for the manual persistence proof. For native import
+checking, stage the Conversations mod's complete `*.js` module set in one
+owned directory, then replace only its `main.js` with
+`scripts\profile-native-check\main.js`. The native loader confines imports
+to that directory; a partial copy or cross-directory import is not equivalent.
 
 An authorized local metadata read of the shipped helper returned 23 catalog
 entries, 21 with advertised reasoning arrays. Only success/count/readiness was
@@ -366,6 +381,12 @@ local guard is installed, also pass `-StorePathGuard <absolute-script>`; this
 machine's verification invokes Brain's `Assert-StorePath.ps1`. The portable guard
 is checked in; no other developer needs a personal Brain path. The profile must
 be owned, fictional, fresh and outside every Git worktree. No GUI is opened.
+
+The normal script suite executes only the actual guard function, not the native
+restart proof. Windows verification requires PowerShell 7 (`pwsh`). On other
+hosts, missing `pwsh` explicitly skips this check: the guard is not verified
+there and its proof remains pending. An available but failing verifier fails
+the test rather than claiming a guard pass.
 
 No shipped-schema migration is introduced. Unpublished whole-profile records
 and other keys remain untouched. Before a future migration, back up only feature

@@ -104,10 +104,13 @@ bookkeeping. Within the draft, agent launch requires the adapter rather than
 guessing argv, defaults, provenance or runtime settings. The existing v0 lifecycle
 fixtures prove controller behavior only, not the revised profile contract.
 
-The reviewed producer source at `c4c40d0cda434b546d2d7e1691547a0ee1b0512d`
+The merged producer source at `1ddc7cd21f58038b618455e64cb0c922ebc38de8`
 is imported without connecting dispatch. It supplies all five profile operations,
 independent model/connection memory and stable source-pane capture; the historical
 global-focus capture and missing #33/#34 implementation gates are resolved.
+Its reviewed repair includes `profile-helpers.js`; keep the complete same-directory
+JavaScript graph when staging fixtures. Relative-executable and alternate-config
+catalog behavior follow `docs/launch-profiles.md`, not a consumer-side resolver.
 Actual binding still needs an agreed inherited-versus-explicit native folder
 policy: prepared `native.folder` is currently explicit, which disables native
 follow/home fallback for inherited directories. The consumer must neither discard
