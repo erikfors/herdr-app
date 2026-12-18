@@ -68,4 +68,3 @@ test("prepare rejects stale targets, runtime changes and conflicting preset flag
     draft: { ...changed.value.draft, autopilot: null }, attemptId: "c", order: 3 })).value.argv,
   ["copilot", "--mode=plan"]);
 });
-
