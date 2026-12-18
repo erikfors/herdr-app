@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createLaunchProfileService } from "../defaults/mods/erik-conversations/launch-profiles.js";
 import { createLaunchProfileHost } from "../defaults/mods/erik-conversations/launch-profile-host.js";
+import { metadataFixture } from "./launch-profile-metadata-fixture.js";
 
 const target = { machine: "fictional", workspace: "work", sourceTab: "chat", preset: "copilot",
   folder: "C:\\Fictional work\\O'Brien;$(literal)" };
@@ -15,6 +16,21 @@ const host = overrides => ({
   readRuntime: async () => structuredClone(runtime),
   readCatalog: async () => structuredClone(catalog),
   ...overrides,
+});
+
+test("prepare compares revision values independently of host property order", async () => {
+  let reordered = false, preference = 0;
+  const service = createLaunchProfileService(host({ readState: async () => ({
+    rememberModel: true,
+    revisions: reordered ? { connectionPreference: preference, modelDefaults: 0 } :
+      { modelDefaults: 0, connectionPreference: preference },
+  }) }));
+  const { value: description } = await service.describeLaunchProfile(target);
+  reordered = true;
+  const request = { description, draft: description.draft, attemptId: "ordered-revisions", order: 1 };
+  assert.equal((await service.prepareProfileLaunch(request)).ok, true);
+  preference = 1;
+  assert.equal((await service.prepareProfileLaunch(request)).code, "stale-state");
 });
 
 test("Bob defaults to inherited model and default-on mode without changing the preset", async () => {
@@ -209,6 +225,65 @@ test("Terminal preparation omits argv and keeps the workspace path owner", async
   assert.deepEqual(prepared.native, { space: "work", folder: "/owned" });
 });
 
+test("captured source cwd survives visible focus changes but not source changes or removal", async () => {
+  const allPanes = [
+    { pane: "source-a", tab: "chat-a", focused: true, cwd: "/source-a" },
+    { pane: "split-a", tab: "chat-a", focused: false, cwd: "/split-a" },
+    { pane: "source-b", tab: "chat-b", focused: false, cwd: "/source-b" },
+  ];
+  const service = createLaunchProfileService(createLaunchProfileHost({
+    spaces: () => [{ id: "work-a", machine: null, folder: "/workspace-a",
+      tabs: [{ id: "chat-a", active: true }] },
+    { id: "work-b", machine: null, folder: "/workspace-b", tabs: [{ id: "chat-b", active: true }] }],
+    machines: () => [{ name: null, layout: "ready" }],
+    panes: () => allPanes,
+    workspaceLaunchFolder: () => ({}),
+  }));
+  const { value: description } = await service.describeLaunchProfile({
+    machine: null, workspace: "work-a", preset: "shell",
+  });
+  assert.equal(description.target.folder, "/source-a");
+  allPanes[0].focused = false;
+  allPanes[2].focused = true;
+  const request = { description, draft: description.draft, attemptId: "focus-independent", order: 1 };
+  const prepared = await service.prepareProfileLaunch(request);
+  assert.equal(prepared.ok, true);
+  assert.deepEqual(prepared.value.native, { space: "work-a", folder: "/source-a" });
+  allPanes[0].cwd = "/changed-source-a";
+  assert.equal((await service.prepareProfileLaunch(request)).code, "stale-target");
+  allPanes[0].cwd = "/source-a";
+  allPanes.shift();
+  assert.equal((await service.prepareProfileLaunch(request)).ok, false);
+});
+
+test("unfocused descriptions use verified source panes and reject ambiguous fallback directories", async () => {
+  const allPanes = [
+    { pane: "split-a", tab: "chat-a", focused: false, cwd: "/split-a" },
+    { pane: "source-a", tab: "chat-a", focused: false, cwd: "/source-a" },
+    { pane: "source-b", tab: "chat-b", focused: true, cwd: "/source-b" },
+  ];
+  const service = createLaunchProfileService(createLaunchProfileHost({
+    spaces: () => [{ id: "work-a", machine: null, folder: "/workspace-a",
+      tabs: [{ id: "chat-a", active: true }] }],
+    machines: () => [{ name: null, layout: "ready" }],
+    panes: () => allPanes,
+    workspaceLaunchFolder: () => ({}),
+  }));
+  const request = { machine: null, workspace: "work-a", sourceTab: "chat-a", preset: "shell" };
+  assert.equal((await service.describeLaunchProfile(request)).ok, false);
+  assert.equal((await service.describeLaunchProfile({ ...request, sourcePane: "source-b" })).ok, false);
+  assert.equal((await service.describeLaunchProfile({ ...request, sourcePane: null })).ok, false);
+  const { value: description } = await service.describeLaunchProfile({ ...request, sourcePane: "source-a" });
+  assert.equal(description.target.folder, "/source-a");
+  assert.deepEqual((await service.prepareProfileLaunch({
+    description, draft: description.draft, attemptId: "unfocused-source", order: 1,
+  })).value.native, { space: "work-a", folder: "/source-a" });
+  allPanes.shift();
+  const unique = await service.describeLaunchProfile(request);
+  assert.equal(unique.ok, true);
+  assert.equal(unique.value.target.folder, "/source-a");
+});
+
 test("configured command wrappers remain launchable without probing a different executable", async () => {
   let probes = 0;
   const adapter = createLaunchProfileHost({
@@ -261,3 +336,73 @@ test("inherited prepare avoids catalog refresh and reuses only identity-checked 
   identity = "replacement";
   assert.equal((await prepare(description.draft)).code, "stale-runtime");
 });
+
+for (const [platform, command] of [["win32", ".\\copilot.exe"], ["linux", "./copilot"]]) {
+  test(`explicit relative ${platform} Copilot pins the captured cwd binary for default Autopilot`, async () => {
+    const f = metadataFixture({ platform, command });
+    const described = await f.describe();
+    assert.equal(described.ok, true);
+    const description = described.value;
+    assert.equal(description.draft.autopilot, true);
+    const prepared = await f.service.prepareProfileLaunch({ description, draft: description.draft,
+      attemptId: "relative-autopilot", order: 1 });
+    assert.equal(prepared.ok, true);
+    assert.deepEqual(prepared.value.argv,
+      [f.localBinary, "--mode", "autopilot", "--no-auto-update"]);
+    assert.ok(f.launches.every(launch => launch.file === f.localBinary));
+  });
+
+  test(`missing explicit relative ${platform} Copilot never falls back to PATH`, async () => {
+    const f = metadataFixture({ platform, command, localInstalled: false });
+    const { value: description } = await f.describe();
+    const prepared = await f.service.prepareProfileLaunch({ description, draft: description.draft,
+      attemptId: "missing-relative", order: 1 });
+    assert.equal(prepared.ok, true);
+    assert.deepEqual(prepared.value.argv, [command]);
+    assert.notEqual(description.capabilities.models.status, "ready");
+    assert.equal(f.launches.length, 0);
+  });
+
+  test(`bare ${platform} Copilot retains PATH lookup rather than selecting a cwd binary`, async () => {
+    const f = metadataFixture({ platform });
+    const { value: description } = await f.describe();
+    const prepared = await f.service.prepareProfileLaunch({ description, draft: description.draft,
+      attemptId: "bare-command", order: 1 });
+    assert.equal(prepared.ok, true);
+    assert.deepEqual(prepared.value.argv,
+      [f.pathBinary, "--mode", "autopilot", "--no-auto-update"]);
+    assert.ok(f.launches.every(launch => launch.file === f.pathBinary));
+  });
+}
+
+for (const presetArgs of [["--config-dir", "fictional-alternate"], ["--config-dir=fictional-alternate"]]) {
+  const form = presetArgs.length === 2 ? "value" : "equals";
+  test(`alternate config ${form} cannot customize a model from the default account catalog`, async () => {
+    const f = metadataFixture({ presetArgs });
+    const { value: description } = await f.describe();
+    const prepared = await f.service.prepareProfileLaunch({ description,
+      draft: { ...description.draft, model: { id: "fictional-model", provider: null }, reasoning: "high" },
+      attemptId: "alternate-model", order: 1 });
+    assert.equal(prepared.ok, false, "an unrepresented account context must fail closed");
+    assert.notEqual(description.capabilities.models.status, "ready");
+    assert.deepEqual(description.capabilities.models.models, []);
+    assert.ok(f.launches.every(launch => !launch.args.includes("--headless")),
+      "do not query a different config's model catalog");
+  });
+
+  test(`alternate config ${form} keeps unchanged native preset launch available`, async () => {
+    const f = metadataFixture({ presetArgs });
+    const { value: description } = await f.describe();
+    assert.equal(description.draft.autopilot, true);
+    const defaultLaunch = await f.service.prepareProfileLaunch({ description, draft: description.draft,
+      attemptId: "alternate-autopilot", order: 1 });
+    assert.equal(defaultLaunch.ok, true);
+    assert.deepEqual(defaultLaunch.value.argv,
+      [f.pathBinary, ...presetArgs, "--mode", "autopilot", "--no-auto-update"]);
+    const prepared = await f.service.prepareProfileLaunch({ description,
+      draft: { ...description.draft, autopilot: null }, attemptId: "alternate-inherited", order: 2 });
+    assert.equal(prepared.ok, true);
+    assert.deepEqual(prepared.value.argv, f.argv);
+    assert.ok(f.launches.every(launch => !launch.args.includes("--headless")));
+  });
+}

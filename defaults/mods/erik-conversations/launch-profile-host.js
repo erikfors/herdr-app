@@ -1,5 +1,6 @@
 import { copilotMetadataScript } from "./copilot-metadata.js";
 import { safeConnectionName, unavailableConnections } from "./launch-connections.js";
+import { hasConnectionPreset, hasPresetFlag } from "./profile-helpers.js";
 
 const text = value => typeof value === "string" && value.length > 0 && value.length < 4096 &&
   !/[\x00-\x1f\x7f]/.test(value);
@@ -25,9 +26,18 @@ export function createLaunchProfileHost(host) {
       const sourceTab = request.sourceTab ?? space.tabs.find(tab => tab.active)?.id ?? null;
       if (sourceTab && !space.tabs.some(tab => tab.id === sourceTab)) throw Error("tab unavailable");
       const folder = host.workspaceLaunchFolder(space, sourceTab);
-      const focused = host.panes().find(p => p.tab === sourceTab && p.focused);
-      return { machine: space.machine ?? null, workspace: space.id, sourceTab,
-        preset: request.preset ?? "copilot", folder: folder.folder ?? focused?.cwd ?? space.folder };
+      const panes = host.panes().filter(p => p.tab === sourceTab);
+      // focused is global; recapture must follow the original pane, not today's focus.
+      const sources = request.sourcePane != null ? panes.filter(p => p.pane === request.sourcePane) :
+        request.sourcePane === null ? [] : panes.filter(p => p.focused);
+      if (request.sourcePane === undefined && sources.length === 0 && panes.length === 1)
+        sources.push(panes[0]);
+      if (sources.length > 1 || (request.sourcePane != null && sources.length !== 1) ||
+          (sources.length === 0 && panes.length > 0 && folder.folder == null))
+        throw Error("source pane unavailable or ambiguous");
+      const source = sources[0];
+      return { machine: space.machine ?? null, workspace: space.id, sourceTab, sourcePane: source?.pane ?? null,
+        preset: request.preset ?? "copilot", folder: folder.folder ?? source?.cwd ?? space.folder };
     },
     async readRuntime(target) {
       if (target.preset === "shell")
@@ -68,9 +78,7 @@ export function createLaunchProfileHost(host) {
     async readConnections(target, runtime) {
       if (runtime.source !== "copilot-help" || (!runtime.flags.mcpList && !runtime.flags.pluginList))
         return unavailableConnections();
-      if (runtime.argv.slice(1).some(arg => ["--config-dir", "--plugin-dir", "--additional-mcp-config",
-        "--enable-mcp-server", "--disable-mcp-server", "--disable-builtin-mcps"]
-        .some(flag => arg === flag || arg.startsWith(flag + "="))))
+      if (hasConnectionPreset(runtime.argv))
         return unavailableConnections();
       try {
         const result = await metadata(target, runtime.argv[0], "connections",
@@ -106,6 +114,7 @@ export function createLaunchProfileHost(host) {
     },
     async readCatalog(target, runtime) {
       if (runtime.source !== "copilot-help") return unavailable("unsupported", "knownAgents");
+      if (hasPresetFlag(runtime.argv, ["--config-dir"])) return unavailable("unsupported", "preset-config");
       const result = await metadata(target, runtime.argv[0], "catalog",
         { expectedIdentity: runtime.identity, expectedRevision: runtime.revision });
       if (result.identity !== runtime.identity || result.revision !== runtime.revision)

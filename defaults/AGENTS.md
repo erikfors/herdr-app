@@ -208,16 +208,26 @@ Launch-profile consumers use `mods/erik-conversations/profile-service.js` for
 read-only description and immutable argv preparation; dispatch remains native.
 Model metadata uses the target's installed Copilot SDK catalog protocol and
 requires Node there. Discovery failure is not an empty catalog. Autopilot is
-runtime mode, not permission bypass. This producer does not activate setup UI
-or persist choices.
+runtime mode, not permission bypass. This service activates no setup UI.
+Explicit relative Copilot executables resolve from the captured launch folder,
+without PATH fallback. Presets with `--config-dir` retain inherited models and
+Autopilot; alternate-config model customization stays unsupported.
+Explicit defaults and successful-launch remembering use the same service:
+`saveLaunchDefaults` saves only named fields, `setRememberLastSetup` means
+model/reasoning only, and `recordSuccessfulProfileLaunch` needs the exact
+prepared snapshot plus verified native creation. Connections remember
+independently. Cancel and uncertain dispatch save nothing. Feature state stays
+in local `shared.json`, including for remote targets; workspace paths remain
+owned by the workspace. Consumers read `docs/launch-profiles.md` in the source
+repository before capturing source-pane context or integrating revisions,
+correlation and read-only schema rules. Source panes stay transient; ambiguous
+unfocused split tabs require a verified source ID or workspace-owner folder.
 Connection metadata lists configured MCP/plugin names on the captured target,
 not running health. Only validated opaque-ID intent belongs in profiles.
 MCP enable/disable requests are next-launch-only and remain subject to native
 policy; unknown policy is requested-policy-unverified, not connected/healthy.
 Plugin switches remain unsupported without isolated-launch proof.
 Additional MCP configuration augments configuration, never acts as an allowlist.
-For profile consumers, connection shapes, unknown states and safety gates are in
-`docs/launch-profiles.md` in the source repository.
 Agents selects the workspace's direct tab by ID or launches it on first use.
 Pending launches are matched on workspace updates, including after reload.
 An unresolved launch or missing saved tab never triggers an automatic retry.
