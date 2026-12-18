@@ -349,6 +349,40 @@ test("model-only Remember defaults on independently of the obsolete whole-profil
   assert.equal(store.size, 0);
 });
 
+test("settings projection renders supplied model choices and compatible reasoning without writing or launching", async () => {
+  const calls = [], store = new Map(), edits = [];
+  const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, store, {
+    launchProfiles: profileFixture(),
+    settingsBinding: {
+      describe: async (_captured, draft) => {
+        edits.push(structuredClone(draft));
+        return {
+          model: { value: draft.model ?? "fictional-a", label: "Fictional A", state: "ready",
+            options: [{ id: "fictional-a", label: "Fictional A" }, { id: "fictional-b", label: "Fictional B" }] },
+          reasoning: { value: "standard", label: "Standard", state: "ready",
+            options: [{ id: "standard", label: "Standard" }] },
+          connections: { mcp: { state: "unknown", message: "Discovery unavailable" },
+            plugins: { state: "ready", items: [{ id: "p", name: "Fictional plugin", selected: true }] } },
+        };
+      },
+    },
+    knownAgents: async () => [{ key: "copilot", name: "Copilot", installed: true }],
+  });
+  ui.click("new-chat"); await ui.settle();
+  assert.ok(ui.text.includes("Model: Fictional A"));
+  ui.click("chat-model"); await ui.settle();
+  ui.click("chat-model-option-1"); await ui.settle();
+  assert.equal(edits.at(-1).model, "fictional-b");
+  assert.ok(ui.text.includes("MCPs: unknown"));
+  assert.ok(ui.text.includes("Plugins: 1 selected"));
+  assert.ok(ui.tips.some(t => t.includes("Fictional plugin")));
+  ui.click("chat-remember-model"); await ui.settle();
+  await ui.click("chat-submit"); await ui.settle();
+  assert.ok(ui.text.includes("Settings launch integration pending. No chat was started."));
+  assert.deepEqual(calls, []);
+  assert.equal(store.size, 0);
+});
+
 test("main setup keeps a connection summary with honest unavailable counts and hover names gate, not inline tools", async () => {
   const calls = [], remembered = [], store = new Map();
   const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, store, {
@@ -1018,7 +1052,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     ...overrides,
   };
   if (mod === "erik-conversations") {
-    for (const file of ["workspace-actions.js", "chat-launcher.js"]) {
+    for (const file of ["workspace-actions.js", "chat-settings.js", "chat-launcher.js"]) {
       const module = read(`mods/erik-conversations/${file}`);
       const names = [...module.matchAll(/^export (?:async )?(?:const|function|class) (\w+)/gm)].map(m => m[1]);
       const src = module.replace(/^import .*;$/gm, "").replace(/^export /gm, "") + `\nreturn { ${names.join(", ")} };`;
@@ -1026,6 +1060,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     }
     if (overrides.launchProfiles) host.configureChatLauncher(overrides.launchProfiles, {
       openAdvancedSettings: overrides.openAdvancedSettings,
+      settingsBinding: overrides.settingsBinding,
     });
   }
   const src = transform(read(`mods/${mod}/main.js`)).replace(/^import .*;$/gm, "").replace("export default class", "return class");
