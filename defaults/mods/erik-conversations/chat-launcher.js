@@ -333,6 +333,10 @@ export class ChatLauncher {
           if (prepared.snapshot?.version !== 1 || prepared.native?.space !== this.context.workspaceId ||
               !Array.isArray(prepared.argv) || !prepared.argv.every(arg => typeof arg === "string"))
             throw new Error("Profile adapter returned an invalid prepared launch.");
+          const capturedFolder = "folder" in this.captured.folder
+            ? this.captured.folder.folder : this.captured.inheritedFolder;
+          if (prepared.native.folder !== capturedFolder)
+            throw new Error("Launch folder changed. Reopen New chat; no chat was started.");
         } else if (key !== "shell") {
           if (!this.choices.some(agent => agent.key === key && agent.installed))
             throw new Error("Selected agent is not installed on the target machine.");

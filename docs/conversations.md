@@ -94,7 +94,7 @@ inheritance remains internal and existing path management stays outside setup.
 Cancel before dispatch creates nothing. A launch targets
 the original workspace even after focus moves; it does not select over newer focus.
 An unresolved dispatch is not retried automatically, including after reload.
-Unnamed chats return to the neutral native label unless the separately gated
+Unnamed chats return to the neutral chat label unless the separately gated
 display-title policy below is explicitly composed.
 
 `native-chat-launch.js` connects the shared profile service and UI binding at
@@ -111,7 +111,8 @@ catalog behavior follow `docs/launch-profiles.md`, not a consumer-side resolver.
 The native consumer retains its captured folder policy: explicit workspace/chat
 folders are validated and passed; inherited folders stay omitted after a drift
 check, preserving native follow/home fallback. Preparation still verifies the
-original source context. Correlation names remain immutable native names;
+original source context; a prepared/captured folder mismatch requires reopening
+setup, including after a discovery refresh. Correlation names remain immutable native names;
 additive `erik-conversations.chat-name.v1.*` records supply requested/neutral
 display labels, with native manual names taking precedence. This avoids a queued
 cleanup rename racing a manual rename. Remembrance requires the original prepared

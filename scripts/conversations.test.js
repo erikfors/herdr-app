@@ -878,6 +878,40 @@ test("native setup launches the prepared chat once and remembers only after term
   assert.equal(calls.filter(call => Array.isArray(call) && call[0] === "tab.new").length, 1);
 });
 
+test("native setup rejects refreshed explicit-folder drift and dispatches matching captured folders", async () => {
+  for (const scope of ["workspace", "chat"]) {
+    for (const changed of [false, true]) {
+      const f = canonicalProfileFixture(), bridge = createChatProfileBinding(f.service), calls = [];
+      const space = { id: "s", active: true, machine: null, folder: "/native",
+        tabs: [{ id: "source", active: true }] };
+      let folder = "/original";
+      const captureTarget = f.host.captureTarget;
+      f.host.captureTarget = request => ({ ...captureTarget(request), folder });
+      const saveFolder = value => scope === "workspace"
+        ? f.store.set(workspaceKey(space), { root: value })
+        : f.store.set(chatFolderKey(space, "source"), value);
+      saveFolder(folder);
+      const ui = mount(null, [space], calls, f.store, {
+        launchProfiles: bridge, settingsBinding: bridge, nativeDispatch: true,
+        knownAgents: async () => [{ key: "copilot", installed: true, run: ["fictional-copilot"] }],
+      });
+      ui.click("new-chat"); await ui.settle();
+      if (changed) { folder = "/changed"; saveFolder(folder); }
+      ui.click("chat-model"); await ui.settle();
+      ui.click("chat-model-option-1"); await ui.settle();
+      await ui.click("chat-submit"); await ui.settle();
+      assert.equal(f.prepared.length, 1, "the refreshed profile itself is valid");
+      assert.equal(f.prepared[0].native.folder, folder);
+      const launches = calls.filter(call => Array.isArray(call) && call[0] === "tab.new");
+      assert.equal(launches.length, changed ? 0 : 1, `${scope} folder drift must not dispatch`);
+      if (changed) {
+        assert.ok(ui.text.includes("Launch folder changed. Reopen New chat; no chat was started."));
+        assert.equal(f.writes, 0);
+      } else assert.equal(launches[0][1].folder, "/original");
+    }
+  }
+});
+
 test("production startup connects New chat setup and Terminal preserves the source and newer focus", async () => {
   const f = canonicalProfileFixture(), calls = [], livePanes = [], liveTerminals = [];
   const space = { id: "s", active: true, machine: null, folder: "/fictional-transient", tabs: [] };
