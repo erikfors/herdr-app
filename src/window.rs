@@ -7255,10 +7255,21 @@ mod tests {
         assert_eq!(restored.terminal_menu.as_deref(), Some("personal-menu"));
     }
 
+    fn validate_chat_menu_fixture_home(home: &std::path::Path) {
+        assert!(home.is_absolute(), "the fictional app home must be absolute");
+        assert!(home.file_name().unwrap().to_str().unwrap().starts_with("herdr-menu-26-fictional-"));
+        assert!(!home.exists(), "never reuse an existing app home");
+        let parent = home.parent().unwrap().canonicalize().unwrap();
+        let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).canonicalize().unwrap();
+        assert!(!parent.starts_with(&checkout), "the app home must be outside the checkout");
+        assert!(parent.ancestors().all(|p| !p.join(".git").exists()), "the app home must be outside Git");
+    }
+
     #[test]
     fn conversations_menu_preserves_native_pointer_and_focus() {
-        let home = std::env::current_dir().unwrap().join(format!(".proof-chat-menu-{}", std::process::id()));
-        assert!(!home.exists());
+        let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).canonicalize().unwrap();
+        let home = checkout.parent().unwrap().join(format!("herdr-menu-26-fictional-{}", std::process::id()));
+        validate_chat_menu_fixture_home(&home);
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "window::tests::chat_menu_native", "--nocapture", "--test-threads=1"])
             .env("HERDR_APP_HOME", &home)
@@ -7274,6 +7285,7 @@ mod tests {
     fn chat_menu_native(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
         if !running_alone("chat_menu_native") { return; }
+        validate_chat_menu_fixture_home(&crate::mods::app_dir());
         let folder = crate::mods::mods_dir().join("chat-native");
         std::fs::create_dir_all(&folder).unwrap();
         for name in ["workspace-actions.js", "chat-menu.js"] {
