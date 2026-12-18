@@ -97,7 +97,7 @@ export class ChatTreePanel {
       .when(this.action === "force", el => el.child(div().child(
         "Force stop ends programs. Terminal panes or the chat may disappear. There is no retained transcript guarantee.")))
       .children(this.roots.map(root => div().id(`tree-root-${root}`).cursor_pointer()
-        .on_click(() => { if (!this.closed && !this.started) { this.root = root; cx.notify(); } })
+        .on_click((_, cx) => { if (!this.closed && !this.started) { this.root = root; cx.notify(); } })
         .child(root)))
       .when(Boolean(this.root), el => el.child(div().child(
         `${this.root}: ${this.counts?.get(this.root) ?? "unknown"} observed members in the recursive scope.`)))
@@ -109,7 +109,7 @@ export class ChatTreePanel {
         .child(div().id("tree-cancel").cursor_pointer().on_click(() => {
           if (!this.started || this.result) closeOverlay(this.options.overlay);
         }).child(this.started && !this.result ? "Controlling…" : "Cancel"))
-        .child(div().id("tree-execute").on_click(() => this.execute(cx))
+        .child(div().id("tree-execute").on_click((_, cx) => this.execute(cx))
           .child(this.result ? "Tree result above" : this.started ? "Controlling observed tree…" : this.action === "close" ? "Confirm close whole tab"
             : this.action === "force" ? "Confirm force stop" : "Stop selected tree")));
   }

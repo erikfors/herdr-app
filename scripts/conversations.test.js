@@ -2862,6 +2862,7 @@ test("runtime title: rows and folded summaries share native manual precedence an
   f.ui.click("new-group");
   f.open(f.calls.pop().props).submit("Fictional group");
   f.open().right("chat-new");
+  f.open(f.calls.pop().props).click("chat-action-edit");
   f.open(f.calls.pop().props).click("target-0");
   f.open().click("fold-0");
   assert.ok(f.open().text.includes("Fictional grouped intent"));

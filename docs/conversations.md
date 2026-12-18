@@ -118,6 +118,11 @@ that prepared argument without agreement nor turn inheritance into a pinned path
 Queued correlation-name cleanup also needs a safe consumer resolution: checking a
 snapshot name before enqueueing `tab.rename` is not atomic with a manual rename.
 No new resolver, core API, permission bypass or partial production binding is added.
+The combined menu/setup source retains this gate: the setup binding's
+owner-scoped preparation is not a public captured-chat intent handoff.
+The menu's MCP draft therefore remains validation-only and is discarded on
+close, even after successful validation. It is never queued for the chat's
+next launch or copied into the setup editor or another store.
 The conditional native-input proposal is on
 [#15](https://github.com/erikfors/herdr-app/issues/15#issuecomment-7828718984);
 it has no maintainer approval yet and is separate from the shared validation freeze.
