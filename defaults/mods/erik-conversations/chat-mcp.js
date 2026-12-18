@@ -16,10 +16,12 @@ export function captureChatProfile(target) {
   if (!native && (keys.length !== 1 || bound.length !== 1)) return null;
   const rows = terminals();
   if (!current.length || current.length !== target.terminals.length
+      || new Set(target.terminals).size !== target.terminals.length
       || current.some(p => !target.terminals.includes(p.terminal))
       || target.terminals.some(address => {
-        const row = rows.find(t => (t.address ?? t.terminal) === address);
-        return !Number.isFinite(row?.created_ms) || target.created?.[address] !== row.created_ms;
+        const matches = rows.filter(t => (t.address ?? t.terminal) === address);
+        return matches.length !== 1 || !Number.isFinite(matches[0].created_ms)
+          || target.created?.[address] !== matches[0].created_ms;
       })) return null;
   return { preset: native ?? bound[0], keys, bound };
 }
