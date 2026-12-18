@@ -48,7 +48,13 @@ export function reconcileChatTitles() {
     if (!ready(space)) continue;
     for (const tab of space.tabs) {
       const key = titleKey(space, tab), receipt = shared(key), source = origin(space, tab);
-      if (receipt?.schemaVersion !== 1 || receipt.manual || receipt.title || !source ||
+      if (receipt?.schemaVersion !== 1 || receipt.manual) continue;
+      if (tab.named && tab.name !== receipt.token) {
+        setShared(key, { ...receipt, manual: true });
+        observations.delete(key);
+        continue;
+      }
+      if (receipt.title || !source ||
           source.pane !== receipt.pane || source.terminal !== receipt.terminal || source.pid !== receipt.pid) continue;
       const previous = observations.get(key);
       observations.set(key, source.title);

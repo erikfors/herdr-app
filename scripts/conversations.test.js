@@ -1010,6 +1010,50 @@ test("runtime title: an enrolled Copilot chat displays only its first subsequent
   assert.equal(calls.filter(([cmd]) => cmd === "tab.rename").length, 1, "only launcher token cleanup");
 });
 
+async function titleFixture(options = {}) {
+  const calls = [], store = options.store ?? new Map();
+  const space = { id: "s", machine: null, active: true, tabs: [] };
+  const pane = { pane: "p", tab: "new", terminal: "t", title: "Copilot", program: { key: "copilot" } };
+  const terminal = { address: "t", state: "live", pid: 41, argv: ["copilot"], title: "Copilot", program: { key: "copilot" } };
+  const agent = { address: "t", pane: "p", tab: "new", space: "s", title: "Copilot", program: { key: "copilot" } };
+  const host = {
+    launchProfiles: profileFixture(), chatTitles: true,
+    knownAgents: async () => [{ key: "copilot", installed: true }],
+    panes: () => space.tabs.length ? [pane] : [], terminals: () => [terminal], agents: () => [agent],
+    ...options.host,
+  };
+  const open = props => mount(props, [space], calls, store, host);
+  const ui = open();
+  ui.click("new-chat"); await ui.settle();
+  if (options.title) ui.input(0, options.title);
+  await ui.click("chat-submit"); await ui.settle();
+  const tab = { id: "new", named: true, name: calls[0][1].name, index: 1, panes: 1 };
+  space.tabs.push(tab);
+  options.beforeBind?.({ pane, terminal, agent, tab, space });
+  await ui.settle(); await ui.settle();
+  tab.named = !!options.title; tab.name = options.title ?? "";
+  await ui.settle();
+  return { ui, open, space, tab, pane, terminal, agent, calls, store, host,
+    title(value) { pane.title = terminal.title = agent.title = value; } };
+}
+
+test("runtime title: native manual ownership wins even at the cached text and is never reclaimed", async () => {
+  const f = await titleFixture();
+  f.title("Fictional intent"); await f.ui.settle();
+  f.tab.named = true; f.tab.name = "Fictional intent";
+  f.title("Queued new intent"); await f.ui.settle();
+  assert.ok(f.ui.text.includes("Fictional intent"));
+  f.tab.named = false; f.tab.name = "";
+  await f.ui.settle();
+  assert.ok(f.ui.text.includes("Chat 1"), "clearing a manual name must not restore automatic ownership");
+  assert.ok(!f.open().text.includes("Fictional intent"));
+  const named = await titleFixture({ title: "Copilot" });
+  named.title("Unrequested automatic title"); await named.ui.settle();
+  assert.ok(named.ui.text.includes("Copilot"));
+  assert.ok(!named.ui.text.includes("Unrequested automatic title"));
+  assert.equal(named.calls.filter(([cmd]) => cmd === "tab.rename").length, 1);
+});
+
 function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "erik-conversations", transform = source => source) {
   const events = new Map();
   const text = [], tips = [], inputs = [];
