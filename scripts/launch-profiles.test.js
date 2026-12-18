@@ -29,3 +29,21 @@ test("Bob defaults to inherited model and default-on mode without changing the p
   assert.equal(prepared.value.snapshot.attemptId, "attempt-1");
   assert.ok(Object.isFrozen(prepared.value.snapshot.target));
 });
+
+test("explicit model and effort are validated against the complete refreshed catalog", async () => {
+  const many = structuredClone(catalog);
+  many.models.push({ id: "fictional-b; $(literal) 'quoted'", label: "Fictional B", provider: "other",
+    efforts: ["max"], available: true });
+  let current = many;
+  const service = createLaunchProfileService(host({ readCatalog: async () => current }));
+  const { value: description } = await service.describeLaunchProfile(target);
+  assert.deepEqual(description.capabilities.models.models.map(m => m.label), ["Fictional A", "Fictional B"]);
+  const prepare = draft => service.prepareProfileLaunch({ description, draft, attemptId: "a", order: 2 });
+  const chosen = { model: { id: many.models[1].id, provider: "other" }, reasoning: "max", autopilot: false };
+  assert.deepEqual((await prepare(chosen)).value.argv,
+    ["copilot", "--model", many.models[1].id, "--reasoning-effort", "max", "--mode", "interactive"]);
+  assert.equal((await prepare({ ...chosen, reasoning: "high" })).code, "incompatible");
+  assert.equal((await prepare({ ...chosen, model: null })).code, "model-required");
+  current = { ...many, models: [many.models[0]] };
+  assert.equal((await prepare(chosen)).code, "model-unavailable");
+});
