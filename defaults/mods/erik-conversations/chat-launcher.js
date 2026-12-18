@@ -71,7 +71,8 @@ export class ChatLauncher {
   constructor(space, cx) {
     this.context = { machine: space.machine ?? null, workspaceId: space.id };
     this.source = space.tabs.find(t => t.active)?.id ?? null;
-    this.sourceFocus = focused();
+    const focus = focused();
+    this.sourceFocus = focus && { ...focus };
     this.workspaceName = space.name ?? space.id;
     this.adapter = profileAdapter;
     const resolved = workspaceLaunchFolder(space, this.source);
@@ -125,6 +126,26 @@ export class ChatLauncher {
     if (this.source && !space.tabs.some(t => t.id === this.source))
       throw new Error("Source chat no longer exists. Reopen New chat from the intended workspace.");
     return space;
+  }
+
+  chooseAgent(key, cx) {
+    if (this.closed || this.state !== "editing") return;
+    this.agentKey = key;
+    this.error = null;
+    if (key === "shell" || !this.adapter) { cx.notify(); return; }
+    this.description = null;
+    this.state = "loading";
+    return cx.spawn(async cx => {
+      try {
+        this.choices = await knownAgents({ on: this.context.machine });
+        const result = await this.adapter.describeLaunchProfile(this.context, { agentKey: key });
+        if (!result.ok) throw new Error(result.errors.map(e => e.message).join("\n"));
+        if (result.value.effective.agentKey !== key) throw new Error("Profile adapter changed the selected agent. Review setup again.");
+        this.description = result.value;
+      } catch (error) { this.error = String(error.message ?? error); }
+      this.state = "editing";
+      if (!this.closed) cx.notify();
+    });
   }
 
   submit(cx) {
@@ -205,9 +226,10 @@ export class ChatLauncher {
       }));
     if (this.expanded) {
       form.child("Folder for this chat").child(Input.new(this.path).id("chat-folder").h(32));
-      for (const agent of this.choices) form.child(button(agent.key, `${agent.name ?? agent.key}${agent.installed ? "" : " (unavailable)"}`,
-        () => { this.agentKey = agent.key; cx.notify(); }));
-      form.child(button("shell", "Terminal", () => { this.agentKey = "shell"; cx.notify(); }));
+      for (const agent of this.choices) form.child(button(agent.key, `${agent.name ??
+        ({ copilot: "Bob / Copilot", hermes: "Clanker / Hermes" }[agent.key] ?? agent.key)}${agent.installed ? "" : " (unavailable)"}`,
+        () => this.chooseAgent(agent.key, cx)));
+      form.child(button("shell", "Terminal", () => this.chooseAgent("shell", cx)));
     }
     if (!this.adapter) form.child("Profile integration pending. Agent launch unavailable.");
     if (this.error) form.child(this.error);
