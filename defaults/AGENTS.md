@@ -210,7 +210,15 @@ An unresolved launch or missing saved tab never triggers an automatic retry.
 Saved chat means no matching live program is confirmed. Start fresh requires
 confirmation and opens a separate session without closing the old tab.
 Direct chats stay in their agent Tab. Add agent shortcut pins an installed preset, not a new profile.
-Right-click a chat with a child count to expand or fold its live children.
+Right-click any chat to open a pointer-anchored menu without selecting it.
+Rename uses the captured chat's native rename dialog; Edit chat keeps the
+existing group and path actions. Keyboard arrows skip unavailable actions;
+Enter or Space activates, Escape or clicking outside cancels. Deleted chats
+and disconnected machines show why an action is unavailable, never redirect
+it to the selected chat.
+Click the disclosure arrow to the left of the live child count, or the count
+itself, to expand or fold children without selecting the parent. Chats with
+no children have no disclosure control.
 Select an indented child terminal beneath a chat to peek at it
 or focus its existing pane. Only core-reported parent links are shown.
 Hidden children use `herdr.seen` when available, otherwise the last turn

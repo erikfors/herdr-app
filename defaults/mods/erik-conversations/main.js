@@ -2,6 +2,7 @@ import { View, div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { props, spaces, panes, machines, agents, terminals, theme, run, notify, shared, setShared, openOverlay, closeOverlay, knownAgents } from "herdr";
 import { WorkspacePanel, workspaceHidden, workspaceRoot, workspaceLaunchFolder, reconcileWorkspaceLaunches, openWorkspacePanel, setWorkspaceHidden } from "./workspace-actions.js";
+import { ChatMenu, openChatMenu } from "./chat-menu.js";
 
 const workspaceMod = { mod: "erik-conversations" };
 const colors = () => /** @type {Record<string, `#${string}`>} */ (theme());
@@ -277,16 +278,21 @@ function chat(space, tab, report, connection, expanded) {
     .rounded(9).bg(wash).border_1().border_color(tab.active ? t.foreground : t.border)
     .cursor_pointer().hover(s => s.border_color(t.accent)).tooltip(title)
     .on_click(e => e.modifiers?.shift ? edit() : run("tab.select", { id: tab.id }))
-    .on_mouse_down("right", (_, cx) => {
-      if (!helpers.length) return edit();
-      if (!expanded.delete(tab.id)) expanded.add(tab.id);
-      cx.notify();
+    .on_mouse_down("right", (e, cx) => {
+      cx.stop_propagation();
+      openChatMenu(workspaceMod.mod, space, tab, e.position);
     })
     .when(state !== "idle", el => el.child(signal(state)))
     .child(v_flex().flex_1().min_w(0).gap(4)
       .child(div().truncate().text_size(14).font_semibold().child(title))
-      .when(helpers.length > 0, el => el.child(h_flex().gap(5).text_size(12)
-        .tooltip("Subagents").child("\u21b3").child(String(helpers.length)))));
+      .when(helpers.length > 0, el => el.child(h_flex().id(`children-${tab.id}`).gap(5).text_size(12)
+        .cursor_pointer().tooltip(expanded.has(tab.id) ? "Hide child agents" : "Show child agents")
+        .on_click((_, cx) => {
+          cx.stop_propagation();
+          if (!expanded.delete(tab.id)) expanded.add(tab.id);
+          cx.notify();
+        })
+        .child(expanded.has(tab.id) ? "\u25be" : "\u25b8").child(String(helpers.length)))));
   if (!helpers.length || !expanded.has(tab.id)) return row;
   return v_flex().flex_none().gap(3).child(row)
     .children(helpers.map(({ child, depth, status, hasPane }) => {
@@ -306,6 +312,10 @@ export default class Conversations extends View {
   init(_props, cx) {
     this.expanded = new Set();
     const p = props();
+    if (p?.chatMenu) {
+      this.chatMenu = new ChatMenu(p, cx, workspaceMod.mod);
+      return;
+    }
     if (p?.workspaceAction) {
       this.workspacePanel = new WorkspacePanel(p, cx, workspaceMod.mod);
       return;
@@ -317,7 +327,7 @@ export default class Conversations extends View {
     }
   }
 
-  close() { this.workspacePanel?.close(); }
+  close() { this.workspacePanel?.close(); this.chatMenu?.close(); }
 
   availableShortcuts(space, cx) {
     return cx.spawn(async cx => {
@@ -429,6 +439,7 @@ export default class Conversations extends View {
   }
 
   render(cx) {
+    if (this.chatMenu) return this.chatMenu.render(cx);
     if (this.workspacePanel) return this.workspacePanel.render(cx);
     reconcileWorkspaceLaunches();
     const t = colors(), all = spaces(), p = props();
