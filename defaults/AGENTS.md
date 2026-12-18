@@ -212,10 +212,13 @@ rather than retargeting it. See `docs/conversations.md` in the source checkout f
 the draft setup and its integration/verification gates.
 The draft is title-first with read-only agent/project context and no folder controls.
 Remember model includes its dependent reasoning only; connections remember
-independently through the profile engine. Actual model/reasoning options, connection
-counts/names and the separate Advanced settings editor remain visibly gated pending
-the revised contracts. Autopilot belongs only in Advanced and needs a supported
-engine seam; this draft adds no permission-bypass flags or global writes.
+independently through the profile engine. A source-only UI projection renders
+supplied model/reasoning choices and connection counts/names, with names also
+available on keyboard focus. Its separate Advanced dialog edits the draft;
+Apply is temporary, Cancel discards edits, and an explicit project-default save
+uses the binding's selected fields. Model fields are opt-in for that save.
+Production mapping, launch and persistence remain gated on the profile service.
+Autopilot belongs only in Advanced and needs a supported engine seam.
 Agents selects the workspace's direct tab by ID or launches it on first use.
 Pending launches are matched on workspace updates, including after reload.
 An unresolved launch or missing saved tab never triggers an automatic retry.

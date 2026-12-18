@@ -103,30 +103,38 @@ bookkeeping. Within the draft, agent launch requires the adapter rather than
 guessing argv, defaults, provenance or runtime settings. The existing v0 lifecycle
 fixtures prove controller behavior only, not the revised profile contract.
 
-The main model/reasoning row is visibly unavailable until the finalized adapter
-provides **all actual account models and supported dependent reasoning options**.
-There is no illustrative catalog or pretend picker. **Remember model** starts On,
-applies only to the model and its dependent reasoning, and is staged in memory.
-Its Off intent currently blocks fixture submission rather than guessing new adapter
-fields. Connections remember independently by default through the profile engine,
-not through this checkbox; revised persistence/merge behavior remains an engine gate.
-The main MCP/plugin summary reserves counts and hover names, but honestly shows
-them unavailable until its exact contract exists; there is no inline tools expander.
+The source-only `settingsBinding` option on `configureChatLauncher` supplies a
+UI projection, not a second profile contract. `describe(captured, edits)` returns
+presentation fields (`value`, `label`, `state`, `options`), connection categories
+(`state`, `items`, `message`) and visible warnings. Each connection item describes
+its selected intent, source, status, editability and restriction message.
+`saveProjectDefaults(captured, edits, fields)` handles an explicit save and returns
+the agreed success/error envelope. **No production mapping is installed.** The
+projection never discovers models, builds argv or writes profile state itself.
+Its configured renderer blocks launch until the revised producer is integrated.
+The older v0 lifecycle fixture path remains separate.
 
-The footer **Advanced settings** requests the one separate editor through
-`configureChatLauncher(adapter, { openAdvancedSettings })`. This UI-owned hook receives
-the captured `{ machine, workspaceId }`; without it, the pane reports unavailable
-and opens nothing. It is not a second editor implementation. The actual editor,
-editable agent/project, explicit project-default saves and connection management
-belong to ticket 23. Autopilot is default-On and Advanced-only in the requirements;
-its supported runtime semantics also remain engine/23 gates. This draft adds no
-Autopilot flags, permission bypasses or global writes. Profile remembrance runs only
-after a positively correlated native creation; failure never starts another chat.
-Direct agent shortcuts remain separate and unchanged.
+The compact title-first renderer uses current theme tokens and supplied model/
+reasoning options. **Remember model** stages model/reasoning intent only.
+MCP/plugin summaries count selected intent, not live health; unknown discovery
+stays unknown. Names are available on hover, keyboard focus and accessibility labels.
 
-The inline rendering is provisional and separable from the launcher/controller;
-the profile lane's A-left preference is tentative and has not selected a final presentation.
-Source publication does not install or activate it in a personal setup.
+`chat-settings.js` owns the one reusable separate **Advanced settings** dialog.
+Its in-memory handoff is tied to the originating draft; it is not a shared-state
+store. It edits installed agents, existing projects, supported Autopilot and
+editable connection intent. Selecting a project explicitly recaptures native
+source/folder context through the existing launcher; moving focus never does.
+Apply replaces only that chat draft. Cancel/close discards unsaved edits.
+Save project defaults explicitly identifies saved field groups; model/reasoning
+is unchecked initially. A successful save is not undone by a later Cancel.
+Actual validation, revision fences, remembered categories and durable saves remain
+the sole producer's responsibility; fixture callbacks do not prove them.
+The legacy `openAdvancedSettings` hook remains available to the old v0 fixture path.
+
+A2's structure, actual-theme styling and compact controls are accepted. Optional
+details stay hidden while discovery/restriction/error messages remain visible.
+Native visual layout, focus traversal and light/dark proof remain outstanding.
+Source publication does not install or activate this UI in a personal setup.
 Draft inheritance uses the same captured-context guard and native omission semantics
 as the legacy route. Only explicit saved workspace/chat paths undergo mandatory path validation;
 an inherited directory disappearing is left to native safe home fallback.
