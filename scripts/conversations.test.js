@@ -137,6 +137,28 @@ test("canonical bridge inherits saved Agent and Remember false without writing o
   assert.equal(f.writes, writes);
 });
 
+test("canonical controller preserves saved and staged Remember false while native dispatch stays disconnected", async () => {
+  const f = canonicalProfileFixture();
+  const description = (await f.service.describeLaunchProfile({ machine: null, workspace: "s" })).value;
+  await f.service.setRememberLastSetup({ description, rememberModel: false,
+    expectedRevisions: description.state.revisions });
+  const bridge = createChatProfileBinding(f.service), calls = [], writes = f.writes;
+  const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, f.store, {
+    launchProfiles: bridge, settingsBinding: bridge,
+    knownAgents: async () => [{ key: "copilot", installed: true }],
+  });
+  ui.click("new-chat"); await ui.settle();
+  assert.ok(ui.text.includes("☐ Remember model"));
+  assert.ok(!ui.text.some(text => /not a function|Unsupported launch-profile/.test(text)));
+  ui.click("chat-model"); await ui.settle();
+  ui.click("chat-model-option-1"); await ui.settle();
+  assert.ok(ui.text.includes("☐ Remember model"));
+  await ui.click("chat-submit"); await ui.settle();
+  assert.ok(ui.text.includes("Settings launch integration pending. No chat was started."));
+  assert.equal(f.writes, writes);
+  assert.deepEqual(calls, []);
+});
+
 test("canonical bridge prepares ordered exact RAM proof and remembers only through its creating service", async () => {
   const f = canonicalProfileFixture("bridge-orders");
   const first = createChatProfileBinding(f.service), second = createChatProfileBinding(f.service);
