@@ -209,13 +209,20 @@ Pending launches are matched on workspace updates, including after reload.
 An unresolved launch or missing saved tab never triggers an automatic retry.
 Saved chat means no matching live program is confirmed. Start fresh requires
 confirmation and opens a separate session without closing the old tab.
-Direct chats stay in their agent Tab. Add agent shortcut pins an installed preset, not a new profile.
+Add agent shortcut pins an installed preset, not a new profile.
 Right-click any chat to open a pointer-anchored menu without selecting it.
 Rename uses the captured chat's native rename dialog; Edit chat keeps the
 existing group and path actions. Keyboard arrows skip unavailable actions;
 Enter or Space activates, Escape or clicking outside cancels. Deleted chats
 and disconnected machines show why an action is unavailable, never redirect
 it to the selected chat.
+New group names and wraps the clicked existing chat, including Bob/Clanker
+shortcut chats, without launching or replacing its session. Each chat belongs
+to one user group; native tab order, history and shortcut binding stay intact.
+Grouped shortcut chats have no second automatic agent Tab. Names, membership
+and folds survive reload; Edit chat can move any chat to another group or
+Standalone. Cancelled, stale or disconnected grouping leaves sessions and
+groups unchanged.
 Mark unread is available only for a connected, authoritatively idle chat.
 Its screen-local reminder survives reload, output, runtime changes, folding,
 right-click and automatic focus/restoration. Only clicking that chat's body
