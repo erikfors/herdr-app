@@ -4,6 +4,43 @@ import { readFileSync } from "node:fs";
 
 const read = path => readFileSync(new URL("../defaults/" + path, import.meta.url), "utf8");
 
+test("MCP menu retains the clicked native preset and reports configured, not live, metadata", async () => {
+  const calls = [], store = new Map([["unrelated", { keep: true }]]);
+  const space = { id: "s", machine: null, active: true, tabs: [
+    { id: "current", active: true, name: "Bob", status: "working" },
+    { id: "target", name: "Clanker", status: "working" },
+  ] };
+  const requests = [];
+  const description = Object.freeze({ target: { workspace: "s", sourceTab: "target", preset: "copilot" },
+    runtime: { installed: true }, draft: { model: null, reasoning: null, autopilot: null, connections: null },
+    capabilities: { mcp: { status: "ready", scope: "launch", entries: [
+      { id: "fictional", name: "Fictional MCP", enabled: true, source: "user", connectivity: "unknown",
+        control: "launch-only", actions: { enable: false, disable: true } },
+    ] }, plugins: { status: "unsupported", scope: "inherited", entries: [] } } });
+  const service = { async describeLaunchProfile(request) {
+    requests.push(request); return { ok: true, value: description };
+  }, async prepareProfileLaunch() { assert.fail("No validation requested"); } };
+  const host = { panes: () => [
+    { tab: "target", terminal: "t1", program: { key: "copilot", agent: true } },
+    { tab: "current", terminal: "t9", focused: true, program: { key: "hermes", agent: true } },
+  ], terminals: () => [{ address: "t1", created_ms: 1 }], createNativeLaunchProfileService: () => service };
+  const open = options => mount(options, [space], calls, store, host);
+  open().right("chat-target");
+  const menu = open(calls.pop().props);
+  menu.click("chat-action-mcp");
+  const panel = open(calls.pop().props);
+  await panel.settle();
+  assert.deepEqual(requests, [{ machine: null, workspace: "s", sourceTab: "target", preset: "copilot" }]);
+  assert.match(panel.text.join(" "), /Configured enabled.*current.session.*unknown/i);
+  assert.match(panel.text.join(" "), /connectivity.*unknown/i);
+  assert.match(panel.text.join(" "), /live.*unavailable/i);
+  assert.match(panel.text.join(" "), /Plugins.*unavailable/i);
+  assert.match(panel.text.join(" "), /not saved.*not applied/i);
+  assert.deepEqual([...store], [["unrelated", { keep: true }]]);
+  assert.equal(space.tabs[0].active, true);
+  assert.deepEqual(calls, []);
+});
+
 test("a core-reset address reuse between menu capture and confirmation never stops the replacement", async () => {
   const roots = [{ address: "t1", parent: null, created_ms: 1 }];
   const row = { address: "t1", parent: null, created_ms: 2, state: "live", status: { state: "working" } };
