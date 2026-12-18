@@ -206,6 +206,39 @@ test("MCP capture rejects ambiguous terminal incarnations instead of selecting t
   assert.match(menu.text.join(" "), /identity unavailable/i);
 });
 
+test("MCP cancellation drops late validation results and unavailable runtimes never prepare", async () => {
+  for (const installed of [true, false]) {
+    const calls = [], store = new Map(), requests = [], space = { id: "s", machine: null, active: true,
+      tabs: [{ id: "target", status: "working" }] };
+    let finish;
+    const host = { panes: () => [{ tab: "target", terminal: "t1", program: { key: "copilot" } }],
+      terminals: () => [{ address: "t1", created_ms: 1 }], createNativeLaunchProfileService: () => ({
+        async describeLaunchProfile() { return { ok: true, value: {
+          target: { machine: null, workspace: "s", sourceTab: "target", preset: "copilot" },
+          runtime: { installed }, capabilities: { mcp: { status: "ready", scope: "launch", entries: [
+            { id: "fixture", name: "Fictional MCP", enabled: true, source: "user",
+              control: "launch-only", actions: { enable: false, disable: true } },
+          ] }, plugins: { status: "unsupported", scope: "inherited", entries: [] } },
+        } }; },
+        prepareProfileLaunch(request) { requests.push(request); return new Promise(resolve => { finish = resolve; }); },
+      }) };
+    const open = options => mount(options, [space], calls, store, host);
+    open().right("chat-target"); open(calls.pop().props).click("chat-action-mcp");
+    const panel = open(calls.pop().props);
+    await panel.settle(); panel.click("mcp-disable-fixture"); panel.click("mcp-validate");
+    if (installed) {
+      assert.equal(requests.length, 1);
+      panel.key("chat-mcp", "escape");
+      finish({ ok: true, value: {} });
+    } else assert.match(panel.text.join(" "), /runtime unavailable/i);
+    await panel.settle();
+    assert.equal(requests.length, installed ? 1 : 0);
+    assert.doesNotMatch(panel.text.join(" "), /Validated transient/);
+    assert.equal(store.size, 0);
+    assert.deepEqual(calls, []);
+  }
+});
+
 test("a core-reset address reuse between menu capture and confirmation never stops the replacement", async () => {
   const roots = [{ address: "t1", parent: null, created_ms: 1 }];
   const row = { address: "t1", parent: null, created_ms: 2, state: "live", status: { state: "working" } };

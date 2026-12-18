@@ -11,7 +11,8 @@ export function openChatMenu(mod, space, tab, at) {
     && Number.isFinite(t.created_ms)).map(t => [t.address ?? t.terminal, t.created_ms]));
   const target = { machine: space.machine ?? null, space: space.id, tab: tab.id,
     terminals: roots, ...(Object.keys(created).length ? { created } : {}) };
-  target.profile = captureChatProfile(target);
+  const profile = captureChatProfile(target);
+  if (profile) target.profile = profile;
   return openOverlay({ mod, kind: "popup", width: 236, at,
     props: { chatMenu: target } });
 }

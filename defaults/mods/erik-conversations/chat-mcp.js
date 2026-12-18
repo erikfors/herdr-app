@@ -133,6 +133,7 @@ export class ChatMcpPanel {
       .child(div().child("MCP controls"))
       .child(div().child("Current-session effective state and connectivity: unknown. Live changes unavailable; no hot-change contract."))
       .child(div().child("Future launch: transient validation only. Drafts are not saved and not applied to this chat or its next launch."))
+      .child(div().child("Click a selected request again to inherit. Validate checks this draft only; closing discards it."))
       .child(div().child("Plugins: changes unavailable; no isolated plugin switch. No installation or global configuration changes."));
     if (error) panel.child(div().child(error));
     else if (!description) panel.child(div().child("Loading configured metadata…"));

@@ -242,6 +242,8 @@ binding, never its title or current focus. Configured MCP/plugin metadata is
 not current-session effective state or connectivity: both remain unknown.
 Live changes and plugin actions are unavailable. Future-launch drafts are
 transient validation only: not saved, applied, or retained for the next launch.
+Select an available request, then Validate; click it again to inherit. Closing
+discards the draft, including validated requests, without scheduling a launch.
 Missing identity or disconnected/stale targets require reopening the menu.
 Mark unread is available only for a connected, authoritatively idle chat.
 Its screen-local reminder survives reload, output, runtime changes, folding,
