@@ -94,6 +94,15 @@ export function createLaunchProfileStore(host) {
     const { status, record } = load();
     return stateFor(record ?? empty(), target, status);
   }
+  function defaultsAfter(target, scope, fields, reset) {
+    const record = load().record ?? empty();
+    const app = copy(record.apps.find(entry => matches(entry, target))?.fields ?? {});
+    const workspace = copy(record.workspaces.find(entry => matches(entry, target, true))?.fields ?? {});
+    const layer = scope === "app" ? app : workspace;
+    for (const key of reset) delete layer[key];
+    Object.assign(layer, copy(fields));
+    return scope === "app" ? app : { ...app, ...workspace };
+  }
   function update(target, expected, operation) {
     const loaded = load();
     if (!loaded.record) return profileFailure("read-only");
@@ -169,5 +178,5 @@ export function createLaunchProfileStore(host) {
       return { status: "recorded", model, connections: "unsupported" };
     });
   }
-  return { readState, save, setRemember, recordSuccess };
+  return { readState, defaultsAfter, save, setRemember, recordSuccess };
 }

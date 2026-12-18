@@ -18,6 +18,11 @@ export function createStoredLaunchProfileService(host) {
         reset.some(key => Object.hasOwn(fields, key)) || !expectedRevisions)
       return profileFailure("invalid-request");
     const draft = { ...description.draft, model: null, reasoning: null, autopilot: null, ...fields };
+    if ([...Object.keys(fields), ...reset].some(key => ["model", "reasoning"].includes(key))) {
+      const defaults = store.defaultsAfter(description.target, scope, fields, reset);
+      draft.model = defaults.model ?? null;
+      draft.reasoning = defaults.reasoning ?? null;
+    }
     const checked = await producer.prepareProfileLaunch({ description, draft, attemptId: "validate-defaults", order: 1 });
     if (!checked.ok) return checked;
     return store.save(description.target, scope, fields, reset, expectedRevisions);
