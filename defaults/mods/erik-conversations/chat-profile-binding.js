@@ -1,10 +1,37 @@
 import { projectChatProfile } from "./chat-profile-view.js";
 
 const owns = (value, key) => Object.hasOwn(value, key);
+const lastAllocated = new Map();
+let nextAttempt = 0;
 const failure = (code, field, message, remedy = null) => ({ ok: false, code, field, message, remedy });
 const asError = result => Object.assign(new Error(
   `${result.field ? `${result.field}: ` : ""}${result.message}${result.remedy ? ` ${result.remedy}` : ""}`),
-{ code: result.code, field: result.field, remedy: result.remedy });
+{ code: result.code, field: result.field, remedy: result.remedy, result });
+
+function stagedDraft(entry, edits) {
+  const draft = { ...entry.description.draft };
+  if (owns(edits, "agent") && (edits.agent ?? "copilot") !== entry.description.target.preset)
+    throw asError(failure("stale-target", "agent", "Refresh the selected agent before continuing."));
+  if (owns(edits, "model")) {
+    if (!entry.modelIntents.has(edits.model))
+      throw asError(failure("invalid-request", "model", "Choose a supplied model or inherit runtime."));
+    draft.model = entry.modelIntents.get(edits.model);
+  }
+  for (const field of ["reasoning", "autopilot", "connections"])
+    if (owns(edits, field)) draft[field] = edits[field];
+  return draft;
+}
+
+function allocate(description) {
+  const { machine, workspace, preset } = description.target;
+  const key = JSON.stringify([machine, workspace, preset]);
+  const floor = Math.max(description.state.nextOrder, lastAllocated.get(key) ?? 0);
+  if (!Number.isSafeInteger(floor) || floor < 0 || floor >= Number.MAX_SAFE_INTEGER)
+    throw asError(failure("invalid-request", "order", "Launch order is unavailable."));
+  const order = floor + 1;
+  lastAllocated.set(key, order);
+  return { order, attemptId: `chat-${Date.now().toString(36)}-${++nextAttempt}-${Math.random().toString(36).slice(2)}` };
+}
 
 function writableFields(description) {
   const { runtime, capabilities, state } = description;
@@ -33,12 +60,33 @@ export function createChatProfileBinding(service) {
       if (description.target.machine !== request.machine || description.target.workspace !== request.workspace ||
           description.target.sourceTab !== captured.source)
         throw asError(failure("stale-target", "target", "Source context changed. Reopen setup."));
-      const view = projectChatProfile(description);
+      const base = projectChatProfile(description), previous = sessions.get(owner);
+      const modelIntents = new Map(previous?.description.target.preset === description.target.preset
+        ? previous.modelIntents : []);
+      for (const option of base.model.options)
+        modelIntents.set(option.id, option.intent === null ? null : { ...option.intent });
+      const entry = { captured, description, modelIntents };
+      const view = projectChatProfile(description, { draft: stagedDraft(entry, edits),
+        ...(owns(edits, "rememberModel") ? { rememberModel: edits.rememberModel } : {}) });
       const fields = writableFields(description);
       view.defaults = { state: fields.length ? "ready" : "unavailable", fields,
         message: fields.length ? null : "Project defaults are read-only or unsupported." };
-      sessions.set(owner, { captured, description, view });
+      sessions.set(owner, entry);
       return view;
     },
+    async prepareLaunch(captured, edits = {}, owner = captured) {
+      const entry = sessions.get(owner);
+      if (!entry || entry.captured !== captured)
+        return failure("unavailable", "target", "Refresh setup before preparing a launch.");
+      try {
+        const draft = stagedDraft(entry, edits);
+        const identity = allocate(entry.description);
+        return service.prepareProfileLaunch({ description: entry.description, draft, ...identity,
+          ...(owns(edits, "rememberModel") ? { rememberModel: edits.rememberModel } : {}) });
+      } catch (error) {
+        return error.result ?? failure("invalid-request", "draft", "Setup could not be prepared.");
+      }
+    },
+    recordSuccessfulProfileLaunch: request => service.recordSuccessfulProfileLaunch(request),
   };
 }
