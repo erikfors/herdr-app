@@ -1054,6 +1054,7 @@ test("native mod clones keep every workspace overlay in the personal copy withou
 function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "erik-conversations", transform = source => source) {
   const events = new Map();
   const overlayViews = overrides.overlayViews ?? new Map();
+  const runtimeHost = overrides.runtimeHost ?? {};
   const text = [], tips = [], inputs = [];
   let view, stopped = 0;
   function element() {
@@ -1073,7 +1074,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   let submit;
   const host = {
     openOverlay: options => calls.push(options), closeOverlay(id) { (overlayViews.get(id) ?? view)?.close?.(); },
-    Input: { new: element }, InputState: { new: ({ value = "" } = {}) => {
+    Input: { new: (...args) => runtimeHost.element(...args) }, InputState: { new: ({ value = "" } = {}) => {
       const input = {
         focus() {}, release() {}, value: () => value, set_value: v => { value = v; },
         on(key, fn) { if (key === "submit") submit = fn; },
@@ -1081,7 +1082,8 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
       inputs.push(input);
       return input;
     } },
-    View: class {}, div: element, svg: element, v_flex: element, h_flex: element,
+    View: class {}, div: (...args) => runtimeHost.element(...args), svg: (...args) => runtimeHost.element(...args),
+    v_flex: (...args) => runtimeHost.element(...args), h_flex: (...args) => runtimeHost.element(...args),
     props: () => props, spaces: () => spaces, panes: () => [], focused: () => null,
     terminals: () => [], agents: () => [], knownAgents: async () => [],
     machines: () => [{ name: null, layout: "ready" }], theme: () => ({}),
@@ -1118,7 +1120,9 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     tasks.push(task);
     return task;
   } };
+  runtimeHost.element = element;
   view.init?.(props, cx);
+  runtimeHost.element = element;
   view.render(cx);
   return { text, tips, get inputCount() { return inputs.length; }, get stopped() { return stopped; }, has: id => events.has(id), async settle() {
     tips.length = 0;
@@ -1130,7 +1134,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   }, openOverlay() {
     const options = calls.at(-1);
     return mount({ ...options.props, overlay: `overlay-${calls.length}` }, spaces, calls, store,
-      { ...overrides, moduleExports, overlayViews }, mod);
+      { ...overrides, moduleExports, overlayViews, runtimeHost }, mod);
   }, input(index, value) { inputs[index].set_value(value); },
   submit(name) { inputs[0].set_value(name); submit({}, cx); },
   right(id, event) { return this.click(`right:${id}`, event); }, click: (id, event = {}) => {
