@@ -302,7 +302,9 @@ requested name and the Copilot agent. Arming waits until there is exactly one
 terminal pane, one matching workspace/tab/pane/address agent report, and one live
 raw terminal, all identifying Copilot. The terminal argv must identify `copilot` or
 `github-copilot` (with an optional `.exe`, `.cmd`, `.bat` or `.ps1`) and provide a
-positive PID. A foreground process with another PID is accepted only when it is
+positive PID. The app's own Windows wrapper, `pwsh -NoExit -Command "& '<copilot>' ..."`
+(how agents start inside the interactive shell), counts when the command it runs is Copilot.
+A foreground process with another PID is accepted only when it is
 Copilot itself (Windows' npm shim runs `node .../@github/copilot/npm-loader.js`);
 any other foreground program is rejected. The terminal must be absent from the
 bounded pre-dispatch snapshot (at most 512 identities). Renaming the tab or closing
