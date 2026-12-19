@@ -6,6 +6,7 @@ import { spaceScope, machineReady } from "./shared-state.js";
 const key = space => `erik-conversations.workspace-terminal.${spaceScope(space)}`;
 const WAIT = 10000, ATTEMPTS = 3, PAUSE = 60000;
 let enabled = false;
+const closing = new Set();
 
 // Production composition turns on keeping every workspace's Terminal open; tests opt in.
 export function configureWorkspaceTerminals(value) { enabled = value === true; }
@@ -47,10 +48,13 @@ export function ensureWorkspaceTerminal(space) {
   if (!space || !machineReady(space)) return;
   const bound = workspaceTerminal(space);
   if (bound) {
-    // An idle spare "Terminal" left by an older version would show as a chat.
+    // An idle spare "Terminal" left by an older version would show as a chat. The list keeps the
+    // tab for a few redraws after the close, and closing a gone tab fails loudly: close it once.
     for (const tab of space.tabs)
-      if (tab !== bound && tab.named && tab.name === "Terminal" && plainShell(tab))
+      if (tab !== bound && tab.named && tab.name === "Terminal" && !closing.has(tab.id) && plainShell(tab)) {
+        closing.add(tab.id);
         run("tab.close", { id: tab.id, confirmed: true });
+      }
     return;
   }
   const pending = record(space).pending;
