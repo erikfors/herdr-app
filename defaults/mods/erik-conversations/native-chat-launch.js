@@ -2,6 +2,7 @@ import { shared, setShared } from "herdr";
 import { createNativeLaunchProfileService } from "./profile-service.js";
 import { createChatProfileBinding } from "./chat-profile-binding.js";
 import { configureChatLauncher, hasLaunchProfileAdapter, verifyNativeProfileLaunch } from "./chat-launcher.js";
+import { configureChatTitles } from "./chat-titles.js";
 
 // The model and reasoning each agent last started a chat with, across projects.
 const lastPickKey = "erik-conversations.last-model.v1";
@@ -26,4 +27,5 @@ export function initializeNativeChatLauncher() {
     verifyNativeCreation: verifyNativeProfileLaunch,
   }), { lastPick });
   configureChatLauncher(binding, { settingsBinding: binding, nativeDispatch: true });
+  configureChatTitles(true);
 }

@@ -286,59 +286,53 @@ two-workspace lifecycle proof remain required. No production store was inspected
 Rollback removes only launcher-owned keys after backing them up outside Git;
 it leaves profile/workspace/direct keys, native tabs and unrelated/newer data intact.
 
-### Draft runtime title policy (inactive)
+### Automatic chat titles
 
-`chat-titles.js` is opt-in through `configureChatTitles(true)` **and** an explicitly
-connected launch-profile adapter. Neither is installed in production composition.
-It is a mod-internal seam, not a shared API or a runtime setting. Keep it inactive
-until the selected runtime's propagation and the storage checks below are verified.
+`chat-titles.js` is enabled in production composition by `configureChatTitles(true)`
+in `native-chat-launch.js`. It is a mod-internal seam, not a shared API or a runtime
+setting. A Copilot chat started with an empty name shows "Chat N" until Copilot
+publishes a session title, then shows that title.
 
-Enrollment occurs only at the launcher's unique new-tab token match, before its
-normal token cleanup and independently of profile remembrance. An empty requested
-name and captured Copilot selection are required. At that instant there must be
-exactly one terminal pane, one matching workspace/tab/pane/address agent report,
-and one live raw terminal. All three must identify Copilot. The direct terminal
-argv must identify `copilot` or `github-copilot` (including Windows `.exe`) and
-provide a positive process PID; a different foreground process is unsupported.
-The terminal must be absent from the bounded pre-dispatch terminal/pane snapshot.
-Snapshots exceeding 512 identities disable title enrollment, not native creation.
-Wrappers, missing process metadata, late-arriving origins and ambiguous splits
-retain fallback. Completed launcher records never reconstruct a missing origin.
+Enrollment starts at the launcher's unique new-tab token match and stays armed for
+up to 120 seconds while the Copilot process starts and reports. It needs an empty
+requested name and the Copilot agent. Arming waits until there is exactly one
+terminal pane, one matching workspace/tab/pane/address agent report, and one live
+raw terminal, all identifying Copilot. The terminal argv must identify `copilot` or
+`github-copilot` (with an optional `.exe`, `.cmd`, `.bat` or `.ps1`) and provide a
+positive PID. A foreground process with another PID is accepted only when it is
+Copilot itself (Windows' npm shim runs `node .../@github/copilot/npm-loader.js`);
+any other foreground program is rejected. The terminal must be absent from the
+bounded pre-dispatch snapshot (at most 512 identities). Renaming the tab or closing
+it while armed cancels enrollment.
 
-The enrollment title is a baseline, not a candidate. Only a **later** consistently
-published title from that same origin/process can fill the cache. Generic program/
-status strings, terminal addresses, paths, user@host/SSH/host labels, correlation markers, control characters
-and overlong text are ineligible. A generic-string filter alone supplies no
-provenance. Once adopted, the title stays stable. Native `tab.named` always wins,
-even when the manual name equals the cached title; observing it retires automatic
-ownership, including after clearing that manual name. The title policy issues no
-`tab.rename`, focus, launch, profile or runtime-setting command. The launcher's one
-correlation-name cleanup remains separate.
+Copilot first sets the title to the raw prompt, then within seconds to a generated
+session title, both suffixed with ` - GitHub Copilot`. The suffix is stripped and the
+display follows the current eligible title from that same origin/process. Generic
+program/status strings, terminal addresses, paths, user@host/SSH/host labels,
+correlation markers, control characters and overlong text are ineligible, so a
+generic title never replaces a real one. Native `tab.named` always wins (except the
+launcher's own pending token, which keeps showing the automatic title); observing a
+manual name retires automatic ownership, including after clearing that name. The
+title policy issues no `tab.rename`, focus, launch, profile or runtime-setting
+command.
 
-Each bounded receipt/cache lives at
+Each bounded receipt lives at
 `erik-conversations.chat-title.v1.[machine,workspaceId,tabId]` in the existing local
 resolved shared store, separate from profile/workspace keys. It retains only
 identity/provenance, the initial title, an optional 160-character display title,
 and manual/retirement flags, never argv or terminal text. Later launches do not
 replace earlier chats' records. Restoration validates the full scope and current
 original pane/address/PID; uncertain or unknown/newer records remain untouched.
-An empty restored receipt arms from a fresh baseline rather than adopting the
-reload snapshot. Metadata gaps similarly require a new baseline, while retaining
-this mount's prior origin verification across missing sources, disconnected
-machines and temporarily absent workspaces. An observed different origin/process
-retires that receipt even after a gap; uncertain cold-restore metadata alone
-still leaves it untouched. Process identity
-is not an authenticated conversation ID: a missed restart/PID reuse cannot be
-proved away by these existing snapshots, so runtime continuity remains a native
-verification gate, not a fixture claim.
+An observed different origin/process retires that receipt; a missing origin (the
+process exited or metadata is temporarily absent) keeps the last title. Process
+identity is not an authenticated conversation ID: PID reuse cannot be proved away
+by these snapshots.
 
-Copilot CLI 1.0.128's build documentation describes `updateTerminalTitle` as updating
-the terminal title with current intent (default On; `COPILOT_DISABLE_TERMINAL_TITLE`
-can disable it). This grounds the conservative policy, not proof
-that a selected installed build delivers it through Herdr. The real-mod mount
-tests use fictional events. Native `check` proves module loading/initial rendering
-only. Actual selected-Copilot propagation, visual adoption/manual ownership and
-save/close/reopen remain distinct acceptance gates.
+Verified against Copilot CLI 1.0.129 in an isolated herdr core: the terminal title
+went `GitHub Copilot` → `<prompt> - GitHub Copilot` → `Plan Cat Birthday Party -
+GitHub Copilot` about three seconds after the first prompt, and stayed stable across
+later prompts. The core reported the npm shim PID with a separate `node.exe`
+foreground. The real-mod mount tests replay these shapes with fictional events.
 
 Before any file-backed verification, resolve a fictional home outside Git through
 the real `src\mods.rs::app_dir` path and run Brain's
