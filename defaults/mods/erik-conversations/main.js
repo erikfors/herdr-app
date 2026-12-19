@@ -2,7 +2,7 @@ import { View, div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { props, spaces, panes, machines, agents, terminals, theme, run, notify, shared, setShared, openOverlay, closeOverlay, knownAgents, nextCommand } from "herdr";
 import { WorkspacePanel, workspaceHidden, workspaceRoot, workspaceLaunchFolder, reconcileWorkspaceLaunches, openWorkspacePanel, setWorkspaceHidden } from "./workspace-actions.js";
-import { ChatMenu, openChatMenu, chatTarget } from "./chat-menu.js";
+import { ChatMenu, openChatMenu, chatTarget, editDialogSize, nameDialogSize } from "./chat-menu.js";
 import { ChatTreePanel, openTreeControl } from "./tree-panel.js";
 import { ChatMcpPanel, openChatMcp } from "./chat-mcp.js";
 import { isUnread, openUnreadChat, reconcileUnread } from "./unread.js";
@@ -281,7 +281,7 @@ function groupsFor(space) {
 }
 
 // Edit chat (a tab without newGroup) is taller: it lists every group to move to.
-const chatDialogSize = options => options.tab && !options.newGroup ? { width: 340, height: 400 } : { width: 340, height: 196 };
+const chatDialogSize = options => options.tab && !options.newGroup ? editDialogSize : nameDialogSize;
 
 function dialog(space, options) {
   openOverlay({ mod: "erik-conversations", kind: "dialog", frame: "none", ...chatDialogSize(options),
@@ -443,8 +443,10 @@ export default class Conversations extends View {
     return (event, cx) => {
       const drag = this.drag;
       if (!drag || drag.hit || this.stale(event, cx)) return;
-      drag.hit = true;
       let over = target(event);
+      // A group dragged over a chat row belongs to the row's group wrapper.
+      if (drag.kind === "group" && over?.kind === "chat") return;
+      drag.hit = true;
       if (over && (over.kind === drag.kind && over.id === drag.id ||
           drag.kind === "space" && over.kind !== "space" || drag.kind === "group" && over.kind !== "group")) over = null;
       if (drag.kind === "space" && over) {

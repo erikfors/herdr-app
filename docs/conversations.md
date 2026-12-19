@@ -222,12 +222,15 @@ Unavailable selected IDs remain explicit, labeled unavailable placeholders rathe
 than invented discoveries. Inherit-only row choices and the global null reset stay
 reachable through Advanced even after failed/unsupported discovery; resetting
 does not claim the catalog recovered. Model and Reasoning offer no Default or Auto:
-setup picks the project's saved or remembered model, else the agent's last-started
-model and reasoning (`erik-conversations.last-model.v1`), else the first available
+setup picks the project's saved default model, else the agent's last-started
+model and reasoning (`erik-conversations.last-model.v1`, recorded on every start
+and preferred over a per-project remembered pick), else the first available
 model with Medium reasoning when offered, and Start always passes that model
 explicitly so administrator-managed overrides cannot replace it. Model and
 reasoning picks reproject the loaded description without re-reading the agent.
-Nothing is cleared merely by opening setup.
+Nothing is cleared merely by opening setup. Start sends only the connection
+requests a launch can honor (detected, non-built-in MCPs) and skips the rest
+instead of failing; the stored intent is unchanged.
 Project-default saving stays unavailable until the real #33 writer binding is connected.
 No service import, native binding, persistence operation or production activation
 is added by this projection; its current tests use only canonical fictional inputs.

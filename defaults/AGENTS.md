@@ -215,9 +215,9 @@ the setup contract and its separate inactive features.
 Setup is title-first with read-only agent/project context and no folder controls.
 Remember model includes its dependent reasoning only; connections remember
 independently through the profile engine. Model and Reasoning never offer
-Default or Auto: a new chat starts on the project's saved or remembered pick,
-else the model and reasoning that agent last started with, else the first
-available model (reasoning Medium when offered). Start always passes that
+Default or Auto: a new chat starts on the project's saved default, else the
+model and reasoning that agent last started with anywhere (this beats a
+per-project remembered pick), else the first available model (reasoning Medium when offered). Start always passes that
 model explicitly, so administrator-managed model overrides don't replace it. A source-only UI projection renders
 supplied model/reasoning choices and connection counts/names, with names also
 available on keyboard focus. Its separate Advanced dialog edits the draft;
@@ -231,7 +231,9 @@ are not listed in New chat or Advanced, and blocked/required MCP restrictions st
 locked. Advanced shows each MCP as an On/Off switch staging a per-chat request
 without changing global configuration or depending on Remember model; Reset clears them.
 Unavailable selections stay visible; explicit runtime-inheritance reset remains
-available when discovery fails, without silently clearing intent.
+available when discovery fails, without silently clearing intent. Start skips
+requests it cannot apply (undetected, built-in, plugin, or discovery failed)
+instead of refusing to launch; the saved intent is kept.
 The native UI binding uses the real profile writer. Autopilot belongs only in
 Advanced and remains subject to native permission policy.
 The canonical UI bridge keeps original descriptions with their service

@@ -688,6 +688,10 @@ test("Start chat always names a model so managed settings cannot swap it: the la
   lastPick.picks.copilot = { model: { id: "retired-model", provider: null }, reasoning: "high" };
   view = await bridge.describe(f.captured, {}, owner);
   assert.equal(view.model.label, "Fictional model", "a last pick that is gone falls back to an available model");
+  lastPick.picks.copilot.reasoning = "low";
+  launch = await bridge.prepareLaunch(f.captured, { rememberModel: false, reasoning: "high" }, owner);
+  assert.equal(launch.ok, true, launch.message);
+  assert.equal(lastPick.picks.copilot.reasoning, "high", "the last pick is recorded even when the project does not remember it");
   const terminal = await bridge.prepareLaunch(f.captured, { agent: "shell" }, (await bridge.describe(f.captured, { agent: "shell" }, owner), owner));
   assert.deepEqual(terminal.value.argv, [], "Terminal stays without model flags");
 });
@@ -705,6 +709,8 @@ test("model and reasoning picks reproject without re-reading the agent, and buil
   const edits = { connections: { mcp: { enabled: ["opaque-a", "never-detected"], disabled: [] },
     builtins: null, plugins: { enabled: ["some-plugin"], disabled: [] } } };
   await bridge.describe(f.captured, edits, owner);
+  assert.ok(JSON.stringify(bridge.reproject(f.captured, edits, owner)).includes("never-detected (unavailable)"),
+    "setup keeps the undetected request visible; only Start skips it");
   const launch = await bridge.prepareLaunch(f.captured, edits, owner);
   assert.equal(launch.ok, true, launch.message);
   const argv = launch.value.argv.join(" ");
@@ -1206,6 +1212,15 @@ function v1ConnectionsDescription() {
   };
   return description;
 }
+
+test("a draft left on Auto from before still projects, with Auto shown as unavailable", () => {
+  const description = v1ConnectionsDescription();
+  description.capabilities.models.models.push({ id: "auto", provider: null, label: "Auto", efforts: ["low", "high"], available: true });
+  description.draft.model = { id: "auto", provider: null };
+  const view = projectChatProfile(description);
+  assert.ok(!view.model.options.some(option => /auto/i.test(option.label)));
+  assert.match(view.model.message ?? view.model.messages?.join(" ") ?? "", /unavailable/i);
+});
 
 test("v1 connection presentation separates requested opaque-ID intent from configured state, leaving out built-ins and plugins", async () => {
   const description = v1ConnectionsDescription();
@@ -2478,6 +2493,8 @@ test("dragging group headers reorders groups and a released drag outside the win
   const ui = mount(null, [space], calls, store);
   ui.drag("group-head-1", ["group-head-0", "group-0", "chats-s"], 0.2);
   assert.deepEqual(store.get("erik-conversations.v1.s").map(g => g.name), ["Two", "One"]);
+  ui.drag("group-head-0", ["chat-b", "group-1", "chats-s"], 0.2);
+  assert.deepEqual(store.get("erik-conversations.v1.s").map(g => g.name), ["One", "Two"], "a chat row inside a group is part of its group's drop target");
   ui.click("down:chat-a", { button: "left" });
   ui.click("move:chats-s", { local_position: { x: 0, y: 0 }, bounds: { x: 0, y: 0, width: 1, height: 1 } });
   assert.equal(ui.view.drag, null, "no button held: the drag is over");

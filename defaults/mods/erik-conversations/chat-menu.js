@@ -5,6 +5,10 @@ import { markUnread } from "./unread.js";
 import { openTreeControl } from "./tree-panel.js";
 import { captureChatProfile, chatProfileUnavailable, openChatMcp } from "./chat-mcp.js";
 
+// The Edit chat and group-name dialogs, shared with the sidebar.
+export const editDialogSize = { width: 340, height: 400 };
+export const nameDialogSize = { width: 340, height: 196 };
+
 // What the chat's actions act on, captured when they're offered.
 export function chatTarget(space, tab) {
   const roots = panes().filter(p => p.tab === tab.id && p.terminal).map(p => p.terminal);
@@ -54,11 +58,11 @@ export class ChatMenu {
       { id: "rename", label: "Rename", enabled: exists && ready, reason,
         action: () => run("tab.rename", { id: target.tab }) },
       { id: "edit", label: "Edit chat…", enabled: exists, reason: !exists ? reason : null,
-        action: () => openOverlay({ mod: this.mod, kind: "dialog", frame: "none", width: 340, height: 400,
+        action: () => openOverlay({ mod: this.mod, kind: "dialog", frame: "none", ...editDialogSize,
           props: { space: target.space, machine: target.machine, tab: target.tab } }) },
       { id: "group", label: "New group…", enabled: exists && ready,
         reason: reason?.replace("rename", "group"),
-        action: () => openOverlay({ mod: this.mod, kind: "dialog", frame: "none", width: 340, height: 196,
+        action: () => openOverlay({ mod: this.mod, kind: "dialog", frame: "none", ...nameDialogSize,
           props: { space: target.space, machine: target.machine, tab: target.tab, newGroup: true } }) },
       ...(exists && ready && this.report().state(tab) === "idle" ? [
         { id: "unread", label: "Mark unread", enabled: true, action: () => markUnread(space, tab) },

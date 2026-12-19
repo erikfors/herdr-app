@@ -1,4 +1,4 @@
-import { projectChatProfile, usableModels, fitReasoning } from "./chat-profile-view.js";
+import { projectChatProfile, usableModels, fitReasoning, isAuto } from "./chat-profile-view.js";
 import { formatProfileError } from "./profile-helpers.js";
 
 const owns = (value, key) => Object.hasOwn(value, key);
@@ -10,8 +10,6 @@ const asError = result => Object.assign(new Error(formatProfileError(result)),
 { code: result.code, field: result.field, remedy: result.remedy, result });
 
 const sameModel = (a, b) => a?.id === b?.id && (a?.provider ?? null) === (b?.provider ?? null);
-
-const isAuto = model => model?.id?.toLowerCase() === "auto";
 
 // The last model picked anywhere, when this agent can start with it now.
 function lastModel(description, last) {
@@ -43,7 +41,8 @@ function sanitizeConnections(description, intent) {
     ? { mcp: { enabled, disabled }, builtins: null, plugins: { enabled: [], disabled: [] } } : null;
 }
 
-function stagedDraft(entry, edits) {
+// launch: only what a launch can honor; views and saved defaults keep the full intent.
+function stagedDraft(entry, edits, { launch = false } = {}) {
   const description = entry.description;
   const draft = { ...description.draft };
   if (owns(edits, "agent") && (edits.agent ?? "copilot") !== description.target.preset)
@@ -67,7 +66,7 @@ function stagedDraft(entry, edits) {
   }
   if (draft.model !== null)
     draft.reasoning = fitReasoning(description, draft.model, draft.reasoning ?? entry.last?.reasoning ?? null);
-  if (owns(draft, "connections") && description.capabilities.mcp)
+  if (launch && owns(draft, "connections") && description.capabilities.mcp)
     draft.connections = sanitizeConnections(description, draft.connections);
   return draft;
 }
@@ -234,11 +233,11 @@ export function createChatProfileBinding(service, { lastPick = null } = {}) {
     async prepareLaunch(captured, edits = {}, owner = captured) {
       try {
         const entry = current(captured, owner);
-        const draft = stagedDraft(entry, edits);
+        const draft = stagedDraft(entry, edits, { launch: true });
         const identity = allocate(entry.description);
         const result = await service.prepareProfileLaunch({ description: entry.description, draft, ...identity,
           ...(owns(edits, "rememberModel") ? { rememberModel: edits.rememberModel } : {}) });
-        if (result?.ok && draft.model !== null && edits.rememberModel !== false) {
+        if (result?.ok && draft.model !== null) {
           try { lastPick?.write(entry.description.target.preset, { model: draft.model, reasoning: draft.reasoning }); }
           catch {}
         }

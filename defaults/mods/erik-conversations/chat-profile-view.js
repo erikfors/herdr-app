@@ -3,7 +3,7 @@
 // This DTO is never passed to prepare, persisted, or used as launch authority.
 const modelKey = model => model === null ? null : JSON.stringify([model.id, model.provider]);
 // Copilot's "auto" routes to whatever the account picks, which is not a choice.
-const isAuto = model => typeof model?.id === "string" && model.id.toLowerCase() === "auto";
+export const isAuto = model => typeof model?.id === "string" && model.id.toLowerCase() === "auto";
 export const effortLabel = effort => typeof effort === "string" && effort
   ? effort[0].toUpperCase() + effort.slice(1) : effort;
 
@@ -137,7 +137,7 @@ export function projectChatProfile(description, staged = {}) {
       disabled: message !== null, message,
     };
   });
-  const selected = models.find(model => modelKey(model) === modelKey(draft.model));
+  const selected = isAuto(draft.model) ? undefined : models.find(model => modelKey(model) === modelKey(draft.model));
   const selectedOption = options.find(option => option.id === modelKey(draft.model));
   const modelMessages = [];
   if (capabilities.models.status !== "ready")
@@ -147,7 +147,7 @@ export function projectChatProfile(description, staged = {}) {
   else if (options.some(option => option.disabled))
     modelMessages.push("Some model choices are unavailable or restricted.");
   const reasoning = (selected?.efforts ?? []).map(effort => {
-    const disabled = !runtime.flags.reasoning || selectedOption.disabled ||
+    const disabled = !runtime.flags.reasoning || selectedOption?.disabled !== false ||
       Boolean(runtime.reasoningValues && !runtime.reasoningValues.includes(effort));
     return { id: effort, label: effortLabel(effort), disabled,
       message: disabled ? "Unsupported by the selected model or installed runtime." : null };
