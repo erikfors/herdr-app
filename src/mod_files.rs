@@ -18,12 +18,6 @@ pub fn read(path: &Path) -> ReadResult {
         }
         let mut options = std::fs::OpenOptions::new();
         options.read(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            // The path can be replaced with a pipe between metadata and open.
-            options.custom_flags(libc::O_NONBLOCK);
-        }
         let file = options.open(path)?;
         if !file.metadata()?.is_file() {
             return Err(std::io::Error::other("Not a regular file"));
@@ -180,24 +174,6 @@ mod tests {
         assert!(write(&path, "stale", Some("- [ ] Task\n")).is_err());
         assert_eq!(read(&path).unwrap().unwrap(), "- [x] Task\n");
         std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_symlink_to_a_fifo_is_rejected_without_waiting_for_a_writer() {
-        use std::{ffi::CString, os::unix::{ffi::OsStrExt, fs::symlink}, time::Duration};
-        let root = crate::test_tmp().join(format!("herdr-app-preview-fifo-{}", std::process::id()));
-        std::fs::create_dir_all(&root).unwrap();
-        let fifo = root.join("pipe");
-        let path = CString::new(fifo.as_os_str().as_bytes()).unwrap();
-        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
-        let link = root.join("preview");
-        symlink(fifo, &link).unwrap();
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || { let _ = tx.send(read(&link)); });
-        let result = rx.recv_timeout(Duration::from_secs(2));
-        std::fs::remove_dir_all(root).unwrap();
-        assert_eq!(result.unwrap().unwrap_err(), "Not a regular file");
     }
 
     #[test]

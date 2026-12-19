@@ -191,17 +191,6 @@ mod tests {
         assert!(String::from_utf8(out.stdout).unwrap().contains("<loaded>\n<literal>\n"));
     }
 
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn non_posix_login_shells_keep_the_existing_sh_launcher() {
-        let home = Home::new();
-        std::fs::write(home.0.join(".tcshrc"), "# scratch shell home\n").unwrap();
-        let out = home.run(check(&["printf".into()]), Some("/bin/tcsh"));
-        assert!(String::from_utf8(out.stdout).unwrap().contains("herdr-has:printf\n"));
-        let out = home.run(launch(vec!["/usr/bin/printf".into(), "%s".into(), "literal 'argument'".into()]), Some("/bin/tcsh"));
-        assert!(String::from_utf8(out.stdout).unwrap().contains("literal 'argument'"));
-    }
-
     #[test]
     fn remote_commands_keep_windows_fallback_arguments() {
         let command = vec!["codex".into(), "a 'quoted' task".into(), "".into()];

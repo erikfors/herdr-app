@@ -989,11 +989,7 @@ export default class Demo extends View {
     assert!(tree.contains("log=\""), "{tree}");
     context.simulate_mouse_up(point(px(290.), px(8.)), MouseButton::Left, Modifiers::default());
     settle(&mut context);
-    let (copy, select_all) = if cfg!(target_os = "macos") {
-        ("cmd-c", "cmd-a")
-    } else {
-        ("ctrl-c", "ctrl-a")
-    };
+    let (copy, select_all) = ("ctrl-c", "ctrl-a");
     let copied_text = |context: &mut VisualTestContext| {
         context.simulate_keystrokes(copy);
         context.update(|_, cx| cx.read_from_clipboard().unwrap().text().unwrap())
@@ -1052,7 +1048,7 @@ export default class Demo extends View {
         context.simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
         context.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
     };
-    let select_all = if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" };
+    let select_all = "ctrl-a";
 
     for literal in [true, false, false, true] {
         context.run_until_parked();
@@ -1357,23 +1353,6 @@ fn palette_lists_the_entries_mods_declare_in_their_mod_json(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn option_key_settings_are_only_shown_on_macos(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
-    let staged = Staged::new();
-    for platform in ["linux", "windows", "macos"] {
-        let mut p = props();
-        p["section"] = json!("keyboard");
-        let mut values = fixture(true, p);
-        values.insert("window".into(), json!({"platform":platform}));
-        let tree = describe_with_values(cx, &staged, "frame/settings", values, None).unwrap();
-        for value in ["auto", "on", "off", "left", "right"] {
-            assert_eq!(tree.contains(&format!("st-option-{value}")), platform == "macos", "{platform}: {tree}");
-        }
-        assert_eq!(tree.contains("st-s-keyboard"), platform == "macos", "{platform}: {tree}");
-    }
-}
-
-#[gpui::test]
 fn settings_sections_render(cx: &mut TestAppContext) {
     cx.update(herdr_shell::init);
     let staged = Staged::new();
@@ -1588,7 +1567,6 @@ fn shipped_layouts_and_keys(cx: &mut gpui::TestAppContext) {
     let mod_commands = ["ribbon.next"];
     for text in [
         include_str!("../../defaults/keys.json"),
-        include_str!("../../defaults/keys.macos.json"),
     ] {
         cx.read(|cx| crate::keys::parse(text, cx)).unwrap();
         let sections: BTreeMap<String, BTreeMap<String, String>> = serde_json::from_str(text).unwrap();

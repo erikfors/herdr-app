@@ -244,101 +244,6 @@ fn check_capture_settles_pending_updates<C: AppContext>(
     assert_solid_color(window, cx, [0, 255, 255, 255], "mid-render cx.defer cascade");
 }
 
-#[cfg(not(windows))]
-fn headless() {
-    let mut cx = HeadlessAppContext::with_platform(
-        gpui_platform::current_platform(true).text_system(),
-        std::sync::Arc::new(()),
-        gpui_platform::current_headless_renderer,
-    );
-    markdown_selection_pixels(&mut cx);
-    let mut model_slot = None;
-    let capture_window = cx
-        .open_window(size(px(64.), px(48.)), |window, cx| {
-            let err = window.render_to_image().unwrap_err().to_string();
-            assert!(err.contains("no window frame has been rendered yet"), "{err}");
-            let model = cx.new(|_| 0xff0000);
-            model_slot = Some(model.clone());
-            cx.new(|cx| CaptureScene::new(cx, &model))
-        })
-        .unwrap();
-    check_capture_settles_pending_updates(capture_window, model_slot.unwrap(), &mut cx);
-    capture_window
-        .update(&mut cx, |view, window, cx| {
-            view.color = 0x112233;
-            cx.notify();
-            window.resize(size(px(90.), px(40.)));
-        })
-        .unwrap();
-    let resized = capture_window.render_current_to_image(&mut cx).unwrap();
-    assert_eq!(resized.dimensions(), (180, 80));
-    assert_eq!(resized.get_pixel(170, 70).0, [0x11, 0x22, 0x33, 255]);
-    // TestPlatform uses 2x HiDPI; these physical widths force row padding.
-    for width in [129., 131.] {
-        let window = cx
-            .open_window(size(px(width), px(54.)), |_, cx| cx.new(|_| Scene))
-            .unwrap();
-        cx.update_window(window.into(), |_, window, cx| check(window, cx))
-            .unwrap();
-    }
-}
-
-#[cfg(not(windows))]
-fn markdown_selection_pixels(cx: &mut HeadlessAppContext) {
-    use gpui_base::{TextSelectionLayer, TextView, TextViewState, TextViewStyle};
-
-    struct MarkdownScene {
-        text: Entity<TextViewState>,
-    }
-    impl Render for MarkdownScene {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div()
-                .size_full()
-                .bg(rgb(0x000000))
-                .text_size(px(24.))
-                .child(TextSelectionLayer)
-                .child(
-                    TextView::new(&self.text)
-                        .scrollable(false)
-                        .selectable(true)
-                        .style(
-                            TextViewStyle::default()
-                                .with_foreground(rgb(0xffffff).into())
-                                .with_selection(rgb(0xff0000).into()),
-                        ),
-                )
-        }
-    }
-
-    let window = cx
-        .open_window(size(px(320.), px(100.)), |_, cx| {
-            gpui_base::init(cx);
-            let text = cx.new(|cx| TextViewState::markdown("Selected glyphs stay visible", cx));
-            cx.new(|_| MarkdownScene { text })
-        })
-        .unwrap();
-    cx.update_window(window.into(), |root, window, cx| {
-        let _ = window.draw(cx);
-        let before = window.render_to_image().unwrap();
-        root.downcast::<MarkdownScene>().unwrap().update(cx, |root, cx| {
-            root.text.update(cx, |text, cx| text.select_all(cx));
-        });
-        let _ = window.draw(cx);
-        let after = window.render_to_image().unwrap();
-        let white = |image: &image::RgbaImage| {
-            image.pixels().filter(|p| p[0] > 240 && p[1] > 240 && p[2] > 240).count()
-        };
-        let unselected_glyphs = white(&before);
-        let selected_glyphs = white(&after);
-        println!("markdown white glyph pixels: unselected={unselected_glyphs}, selected={selected_glyphs}");
-        assert!(unselected_glyphs > 100, "fixture must render visible glyphs");
-        assert!(after.pixels().any(|p| p[0] == 255 && p[1] == 0 && p[2] == 0),
-            "fixture must paint a selection");
-        assert!(selected_glyphs >= unselected_glyphs * 9 / 10,
-            "selection must be behind glyphs");
-    }).unwrap();
-}
-
 fn native() {
     gpui_platform::application().run(|cx| {
         let window = cx
@@ -390,9 +295,5 @@ fn native() {
 }
 
 fn main() {
-    #[cfg(not(windows))]
-    if std::env::var_os("HERDR_SHOT_NATIVE_TEST").is_none() {
-        return headless();
-    }
     native();
 }

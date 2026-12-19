@@ -380,9 +380,6 @@ pub struct Person {
     pub pane_scrollbars: bool,
     /// Minimum terminal text contrast ratio; 1 leaves program colors unchanged.
     pub minimum_contrast: f32,
-    /// macOS Option sends Alt shortcuts, or follows the keyboard layout.
-    #[serde(skip_serializing_if = "OptionAsAlt::is_auto")]
-    pub option_as_alt: OptionAsAlt,
     /// Light or dark: the system's, or one always.
     #[serde(skip_serializing_if = "Appearance::is_system")]
     pub appearance: Appearance,
@@ -406,23 +403,6 @@ pub enum Appearance {
 impl Appearance {
     fn is_system(&self) -> bool {
         *self == Appearance::System
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum OptionAsAlt {
-    #[default]
-    Auto,
-    Off,
-    On,
-    Left,
-    Right,
-}
-
-impl OptionAsAlt {
-    fn is_auto(&self) -> bool {
-        *self == Self::Auto
     }
 }
 
@@ -452,7 +432,6 @@ impl Default for Person {
             copy_on_select: true,
             pane_scrollbars: true,
             minimum_contrast: 1.0,
-            option_as_alt: OptionAsAlt::Auto,
             appearance: Appearance::System,
             theme: None,
             colors: BTreeMap::new(),
@@ -516,7 +495,6 @@ pub struct Settings {
     pub clipboard_write: bool,
     pub copy_on_select: bool,
     pub minimum_contrast: f32,
-    pub option_as_alt: OptionAsAlt,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wsl: Option<String>,
     pub sounds: Sounds,
@@ -567,7 +545,6 @@ impl Default for Settings {
             clipboard_write: true,
             copy_on_select: true,
             minimum_contrast: 1.0,
-            option_as_alt: OptionAsAlt::Auto,
             wsl: crate::wsl::active().map(str::to_owned),
             sounds: Sounds::default(),
         }
@@ -614,7 +591,6 @@ impl Settings {
             clipboard_write: person.clipboard_write,
             copy_on_select: person.copy_on_select,
             minimum_contrast: person.minimum_contrast,
-            option_as_alt: person.option_as_alt,
             wsl: d.wsl,
         }
     }
@@ -846,14 +822,6 @@ fn person_text(person: &Person, previous: &str) -> std::io::Result<String> {
 
 /// Installs new settings; returns whether anything changed.
 pub fn set(s: Settings) -> bool {
-    #[cfg(target_os = "macos")]
-    gpui_macos::set_option_as_alt(match s.option_as_alt {
-        OptionAsAlt::Auto => None,
-        OptionAsAlt::Off => Some(gpui_macos::OptionAsAlt::None),
-        OptionAsAlt::On => Some(gpui_macos::OptionAsAlt::Both),
-        OptionAsAlt::Left => Some(gpui_macos::OptionAsAlt::Left),
-        OptionAsAlt::Right => Some(gpui_macos::OptionAsAlt::Right),
-    });
     CURRENT.with(|c| {
         // Read the theme even when the settings are the same: its file may
         // have new colors under the same name.
@@ -869,8 +837,8 @@ pub fn set(s: Settings) -> bool {
     })
 }
 
-/// The zoom a first start picks: the system's text size (GNOME's large text,
-/// Windows' "make text bigger"), a little more on a big screen at 100%
+/// The zoom a first start picks: the system's text size (Windows' "make
+/// text bigger"), a little more on a big screen at 100%
 /// (logical px: a scaled screen already draws bigger), in tenths.
 pub fn first_zoom(display_width: Option<f32>) -> f32 {
     let text = system_text_scale().clamp(1.0, 2.0);
@@ -883,16 +851,10 @@ fn system_text_scale() -> f32 {
         let out = crate::spawn::command(cmd).args(args).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
         out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
     };
-    if cfg!(windows) {
-        // Percent, 100..225, as REG_DWORD hex.
-        return run("reg", &["query", r"HKCU\Software\Microsoft\Accessibility", "/v", "TextScaleFactor"])
-            .and_then(|o| o.split_whitespace().last().and_then(|h| u32::from_str_radix(h.trim_start_matches("0x"), 16).ok()))
-            .map_or(1.0, |p| p as f32 / 100.0);
-    }
-    if cfg!(target_os = "linux") {
-        return run("gsettings", &["get", "org.gnome.desktop.interface", "text-scaling-factor"]).and_then(|o| o.trim().parse().ok()).unwrap_or(1.0);
-    }
-    1.0
+    // Percent, 100..225, as REG_DWORD hex.
+    run("reg", &["query", r"HKCU\Software\Microsoft\Accessibility", "/v", "TextScaleFactor"])
+        .and_then(|o| o.split_whitespace().last().and_then(|h| u32::from_str_radix(h.trim_start_matches("0x"), 16).ok()))
+        .map_or(1.0, |p| p as f32 / 100.0)
 }
 
 /// The next zoom level in `steps` tenths (0 resets).
@@ -1139,19 +1101,6 @@ mod tests {
         assert_eq!((own.font_family.as_str(), own.font_size, own.ui_font_family.as_str(), own.theme.as_str()), ("layout", 14.0, "layout-ui", "ink"));
         assert_eq!(own.colors["accent"], "#abcdef");
         assert_eq!(own.colors["text"], "#ffffff");
-    }
-
-    #[test]
-    fn option_as_alt_defaults_to_auto_and_round_trips() {
-        let default: Person = serde_json::from_str("{}").unwrap();
-        assert_eq!(default.option_as_alt, OptionAsAlt::Auto);
-        for (value, expected) in [("auto", OptionAsAlt::Auto), ("off", OptionAsAlt::Off), ("on", OptionAsAlt::On), ("left", OptionAsAlt::Left), ("right", OptionAsAlt::Right)] {
-            let person: Person = serde_json::from_value(serde_json::json!({"option_as_alt": value})).unwrap();
-            let settings = Settings::compose(&person, &crate::layout::Look::default(), true);
-            assert_eq!(settings.option_as_alt, expected);
-            assert_eq!(serde_json::to_value(settings).unwrap()["option_as_alt"], value);
-        }
-        assert!(serde_json::from_value::<Person>(serde_json::json!({"option_as_alt": "invalid"})).is_err());
     }
 
     #[test]

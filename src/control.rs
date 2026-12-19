@@ -5,9 +5,6 @@
 use crate::mods::{self, Request};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
-#[cfg(unix)]
-use std::os::unix::net::{UnixListener, UnixStream};
-#[cfg(windows)]
 use uds_windows::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::time::Duration;

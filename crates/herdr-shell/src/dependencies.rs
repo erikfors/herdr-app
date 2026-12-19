@@ -384,23 +384,11 @@ fn module_specifier(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-#[cfg(unix)]
-fn symlink_directory(target: &Path, link: &Path) -> std::io::Result<()> {
-    std::os::unix::fs::symlink(target, link)
-}
-
-#[cfg(windows)]
 fn symlink_directory(target: &Path, link: &Path) -> std::io::Result<()> {
     std::os::windows::fs::symlink_dir(target, link)
 }
 
-/// Removes a symlink to a directory, which the two platforms spell differently.
-#[cfg(unix)]
-fn remove_directory_link(link: &Path) -> std::io::Result<()> {
-    std::fs::remove_file(link)
-}
-
-#[cfg(windows)]
+/// Removes a symlink to a directory.
 fn remove_directory_link(link: &Path) -> std::io::Result<()> {
     std::fs::remove_dir(link)
 }

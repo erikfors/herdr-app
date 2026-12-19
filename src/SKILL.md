@@ -126,8 +126,7 @@ the program's current keyboard mode and the same connection as typing.
 
 `terminal.select_all {terminal?}` selects a terminal's whole screen and scrollback,
 ready for `terminal.copy`. Without a target it follows keyboard focus. In vim and
-other alternate-screen apps, it selects only that screen. Cmd+A runs it on macOS;
-Linux and Windows have no default, so Ctrl+A stays with the shell.
+other alternate-screen apps, it selects only that screen. It has no default key, so Ctrl+A stays with the shell.
 
 `terminal.select {terminal?, at?: {row, col} | "cursor", to?: {row, col}, mode?: "cell" | "word" | "line"}`
 replaces the selection, at the program cursor by default. Cells are zero-based and rows
@@ -225,7 +224,7 @@ those files or the generated guide. The app rewrites them on start.
   space's machine. Read on dialog open; existing checkouts stay put. No clones
   needed, and the app does not read the TUI's config.toml.
 - Mods live in `mods/<name>/` with `main.js` for a view or `link.js` for
-  Ctrl/Cmd-clicked terminal links. They are trusted JavaScript with command
+  Ctrl-clicked terminal links. They are trusted JavaScript with command
   and network access. `mod.json` declares link rules. A personal layout's
   root `link_handlers` array selects the mods and their order. An optional
   `palette` list in `mod.json` adds named actions to the command palette.

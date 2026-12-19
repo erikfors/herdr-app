@@ -461,7 +461,6 @@ unsafe extern "C" fn on_clipboard_write(_t: GhosttyTerminal, userdata: *mut c_vo
     }
     let slot = match request.location {
         GHOSTTY_CLIPBOARD_LOCATION_STANDARD => 0,
-        GHOSTTY_CLIPBOARD_LOCATION_PRIMARY if cfg!(target_os = "linux") => 1,
         _ => return,
     };
     let text = if request.contents_len == 0 {
@@ -2043,17 +2042,6 @@ impl Vt {
     pub fn encode_key_with_alt_override(&mut self, key: GhosttyKey, mods: GhosttyMods, consumed: GhosttyMods, text: Option<&str>, unshifted: Option<char>, _force_alt: bool) -> Vec<u8> {
         unsafe {
             ghostty_key_encoder_setopt_from_terminal(self.keys, self.term);
-            #[cfg(target_os = "macos")]
-            {
-                let option_as_alt = if _force_alt { gpui_macos::OptionAsAlt::Both } else { gpui_macos::option_as_alt() };
-                let option = match option_as_alt {
-                    gpui_macos::OptionAsAlt::None => GHOSTTY_OPTION_AS_ALT_FALSE,
-                    gpui_macos::OptionAsAlt::Both => GHOSTTY_OPTION_AS_ALT_TRUE,
-                    gpui_macos::OptionAsAlt::Left => GHOSTTY_OPTION_AS_ALT_LEFT,
-                    gpui_macos::OptionAsAlt::Right => GHOSTTY_OPTION_AS_ALT_RIGHT,
-                };
-                ghostty_key_encoder_setopt(self.keys, GHOSTTY_KEY_ENCODER_OPT_MACOS_OPTION_AS_ALT, &option as *const _ as *const c_void);
-            }
             let e = self.key_event;
             ghostty_key_event_set_action(e, GHOSTTY_KEY_ACTION_PRESS);
             ghostty_key_event_set_key(e, key);
@@ -2848,37 +2836,6 @@ mod tests {
         assert_eq!(vt.selection_text(), None, "a plain click clears select-all too");
     }
 
-    #[cfg(target_os = "linux")]
-    #[test]
-    #[ignore = "manual 64 MiB scrollback performance check"]
-    fn select_all_large_scrollback() {
-        let mut vt = Vt::new(80, 25);
-        let bytes = 64usize * 1024 * 1024;
-        let lines = usize::MAX;
-        unsafe {
-            ok(ghostty_terminal_set(vt.term, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &bytes as *const _ as *const c_void), "scrollback bytes");
-            ok(ghostty_terminal_set(vt.term, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES, &lines as *const _ as *const c_void), "scrollback lines");
-        }
-        let line = format!("{}\r\n", "x".repeat(79));
-        for _ in 0..200_000 {
-            vt.write(line.as_bytes());
-        }
-        let memory = || {
-            std::fs::read_to_string("/proc/self/status").unwrap().lines()
-                .find(|line| line.starts_with("VmRSS:")).unwrap().to_owned()
-        };
-        let before = memory();
-        let started = Instant::now();
-        for _ in 0..1000 {
-            vt.select_all();
-        }
-        eprintln!("64 MiB budget, {} rows; 1000 selections: {:?}; RSS before {before}, after {}", vt.scrollbar().total, started.elapsed(), memory());
-        let text = vt.selection_text().unwrap();
-        assert!(text.starts_with(&"x".repeat(79)));
-        assert!(text.trim_end().ends_with(&"x".repeat(79)));
-        eprintln!("copy on request: {} bytes", text.len());
-    }
-
     #[test]
     fn dragging_selects_and_copies_text() {
         let mut vt = Vt::new(20, 3);
@@ -3334,8 +3291,7 @@ mod tests {
             assert_eq!(vt.take_clipboard(), [Some("hi".into()), None]);
         }
         vt.write(b"\x1b]52;p;aGk=\x07");
-        let expected = if cfg!(target_os = "linux") { Some("hi".into()) } else { None };
-        assert_eq!(vt.take_clipboard(), [None, expected]);
+        assert_eq!(vt.take_clipboard(), [None, None]);
         for sequence in [b"\x1b]52;c;?\x07".as_slice(), b"\x1b]52;c;%%%\x07", b"\x1b]52;c;/w==\x07", b"\x1b]52;s;aGk=\x07"] {
             vt.write(sequence);
             assert_eq!(vt.take_clipboard(), [None, None]);
@@ -3358,8 +3314,7 @@ mod tests {
         vt.write(b"\x1b]52;c;YQ==\x07\x1b]52;c;\x07");
         assert_eq!(vt.take_clipboard(), [Some(String::new()), None]);
         vt.write(b"\x1b]52;p;\x1b\\");
-        let expected = if cfg!(target_os = "linux") { Some(String::new()) } else { None };
-        assert_eq!(vt.take_clipboard(), [None, expected]);
+        assert_eq!(vt.take_clipboard(), [None, None]);
     }
 
     #[test]

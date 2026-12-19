@@ -306,64 +306,6 @@ mod tests {
         assert!(check_asset_list_budget(0, MAX_ASSET_LIST_NAME_BYTES + 1).is_err());
     }
 
-    /// An asset path is a grant like any other: it names the application's own
-    /// directory, and a link inside it must not turn that into the filesystem.
-    ///
-    /// The refusal is at the read rather than at the resolution, because what
-    /// protects the directory is the handle, not the judgement.
-    #[test]
-    #[cfg(unix)]
-    fn an_asset_behind_a_symlink_is_refused() {
-        let base = sandbox("symlink");
-        let root = base.join("app");
-        let outside = base.join("outside");
-        std::fs::create_dir_all(&outside).expect("somewhere outside");
-        std::fs::write(outside.join("secret.svg"), b"secret").expect("a secret");
-        std::fs::write(root.join("real.svg"), b"real").expect("an asset");
-        std::os::unix::fs::symlink(&outside, root.join("icons")).expect("a symlink");
-
-        let assets = AppAssets::new(root);
-
-        assert!(
-            assets.load("icons/secret.svg").is_err(),
-            "an asset was read through a symlink out of the application directory"
-        );
-        assert_eq!(
-            assets
-                .load("real.svg")
-                .expect("an ordinary asset")
-                .expect("its bytes")
-                .as_ref(),
-            b"real"
-        );
-        assert!(assets.resolve("../outside/secret.svg").is_none());
-
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn following_links_serves_a_linked_folder_but_not_traversal() {
-        let base = sandbox("following");
-        let root = base.join("app");
-        let outside = base.join("dotfiles");
-        std::fs::create_dir_all(&outside).expect("somewhere outside");
-        std::fs::write(outside.join("check.svg"), b"check").expect("an icon");
-        std::fs::write(base.join("secret.svg"), b"secret").expect("a secret");
-        std::os::unix::fs::symlink(&outside, root.join("icons")).expect("a linked folder");
-        std::os::unix::fs::symlink(outside.join("check.svg"), root.join("one.svg")).expect("a linked file");
-
-        let assets = AppAssets::new(root).following_links();
-
-        let read = |path: &str| assets.load(path).expect("loads").expect("its bytes").into_owned();
-        assert_eq!(read("icons/check.svg"), b"check");
-        assert_eq!(read("one.svg"), b"check");
-        assert_eq!(assets.list("icons").expect("lists"), vec![SharedString::from("check.svg")]);
-        assert!(assets.load("../secret.svg").is_err(), "`..` still leaves the directory");
-
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
     #[test]
     #[cfg(windows)]
     fn following_links_still_refuses_a_drive_path() {

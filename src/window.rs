@@ -33,39 +33,9 @@ use std::time::{Duration, Instant, SystemTime};
 const HEADER_HEIGHT: f32 = 30.0;
 const HANDLE: f32 = 6.0;
 
-// The three native buttons plus their trailing breathing room (also used by the tabs mod).
-const TRAFFIC_LIGHT_WIDTH: f32 = 64.0;
-
-fn traffic_light_divider_inset(n: &Node, axis: Axis, index: usize, macos: bool, zoom: f32) -> f32 {
-    if !macos || axis != Axis::Row || n.titlebar != Some(crate::layout::Titlebar::Layout) {
-        return 0.0;
-    }
-    let Some([x, _]) = n.traffic_lights else { return 0.0 };
-    let shown: Vec<_> = n.children().iter().filter(|child| !child.hidden).collect();
-    let mut edge = n.padding.map_or(0.0, |padding| padding.axes().1)
-        + index as f32 * (n.gap.unwrap_or(0.0) + n.divider.as_ref().map_or(0.0, |line| line.width));
-    for child in shown.iter().take(index + 1) {
-        let Some(Span::Px { px }) = child.size else { return 0.0 };
-        edge += px;
-    }
-    if edge * zoom < x || edge * zoom > x + TRAFFIC_LIGHT_WIDTH {
-        return 0.0;
-    }
-    // Keep the toolbar continuous above the rail; the divider starts with the content.
-    shown.iter().skip(index).take(2).filter_map(|column| {
-        let header = column.children().iter().find(|child| !child.hidden)?;
-        match header.size {
-            Some(Span::Px { px }) if header.window_drag => Some(px),
-            _ => None,
-        }
-    }).reduce(f32::min).unwrap_or(0.0)
-}
-
-fn separator_line(row: bool, width: f32, color: Hsla, top: f32) -> Div {
+fn separator_line(row: bool, width: f32, color: Hsla) -> Div {
     div().bg(color)
-        .when(row, |d| d.w(px(width)))
-        .when(row && top == 0.0, |d| d.h_full())
-        .when(row && top > 0.0, |d| d.absolute().top(px(top)).bottom_0())
+        .when(row, |d| d.w(px(width)).h_full())
         .when(!row, |d| d.h(px(width)).w_full())
 }
 
@@ -104,14 +74,11 @@ pub fn shell() -> String {
     if let Some(sh) = crate::wsl::shell() {
         return sh;
     }
-    if cfg!(windows) {
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        return std::env::split_paths(&path)
-            .map(|dir| dir.join("pwsh.exe"))
-            .find(|exe| exe.is_file())
-            .map_or_else(|| "powershell.exe".into(), |exe| exe.to_string_lossy().into_owned());
-    }
-    std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into())
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .map(|dir| dir.join("pwsh.exe"))
+        .find(|exe| exe.is_file())
+        .map_or_else(|| "powershell.exe".into(), |exe| exe.to_string_lossy().into_owned())
 }
 
 fn unix_agent_argv(sh: String, cmd: Vec<String>, login: bool) -> Vec<String> {
@@ -758,12 +725,6 @@ impl AppWindow {
         }));
         let closing = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
-            // macOS: the red button hides the app instead, so alerts keep ringing;
-            // the Dock icon or a new launch brings it back, Cmd+Q quits.
-            if cfg!(target_os = "macos") {
-                cx.hide();
-                return false;
-            }
             let _ = closing.update(cx, |this, cx| {
                 this.drain_documents(window, cx);
                 this.close_mods_now(std::time::Instant::now() + Duration::from_millis(250), window, cx);
@@ -779,8 +740,6 @@ impl AppWindow {
             mods::set_shared("layout".into(), json!("erik-conversations"));
         }
         let missing = w.load_initial_layout(window, cx);
-        #[cfg(target_os = "macos")]
-        crate::macos::refresh_menus(cx);
         w.publish(cx);
         w.publish_layout_options();
         w.show_layout_notes(window, cx);
@@ -1283,8 +1242,6 @@ impl AppWindow {
             self.drop_layout_copies(window, cx);
         }
         self.load_layout(&next);
-        #[cfg(target_os = "macos")]
-        crate::macos::refresh_menus(cx);
         self.apply_look(window, cx);
         // Whatever the new layout shows takes the keyboard.
         self.focused_pane = None;
@@ -3040,12 +2997,12 @@ impl AppWindow {
                 return crate::remote_shell::launch(cmd);
             }
             let sh = shell();
-            if cfg!(windows) && crate::wsl::active().is_none() {
+            if crate::wsl::active().is_none() {
                 // PowerShell has no `-ic`: run it, then stay. `&` finds npm's `.cmd` shims too.
                 return vec![sh, "-NoExit".into(), "-Command".into(), crate::programs::powershell_line(&cmd)];
             }
-            // macOS and WSL terminal sessions load login profiles, including their PATH.
-            unix_agent_argv(sh, cmd, cfg!(target_os = "macos") || crate::wsl::active().is_some())
+            // WSL terminal sessions load login profiles, including their PATH.
+            unix_agent_argv(sh, cmd, true)
         })
     }
 
@@ -4194,8 +4151,6 @@ impl AppWindow {
                 cx.quit();
             }
             "window.close" | "window.minimize" | "window.maximize" => return self.window_command(name, window, cx),
-            // Hiding apps is macOS's (bound natively there).
-            "app.hide" | "app.hide_others" | "app.show_all" => return,
             other => {
                 tracing::warn!("command {other:?} is listed but not handled");
                 return;
@@ -4769,11 +4724,6 @@ impl AppWindow {
         }
         if changed.iter().any(|p| top(p) == "layouts") {
             self.check_layout_file(window, cx);
-        }
-        // The View menu lists the layouts (not their saved clicks in layouts/.state).
-        #[cfg(target_os = "macos")]
-        if changed.iter().any(|p| p.parent() == Some(std::path::Path::new("layouts"))) {
-            crate::macos::refresh_menus(cx);
         }
         let changed_mods: BTreeSet<String> = changed.iter().filter_map(|p| crate::files::mod_of(p)).collect();
         let edited: BTreeSet<String> = changed_mods.into_iter().filter(|name| {
@@ -5408,13 +5358,7 @@ impl AppWindow {
         let mut sep = div().flex_none().relative().flex().items_center().justify_center();
         sep = if row { sep.w(px(width)).h_full() } else { sep.h(px(width)).w_full() };
         if let Some((w, color)) = line {
-            let top = traffic_light_divider_inset(n, axis, index, cfg!(target_os = "macos"), zoom) * zoom;
-            if top > 0.0
-                && let Some(Paint::Color(background)) = n.children().iter().filter(|child| !child.hidden).nth(index).and_then(|child| child.background.as_ref())
-            {
-                sep = sep.bg(c(background));
-            }
-            sep = sep.child(separator_line(row, w, color, top));
+            sep = sep.child(separator_line(row, w, color));
         }
         if resizable {
             let container = n.id.clone();
@@ -6234,10 +6178,8 @@ impl Render for AppWindow {
         if mods::publish_window(self.window_json(window)) {
             self.refresh_snapshot_mods(cx);
         }
-        // On these platforms GPUI keeps the last in-window position after pointer exit.
-        // On macOS is_window_hovered reports keyboard focus.
-        self.divider_window_hovered = !cfg!(any(target_os = "linux", target_os = "windows", target_os = "freebsd"))
-            || window.is_window_hovered();
+        // GPUI keeps the last in-window position after pointer exit.
+        self.divider_window_hovered = window.is_window_hovered();
         // Mods can reorder agents without a window command.
         if self.shows_agent() {
             self.sync_terminal_padding(cx);
@@ -6265,11 +6207,6 @@ impl Render for AppWindow {
             .text_color(c("foreground"))
             .font_family(settings::get().ui_font_family.clone())
             .on_action(cx.listener(|this, a: &ShellAction, w, cx| {
-                #[cfg(any(target_os = "macos", test))]
-                if matches!(a.id(), "terminal.copy" | "terminal.paste")
-                    && crate::macos::dispatch_edit(a, this.terms.values().any(|t| t.view.read(cx).owns_keyboard_focus(w, cx)), w, cx) {
-                    return;
-                }
                 // Nothing selected: the copy chord goes to the program (#216).
                 if a.id() == "terminal.copy" {
                     if !this.copy_key(w, cx) {
@@ -6282,11 +6219,6 @@ impl Render for AppWindow {
             .on_action(cx.listener(|this, a: &crate::keys::CommandBinding, w, cx| {
                 match a.command() {
                     Ok((name, args)) => {
-                        #[cfg(target_os = "macos")]
-                        if let Some(action) = crate::macos::action(&name) {
-                            w.dispatch_action(action, cx);
-                            return;
-                        }
                         this.run_key(&name, args, w, cx);
                     }
                     Err(error) => this.command_error("Key binding", &error, w, cx),
@@ -6520,7 +6452,7 @@ mod tests {
     #[gpui::test]
     fn image_invalidation_drops_cached_atlas_tiles_without_loading_missing_assets(cx: &mut TestAppContext) {
         use gpui::{ImgResourceLoader, Resource};
-        let temp = if cfg!(target_os = "linux") { crate::test_tmp() } else { std::env::temp_dir() };
+        let temp = std::env::temp_dir();
         let home = temp.join(format!("herdr-image-atlas-test-{}", std::process::id()));
         std::fs::create_dir_all(&home).unwrap();
         let file = home.join("image.gif");
@@ -6608,7 +6540,7 @@ mod tests {
                 encoder.encode_frame(image::Frame::new(image::RgbaImage::from_pixel(2, 2, image::Rgba(color)))).unwrap();
             }
         }
-        let temp = if cfg!(target_os = "linux") { crate::test_tmp() } else { std::env::temp_dir() };
+        let temp = std::env::temp_dir();
         let dir = temp.join(format!("herdr-many-images-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let sources: Vec<_> = (0..24).map(|id| {
@@ -6701,7 +6633,7 @@ mod tests {
                 element
             }
         }
-        let temp = if cfg!(target_os = "linux") { crate::test_tmp() } else { std::env::temp_dir() };
+        let temp = std::env::temp_dir();
         let home = temp.join(format!("herdr-image-release-test-{}", std::process::id()));
         std::fs::create_dir_all(&home).unwrap();
         let gif = home.join("animated.gif");
@@ -6768,7 +6700,7 @@ mod tests {
 
     #[test]
     fn directory_changes_include_nested_assets() {
-        let temp = if cfg!(target_os = "linux") { crate::test_tmp() } else { std::env::temp_dir() };
+        let temp = std::env::temp_dir();
         let home = temp.join(format!("herdr-image-directory-test-{}", std::process::id()));
         std::fs::create_dir_all(home.join("mods/probe/nested")).unwrap();
         std::fs::write(home.join("mods/probe/nested/icon.svg"), "svg").unwrap();
@@ -6844,28 +6776,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn other_shells_run_the_command_on_the_app_path_then_return_to_the_shell() {
-        use std::os::unix::fs::PermissionsExt;
-        let temp = if cfg!(target_os = "linux") { std::path::PathBuf::from("/var/tmp") } else { std::env::temp_dir() };
-        let dir = temp.join(format!("herdr-other-shell-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        // Stands in for nushell: it would fail on sh syntax, so it only records how it was started.
-        let nu = dir.join("nu");
-        std::fs::write(&nu, "#!/bin/sh\nprintf 'shell:%s\\n' \"$@\"\n").unwrap();
-        std::fs::set_permissions(&nu, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let task = "a 'quoted' task; $(not-a-command)\nnext line";
-        // `env` is found only on this PATH, not on the PATH the terminal starts with.
-        let cmd = vec!["env".to_owned(), "printf".to_owned(), "[%s]\n".to_owned(), task.to_owned(), "".to_owned()];
-        for login in [false, true] {
-            let run = super::unix_agent_argv(nu.to_string_lossy().into(), cmd.clone(), login);
-            let out = std::process::Command::new(&run[0]).args(&run[1..]).env("PATH", "/nonexistent").output().unwrap();
-            assert_eq!(String::from_utf8(out.stdout).unwrap(), format!("[{task}]\n[]\nshell:-i\n"));
-        }
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
     #[test]
     fn early_launch_failures_show_exit_code_and_last_output_lines() {
         let mut record = serde_json::json!({"reason":"exited", "exit_code":127, "created_ms":1000, "finished_ms":3000});
@@ -6882,41 +6792,6 @@ mod tests {
         record["reason"] = "killed".into();
         assert!(super::launch_failure(&record, "").is_none());
         assert!(super::launch_failure(&serde_json::Value::Null, "").is_none());
-    }
-
-    #[gpui::test]
-    fn traffic_light_dividers_start_below_the_toolbar(cx: &mut TestAppContext) {
-        use std::{cell::Cell, rc::Rc};
-        let mut layout: crate::layout::Node = serde_json::from_str(include_str!("../defaults/layouts/main.json")).unwrap();
-        let context = cx.add_empty_window();
-        for (macos, titlebar, width, zoom, expected) in [
-            (true, crate::layout::Titlebar::Layout, 44.0, 1.0, 46.0),
-            (true, crate::layout::Titlebar::Layout, 90.0, 0.75, 46.0),
-            (true, crate::layout::Titlebar::Layout, 60.0, 1.5, 0.0),
-            (true, crate::layout::Titlebar::Layout, 60.0, 1.0, 46.0),
-            (true, crate::layout::Titlebar::Layout, 76.0, 1.0, 46.0),
-            (true, crate::layout::Titlebar::Layout, 268.0, 1.0, 0.0),
-            (false, crate::layout::Titlebar::Layout, 44.0, 1.0, 0.0),
-            (true, crate::layout::Titlebar::System, 44.0, 1.0, 0.0),
-        ] {
-            layout.titlebar = Some(titlebar);
-            layout.children_mut().unwrap()[0].size = Some(crate::layout::Size::Px { px: width });
-            let top = super::traffic_light_divider_inset(&layout, crate::layout::Axis::Row, 0, macos, zoom);
-            assert_eq!(top, expected);
-            let bounds = Rc::new(Cell::new(gpui::Bounds::default()));
-            let observed = bounds.clone();
-            context.draw(point(px(0.0), px(0.0)), size(px(1.0), px(100.0)), move |_, _| {
-                div().size_full().relative().flex().items_center().justify_center().child(
-                    super::separator_line(true, 1.0, gpui::rgb(0xffffff).into(), top).child(
-                        gpui::canvas(move |bounds, _, _| observed.set(bounds), |_, _, _, _| {}).size_full()
-                    )
-                )
-            });
-            assert_eq!(bounds.get().origin.y, px(expected));
-            assert_eq!(bounds.get().size.height, px(100.0 - expected));
-        }
-        layout.traffic_lights = None;
-        assert_eq!(super::traffic_light_divider_inset(&layout, crate::layout::Axis::Row, 0, true, 1.0), 0.0);
     }
 
     #[gpui::test]
@@ -7118,25 +6993,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
         let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         assert!(out.status.success() && log.contains("1 passed"), "{log}");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_failed_relaunch_does_not_stop_layout_saves() {
-        in_own_process_with("failed_relaunch", &[("PATH", "/no-relaunch-helper")]);
-    }
-
-    #[cfg(unix)]
-    #[gpui::test]
-    fn failed_relaunch(cx: &mut gpui::TestAppContext) {
-        if !running_alone("failed_relaunch") { return; }
-        let (view, cx) = open_heavy(cx, 0);
-        cx.update(|window, cx| view.update(cx, |this, cx| {
-            let reply = this.run_as("app.restart", serde_json::json!({}), false, window, cx);
-            assert!(reply["error"].as_str().unwrap().contains("cannot restart"));
-            assert!(!this.draining);
-            assert!(!super::QUITTING.load(std::sync::atomic::Ordering::SeqCst));
-        }));
     }
 
     /// In the process `in_own_process` started for `name`: whether to go on.
@@ -9729,7 +9585,7 @@ export default class Probe extends View {
                 assert!(this.terms[expected].focus.is_focused(window));
             });
         }
-        let (left, right) = if cfg!(target_os = "macos") { ("cmd-alt-left", "cmd-alt-right") } else { ("alt-h", "alt-l") };
+        let (left, right) = ("alt-h", "alt-l");
         cx.simulate_keystrokes(left);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         view.update_in(cx, |this, window, cx| {

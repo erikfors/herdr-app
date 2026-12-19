@@ -200,12 +200,6 @@ fn run_wsl_input(mut command: Command, timeout: Duration, input: Option<&[u8]>) 
         ));
         let mut options = std::fs::OpenOptions::new();
         options.read(true).write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        #[cfg(windows)]
         {
             use std::os::windows::fs::OpenOptionsExt;
             options.share_mode(7);
@@ -707,28 +701,6 @@ pub fn linux_path_if_active(path: &Path) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    // The cleanup assertion inventories this process's capture files.
-    static CAPTURE_TESTS: Mutex<()> = Mutex::new(());
-
-    #[cfg(unix)]
-    #[test]
-    fn guest_exec_requires_the_working_directory() {
-        let run = |dir: &Path| {
-            Command::new("sh").args(["-c", EXEC_IN_DIR, "sh"]).arg(dir)
-                .args(["printf", "%s", "literal $HOME; *"])
-                .output().unwrap()
-        };
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let valid = run(root);
-        assert!(valid.status.success());
-        assert_eq!(valid.stdout, b"literal $HOME; *");
-
-        let missing = root.join("Cargo.toml/missing");
-        let invalid = run(&missing);
-        assert!(!invalid.status.success());
-        assert!(invalid.stdout.is_empty());
-        assert!(String::from_utf8_lossy(&invalid.stderr).contains(&*missing.to_string_lossy()));
-    }
 
     #[test]
     fn session_is_a_literal_environment_assignment() {
@@ -737,46 +709,6 @@ mod tests {
         assert_eq!(cmd.get_args().count(), 0);
         append_session(&mut cmd, Some("session 日本語 $HOME; x".into()));
         assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["HC_SESSION=session 日本語 $HOME; x"]);
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn guest_saves_preserve_modes_links_and_reject_stale_content() {
-        let _guard = CAPTURE_TESTS.lock().unwrap();
-        use std::os::unix::{ffi::OsStrExt, fs::{PermissionsExt, symlink}};
-        let root = std::env::temp_dir().join(format!("herdr-guest-save-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
-        std::fs::create_dir_all(&root).unwrap();
-        let save = |path: &Path, text: &str, expected| write_text_with(Command::new("sh"), path.to_str().unwrap(), text, expected);
-        for mode in [0o600, 0o755] {
-            let path = root.join(format!("日本語 ' $x back\\slash {mode}. \n"));
-            save(&path, "original\n", None).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
-            let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
-            let xattr = b"project";
-            // SAFETY: the path, name and payload remain valid for the call.
-            let set = unsafe {
-                libc::setxattr(c_path.as_ptr(), c"user.herdr-test".as_ptr(), xattr.as_ptr().cast(), xattr.len(), 0)
-            };
-            assert_eq!(set, 0, "{}", std::io::Error::last_os_error());
-            let link = root.join(format!("link-{mode}"));
-            symlink(&path, &link).unwrap();
-            save(&link, "new\0日本語\n", Some("original\n")).unwrap();
-            assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
-            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, mode);
-            let mut copied = [0u8; 7];
-            // SAFETY: the output buffer is writable for the size passed.
-            let read = unsafe {
-                libc::getxattr(c_path.as_ptr(), c"user.herdr-test".as_ptr(), copied.as_mut_ptr().cast(), copied.len())
-            };
-            assert_eq!(read, xattr.len() as isize, "{}", std::io::Error::last_os_error());
-            assert_eq!(&copied, xattr);
-            assert_eq!(std::fs::read_to_string(&path).unwrap(), "new\0日本語\n");
-            assert!(save(&path, "bad", Some("original\n")).is_err());
-            assert!(save(&path, "bad", None).is_err());
-            assert_eq!(std::fs::read_to_string(&path).unwrap(), "new\0日本語\n");
-        }
-        assert!(!std::fs::read_dir(&root).unwrap().any(|p| p.unwrap().file_name().to_string_lossy().starts_with(".herdr-app-write")));
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -888,77 +820,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn core_probe_distinguishes_missing_from_unreachable() {
-        use std::os::unix::process::ExitStatusExt;
-        let output = |code, stdout: &[u8]| Output {
-            status: std::process::ExitStatus::from_raw(code << 8),
-            stdout: stdout.to_vec(),
-            stderr: b"distribution unavailable".to_vec(),
-        };
-        assert_eq!(core_probe_result(&output(3, b"")), Ok(None));
-        assert!(
-            core_probe_result(&output(1, b""))
-                .unwrap_err()
-                .contains("distribution unavailable")
-        );
-        assert_eq!(
-            core_probe_result(&output(0, b"/home/test/hc\n")),
-            Ok(Some("/home/test/hc".into()))
-        );
-        assert!(core_probe_result(&output(0, b"")).is_err());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn environment_capture_handles_chatty_shell_timeout_and_output_limit() {
-        let _guard = CAPTURE_TESTS.lock().unwrap();
-        let mut chatty = Command::new("sh");
-        chatty.args(["-c", "head -c 262144 /dev/zero; printf guest-env"]);
-        let before: Vec<_> = std::fs::read_dir(std::env::temp_dir())
-            .unwrap()
-            .flatten()
-            .filter(|e| {
-                e.file_name()
-                    .to_string_lossy()
-                    .starts_with(&format!("herdr-wsl-env-{}-", std::process::id()))
-            })
-            .map(|e| e.path())
-            .collect();
-        let bytes = run_wsl_timed(chatty, Duration::from_secs(2))
-            .unwrap()
-            .stdout;
-        assert_eq!(bytes.len(), 262144 + 9);
-        assert!(bytes.ends_with(b"guest-env"));
-        let mut oversized = Command::new("sh");
-        oversized.args(["-c", "head -c 2097152 /dev/zero"]);
-        assert!(
-            run_wsl_timed(oversized, Duration::from_secs(2))
-                .unwrap_err()
-                .contains("output exceeds")
-        );
-        let mut slow = Command::new("sh");
-        slow.args(["-c", "exec sleep 2"]);
-        let start = std::time::Instant::now();
-        assert_eq!(
-            run_wsl_timed(slow, Duration::from_millis(50)).unwrap_err(),
-            TIMEOUT_ERROR
-        );
-        assert!(start.elapsed() < Duration::from_secs(1));
-        let after: Vec<_> = std::fs::read_dir(std::env::temp_dir())
-            .unwrap()
-            .flatten()
-            .filter(|e| {
-                e.file_name()
-                    .to_string_lossy()
-                    .starts_with(&format!("herdr-wsl-env-{}-", std::process::id()))
-            })
-            .map(|e| e.path())
-            .collect();
-        assert_eq!(before, after, "capture files must be removed on all paths");
-    }
-
     #[test]
     fn decodes_wsl_output() {
         let text = "Ubuntu\r\n日本語\r\n";
@@ -993,104 +854,6 @@ mod tests {
         let guest = linux_path(&host, distro).unwrap();
         let back = host_path(Path::new(&guest), distro).unwrap();
         assert_eq!(host.canonicalize().unwrap(), back.canonicalize().unwrap());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn core_probe_preserves_spaces_quotes_and_globs() {
-        use std::os::unix::fs::PermissionsExt;
-        let root = std::env::temp_dir().join(format!("herdr-wsl-probe-{}", std::process::id()));
-        let home = root.join("home O'Brien [literal]");
-        let bin = home.join(".local/bin");
-        std::fs::create_dir_all(&bin).unwrap();
-        let core = bin.join("hc");
-        std::fs::write(&core, "#!/bin/sh\nprintf 'hc 0.1.0\\n'\n").unwrap();
-        std::fs::set_permissions(&core, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let probe = |configured: &str, shell: &Path| {
-            Command::new("/bin/sh")
-                .args(["-c", find_core_script(), "sh", configured])
-                .env("HOME", &home)
-                .env("SHELL", shell)
-                .env("PATH", "/nonexistent")
-                .env("PROBE_CORE", &core)
-                .output()
-                .unwrap()
-        };
-        for configured in [core.to_str().unwrap(), "~/.local/bin/hc", ""] {
-            let out = probe(configured, Path::new("/bin/false"));
-            assert!(
-                out.status.success(),
-                "{}",
-                String::from_utf8_lossy(&out.stderr)
-            );
-            assert_eq!(
-                String::from_utf8(out.stdout)
-                    .unwrap()
-                    .trim_end_matches('\n'),
-                core.to_str().unwrap()
-            );
-        }
-        // A login shell may itself live at a path containing spaces.
-        let login = root.join("login shell");
-        std::fs::write(&login, "#!/bin/sh\nprintf '%s\\n' \"$PROBE_CORE\"\n").unwrap();
-        std::fs::set_permissions(&login, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let out = probe("", &login);
-        assert!(out.status.success());
-        assert_eq!(
-            String::from_utf8(out.stdout)
-                .unwrap()
-                .trim_end_matches('\n'),
-            core.to_str().unwrap()
-        );
-        // A configured executable that isn't hc must not prevent usual-dir discovery.
-        let fake = root.join("not hc");
-        std::fs::write(&fake, "#!/bin/sh\necho other\n").unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(
-            probe(fake.to_str().unwrap(), Path::new("/bin/false"))
-                .status
-                .success()
-        );
-        // A Windows core left in settings must be skipped, without even running it.
-        let windows = root.join("hc.ExE");
-        let marker = root.join("host-was-run");
-        std::fs::write(
-            &windows,
-            format!(
-                "#!/bin/sh\nprintf ran > '{}'\necho 'hc 0.1.0'\n",
-                marker.display()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&windows, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let out = probe(windows.to_str().unwrap(), Path::new("/bin/false"));
-        assert!(out.status.success());
-        assert_eq!(
-            String::from_utf8(out.stdout)
-                .unwrap()
-                .trim_end_matches('\n'),
-            core.to_str().unwrap()
-        );
-        assert!(!marker.exists());
-        // An extensionless symlink must not execute PE bytes, in either probe mode.
-        std::fs::write(&windows, format!("MZ=1\nprintf ran > '{}'\necho 'hc 0.1.0'\n", marker.display())).unwrap();
-        let alias = root.join("renamed hc");
-        std::os::unix::fs::symlink(&windows, &alias).unwrap();
-        let out = probe(alias.to_str().unwrap(), Path::new("/bin/false"));
-        assert_eq!(String::from_utf8(out.stdout).unwrap().trim_end(), core.to_str().unwrap());
-        let version = |bin: &Path| Command::new("/bin/sh")
-            .args(["-c", find_core_script(), "sh"]).arg(bin).arg("version").output().unwrap();
-        assert_eq!(version(&alias).status.code(), Some(3));
-        assert!(!marker.exists());
-        assert!(version(&core).status.success(), "guest scripts are valid cores");
-        // Install must return the freshly installed binary, not the first hc on PATH.
-        let installed = root.join("herdr-core");
-        std::os::unix::fs::symlink(&core, &installed).unwrap();
-        let out = Command::new("/bin/sh").args(["-c", find_core_script(), "sh", "", "installed"])
-            .env("HC_INSTALL_DIR", &root).env("PATH", &bin).output().unwrap();
-        assert!(out.status.success());
-        assert_eq!(String::from_utf8(out.stdout).unwrap().trim_end(), installed.to_str().unwrap());
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

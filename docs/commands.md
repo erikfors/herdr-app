@@ -533,7 +533,7 @@ No arguments.
 
 ## `app.settings`
 
-Open Settings. Sections are look, machines, alerts, and keyboard (macOS only).
+Open Settings. Sections are look, machines and alerts.
 
 | Argument | Required |
 |---|---|
@@ -541,7 +541,7 @@ Open Settings. Sections are look, machines, alerts, and keyboard (macOS only).
 
 ## `app.test_notification`
 
-Send a test system notification now (macOS asks for permission the first time).
+Send a test system notification now.
 
 No arguments.
 
@@ -585,31 +585,13 @@ No arguments.
 
 ## `app.quit`
 
-Quit (macOS).
-
-No arguments.
-
-## `app.hide`
-
-Hide the app (macOS).
-
-No arguments.
-
-## `app.hide_others`
-
-Hide other apps (macOS).
-
-No arguments.
-
-## `app.show_all`
-
-Show all apps (macOS).
+Quit.
 
 No arguments.
 
 ## `window.close`
 
-Close the window (on Linux, quits).
+Close the window.
 
 No arguments.
 
