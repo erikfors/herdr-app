@@ -25,15 +25,14 @@ struct Revisions {
 }
 
 impl Revisions {
-    fn changed(&mut self, changed: &Changed, rescan: bool) {
-        if rescan {
-            self.next += 1;
-            self.all = self.next;
-        }
-        for root in changed.iter().filter_map(|path| mod_of(path).map(|name| PathBuf::from("mods").join(name))).collect::<HashSet<_>>() {
-            self.next += 1;
-            self.roots.insert(root, self.next);
-        }
+    fn rescanned(&mut self) {
+        self.next += 1;
+        self.all = self.next;
+    }
+
+    fn edited(&mut self, name: &str) {
+        self.next += 1;
+        self.roots.insert(PathBuf::from("mods").join(name), self.next);
     }
 }
 
@@ -57,6 +56,25 @@ impl FileEvents {
             Some((*revisions.roots.entry(relative.to_path_buf()).or_insert(all)).max(all))
         }
     }
+
+    /// Mods whose files really changed get new code. The watcher alone does not
+    /// decide this: an event for a mod whose files are unchanged (the startup
+    /// install of shipped mods) would give copies loaded after it a separate
+    /// module, while copies loaded before keep the first one.
+    pub fn edited<'a>(&self, names: impl IntoIterator<Item = &'a String>) {
+        let mut revisions = self.revisions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for name in names {
+            revisions.edited(name);
+        }
+    }
+}
+
+fn record_event(revisions: &Mutex<Revisions>, base: &Path, event: notify::Result<notify::Event>) -> Changed {
+    let (changed, rescan) = changes(base, event);
+    if rescan {
+        revisions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).rescanned();
+    }
+    changed
 }
 
 fn changes(base: &Path, event: notify::Result<notify::Event>) -> (Changed, bool) {
@@ -84,10 +102,7 @@ pub fn watch(home: &Path, #[cfg(test)] executor: gpui::BackgroundExecutor) -> Op
     let revisions = Arc::new(Mutex::new(Revisions::default()));
     let event_revisions = revisions.clone();
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-        let mut revisions = event_revisions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (changed, rescan) = changes(&base, event);
-        revisions.changed(&changed, rescan);
-        drop(revisions);
+        let changed = record_event(&event_revisions, &base, event);
         if !changed.is_empty() {
             #[cfg(not(test))]
             let _ = tx.send_blocking(changed);
@@ -424,18 +439,30 @@ mod tests {
         let other = Path::new("/home/probe/mods/other");
         assert_eq!(revision(first), Some(0));
         assert_eq!(revision(other), Some(0));
-        events.revisions.lock().unwrap().changed(&vec!["mods/one/main.js".into()], false);
+        events.edited([&"one".to_string()]);
         assert_eq!(revision(first), Some(1));
         assert_eq!(revision(other), Some(0));
         // No copy registration is needed for a root edited while closed.
-        events.revisions.lock().unwrap().changed(&vec!["mods/closed/main.js".into()], false);
+        events.edited([&"closed".to_string()]);
         assert_eq!(revision(Path::new("/home/probe/mods/closed")), Some(2));
-        let changed = Vec::new();
-        events.revisions.lock().unwrap().changed(&changed, true);
+        let changed = record_event(&events.revisions, Path::new("/home/probe"),
+            Ok(notify::Event::new(notify::EventKind::Any).set_flag(notify::event::Flag::Rescan)));
         assert!(revision(first).unwrap() > 2);
         assert!(revision(other).unwrap() > 2);
         assert!(changed.is_empty(), "a rescan must not request mod hot reloads");
         assert_eq!(revision(Path::new("/outside")), None);
+    }
+
+    #[test]
+    fn a_mod_event_alone_keeps_the_code_copies_share() {
+        let base = Path::new("/home/probe");
+        let events = FileEvents::for_test(base.to_path_buf());
+        let revision = events.revision_provider();
+        let root = base.join("mods/one");
+        assert_eq!(revision(&root), Some(0));
+        let event = notify::Event::new(notify::EventKind::Any).add_path(base.join("mods/one/main.js"));
+        assert_eq!(record_event(&events.revisions, base, Ok(event)), vec![PathBuf::from("mods/one/main.js")]);
+        assert_eq!(revision(&root), Some(0), "the window decides whether the files changed");
     }
 
     #[test]
@@ -447,12 +474,9 @@ mod tests {
         events.push(Err(notify::Error::generic("missed events")));
         events.push(Ok(notify::Event::new(notify::EventKind::Any).set_flag(notify::event::Flag::Rescan)));
         for event in events {
-            let mut revisions = Revisions::default();
-            revisions.roots.insert("mods/one".into(), 0);
-            revisions.roots.insert("mods/two".into(), 0);
-            let (changed, rescan) = changes(base, event);
-            revisions.changed(&changed, rescan);
-            assert!(revisions.all > 0);
+            let revisions = Mutex::new(Revisions::default());
+            let changed = record_event(&revisions, base, event);
+            assert!(revisions.lock().unwrap().all > 0);
             assert!(!changed.contains(&PathBuf::from("mods/one")));
             assert!(!changed.contains(&PathBuf::from("mods/two")));
         }
@@ -461,18 +485,17 @@ mod tests {
     #[test]
     fn rescan_keeps_real_edits_without_reloading_other_mods() {
         let base = Path::new("/home/probe");
-        let mut revisions = Revisions::default();
-        revisions.roots.insert("mods/one".into(), 0);
-        revisions.roots.insert("mods/two".into(), 0);
+        let revisions = Mutex::new(Revisions::default());
         let event = notify::Event::new(notify::EventKind::Any)
             .set_flag(notify::event::Flag::Rescan)
             .add_path(base.join("mods/one/main.js"));
-        let (changed, rescan) = changes(base, Ok(event));
-        revisions.changed(&changed, rescan);
+        let changed = record_event(&revisions, base, Ok(event));
         assert_eq!(changed, vec![PathBuf::from("mods/one/main.js")]);
+        let mut revisions = revisions.into_inner().unwrap();
         assert!(revisions.all > 0);
+        revisions.edited("one");
         assert!(revisions.roots[Path::new("mods/one")] > revisions.all);
-        assert_eq!(revisions.roots[Path::new("mods/two")], 0);
+        assert!(!revisions.roots.contains_key(Path::new("mods/two")));
     }
 
     #[test]

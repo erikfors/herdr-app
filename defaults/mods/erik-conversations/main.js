@@ -6,7 +6,7 @@ import { ChatMenu, openChatMenu, chatTarget, editDialogSize, nameDialogSize } fr
 import { ChatTreePanel, openTreeControl } from "./tree-panel.js";
 import { ChatMcpPanel, openChatMcp } from "./chat-mcp.js";
 import { isUnread, openUnreadChat, reconcileUnread } from "./unread.js";
-import { ChatLauncher, reconcileChatLaunches, hasLaunchProfileAdapter, captureChatLaunchContext, chatLaunchFolderArgs, chatLaunchFocus, openNewChat, newChatEntry, currentNewChat } from "./chat-launcher.js";
+import { ChatLauncher, reconcileChatLaunches, settleChatPlaceholders, hasLaunchProfileAdapter, captureChatLaunchContext, chatLaunchFolderArgs, chatLaunchFocus, openNewChat, newChatEntry, currentNewChat } from "./chat-launcher.js";
 import { reconcileChatTitles, chatDisplayTitle } from "./chat-titles.js";
 import { ChatSettingsEditor } from "./chat-settings.js";
 import { initializeNativeChatLauncher } from "./native-chat-launch.js";
@@ -627,9 +627,14 @@ export default class Conversations extends View {
     reconcileChatTitles();
     if (this.workspacePanel) return this.workspacePanel.render(cx);
     reconcileWorkspaceLaunches();
-    ensureWorkspaceTerminals();
-    reconcileUnread();
     const t = colors(), all = spaces(), p = props();
+    // The bar and rail blocks run their own copy of the mod; one copy tidies tabs, or each
+    // would send the same close and all but the first would fail.
+    if (!p?.space && !p?.part && !p?.overlay) {
+      settleChatPlaceholders();
+      ensureWorkspaceTerminals();
+    }
+    reconcileUnread();
     const space = all.find(s => p?.space ? s.id === p.space &&
       (!("machine" in p) || (s.machine ?? null) === p.machine) : s.active);
     if (p?.space) {
