@@ -4,40 +4,11 @@ Herdr is a desktop app for terminals and coding agents. Keep work in spaces, see
 
 ## Install
 
-### Linux and macOS
+This is Erik's personal Windows build of Herdr. Build and install it from this checkout (see [Build from source](#build-from-source)).
+Herdr appears in the Start menu and `%LOCALAPPDATA%\Programs\herdr-app` is added to your user PATH.
+It needs [herdr-core](https://github.com/herdrdev/herdr-core); the app can help install or update a core it cannot use.
 
-```sh
-curl -fsSL https://releases.herdr.dev/app/install.sh | sh
-```
-
-Linux needs a desktop session and a working Vulkan driver. macOS builds are available for Apple Silicon; Intel Mac users can [build from source](#build-from-source). Linux builds are x86-64 and ARM64.
-
-The installer adds Herdr to your apps and puts the command in `~/.local/bin`.
-Add that folder to your PATH if the installer asks.
-On macOS the app lives in `~/Applications/Herdr.app`.
-For drag-and-drop installation on Apple Silicon, download [Herdr.dmg](https://releases.herdr.dev/app/Herdr.dmg) and drag Herdr to Applications.
-
-On macOS (Apple Silicon), you can also install with [Homebrew](https://brew.sh/):
-
-```sh
-brew install --cask herdr-app
-```
-
-### Windows
-
-Run in PowerShell on x64 Windows with curl and tar installed (Windows 10 1803 or newer):
-
-```powershell
-irm https://releases.herdr.dev/app/install.ps1 | iex
-```
-
-Herdr appears in the Start menu. The installer adds `%LOCALAPPDATA%\Programs\herdr-app` to your user PATH. Open a new terminal to pick it up.
-
-The shell and PowerShell installers download and run code. Read the [shell installer](distribution/install.sh) or [PowerShell installer](distribution/install.ps1) first if you prefer.
-They also install [herdr-core](https://github.com/herdrdev/herdr-core) if it is missing.
-The app can help install or update a core it cannot use.
-
-On Windows, uninstall Herdr from **Settings → Apps → Installed apps**.
+Uninstall from **Settings → Apps → Installed apps**.
 Your settings, mods, and herdr-core are kept (to remove herdr-core too, close your terminals and delete `%LOCALAPPDATA%\Programs\herdr-core`).
 
 ## Find your work
@@ -56,7 +27,7 @@ Agents that report status show as:
 - **Idle:** not working, or a finished agent you have looked at.
 
 Click an agent to see it. A worker without a pane opens in **peek**, over your tab. Keep it as a tab if you want it beside your other work.
-Ctrl-click a live terminal address in terminal text to peek at it; use Cmd-click on macOS.
+Ctrl-click a live terminal address in terminal text to peek at it.
 An address such as `t7` means a terminal on the same machine as the terminal showing it. `vps/t7` names one on another machine.
 
 The window arranges terminals. The core runs them.
@@ -77,31 +48,25 @@ Remote work keeps running when your local window closes or your laptop sleeps, a
 
 Open the command palette to find an action by name, or open Settings to change fonts, colors, sounds and other preferences.
 Settings > Look also adjusts terminal line height, cell width and scroll speed. All default to 100%; layouts can override them with `terminal_line_height` (0.8–2), `terminal_cell_width` (0.8–2) and `terminal_scroll_speed` (0.1–5).
-The built-in layouts include Herdr, Terminals and Herdr 98.
+The built-in layouts include Herdr, Terminals and Conversations.
 A **layout** arranges the window. **Mods** are small JavaScript programs that draw its panels, menus and dialogs.
 
 Duplicate a shipped layout or mod before changing its structure or code. Your copies stay yours; Herdr updates the shipped ones on start.
 Save a personal layout, mod or key file and the window reloads it.
 A broken edit keeps the last good version and reports the error.
 
-Ctrl+Shift+P shows every command and its key (Cmd+Shift+P on macOS). Change any key in `keys.json`; see [the keys section](defaults/AGENTS.md#keys-keysjson) of the mod guide for the format, including JSON objects for named, typed command arguments.
+Ctrl+Shift+P shows every command and its key. Change any key in `keys.json`; see [the keys section](defaults/AGENTS.md#keys-keysjson) of the mod guide for the format, including JSON objects for named, typed command arguments.
 
-On macOS, Cmd+A selects the terminal's whole screen and scrollback, ready for Cmd+C.
-In vim and other alternate-screen apps, it selects only that screen.
-Linux and Windows keep Ctrl+A for the shell; bind `terminal.select_all` in `keys.json` if desired.
+Ctrl+A stays with the shell; bind `terminal.select_all` in `keys.json` if desired.
 
 [Layouts and mods](docs/mods.md) · [Commands](docs/commands.md)
 
-## Updates and privacy
+## Updates and security
 
-Settings → Updates lets you choose Automatic, Notify only, or Off. Automatic checks hourly, downloads updates, and applies them on quit or restart. Notify only checks hourly and lets you choose when to download and restart. Off checks only when you click Check now. Your terminals keep running through an update.
-Package managers can set `HERDR_APP_NO_UPDATE=1` to disable in-app updates.
-On macOS, Finder and Dock launches don’t inherit shell environment variables. Set `"updates": "off"` in `settings.json` to turn off automatic updates for GUI installs, including Homebrew casks.
-What's New opens after select updates and is available from the command palette.
-Builds from source do not update themselves.
+Builds from source (like this one) do not update themselves. `HERDR_APP_NO_UPDATE=1` also disables in-app updates.
+What's New is available from the command palette.
 
-Usage telemetry is on by default in releases. Turn it off in Settings → Privacy.
-Mods are trusted code, not sandboxed extensions. Read [security and privacy](docs/security.md) before installing someone else's mod.
+Mods are trusted code, not sandboxed extensions. Read [security](docs/security.md) before installing someone else's mod.
 
 ## For agents
 
@@ -123,32 +88,16 @@ See the [command reference](docs/commands.md) for arguments.
 
 ## Build from source
 
-For bugs, mod API requests and code contributions, see [Contributing](CONTRIBUTING.md).
+Use Rust 1.95.0 and Zig 0.16.0, the versions used in [CI](.github/workflows/ci.yml). Clone with submodules.
 
-Clone this repo with its submodules. Use Rust 1.95.0 and Zig 0.16.0, the versions used in [CI](.github/workflows/ci.yml).
-Linux needs the development packages listed in that workflow.
-
-```sh
-git clone --recurse-submodules https://github.com/herdrdev/herdr-app.git
-cd herdr-app
+```powershell
 just build
 just test
 just install
 ```
 
 Install [just](https://github.com/casey/just) to use these recipes.
-The platform installer builds a release and adds the app to your desktop.
-On Linux it links to this checkout, so keep the checkout in place.
+`just install` builds a release and installs it to `%LOCALAPPDATA%\Programs\herdr-app`.
 Quit and reopen Herdr to use the new build.
 
-Documentation checks also need [Bun](https://bun.sh): `just docs-check` checks generated pages and CLI examples; `just docs-generate` refreshes the reference pages.
-
-To compare drawing changes on Windows, Linux or macOS, run the same fixed workloads against each build:
-
-```sh
-python scripts/bench.py --bin <app executable> --set spinners --seconds 20
-```
-
-The runner requires `hc` on PATH and uses the Python executable running the script. It prints a unique artifact folder with the run settings, counters and results, then stops its private app, terminals and core. Every set uses Python fixture programs; the default set’s TUI workload replaces historical `btop` measurements. `--only spinners` measures just the quiet native spinner scenario. `--set titles` runs eight agents whose titles spin after a prefix (`π ⠹ task`) on the main layout. Keep the window visible and the display awake, and compare the same window activity and display settings; inactive windows may draw at a lower rate. Windows records visibility, foreground activity and display Hz at each measurement boundary; other platforms mark these observations unavailable. Visibility does not establish occlusion. Draws are window render calls. Render-to-paint elapsed time stops before scene finalization, backend drawing, uploads and presentation; it is separate from OS process CPU time. Neither measures physical presentation or the FPS HUD’s derived MAX FPS.
-
-`python scripts/bench_compare.py ghostty --root <artifact folder>` reuses a run’s fake agent for the macOS comparison. Benchmark checks: `python -m unittest discover -s scripts -p test_bench.py`.
+Script tests and documentation checks also need [Bun](https://bun.sh): `just docs-check` checks generated pages and CLI examples; `just docs-generate` refreshes the reference pages.

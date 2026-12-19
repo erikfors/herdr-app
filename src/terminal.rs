@@ -2597,7 +2597,6 @@ fn keep_rows(
 /// text in runs of one style (wide characters, sprites and icons on their own),
 /// then its underlines and strikethroughs.
 fn row_ops(row: &[vt::Cell], cell: Size<Pixels>, cursor: Option<usize>, window: &mut Window) -> Vec<RowOp> {
-    crate::bench::count(&crate::bench::ROWS);
     // Right-to-left text is drawn in visual order; the cursor follows its cell.
     let settings = crate::settings::get();
     let visual = if settings.terminal_rtl { bidi_row(row) } else { None };
@@ -2900,7 +2899,6 @@ fn paint_grid(bounds: Bounds<Pixels>, grid: &Rc<RefCell<Grid>>, focused: bool, f
         AboveText,
     }
 
-    crate::bench::count(&crate::bench::GRID);
     let mut g = grid.borrow_mut();
     let cell = g.cell;
     let metrics = cell_metrics(window);
@@ -3284,7 +3282,6 @@ impl EntityInputHandler for TerminalView {
 impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.publish_scroll_if_changed(cx);
-        crate::bench::count(&crate::bench::TERMINAL);
         let terminal_focused = self.focus.is_focused(window);
         if terminal_focused {
             self.search_keys = false;

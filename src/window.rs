@@ -157,12 +157,11 @@ fn launch_failure(record: &Value, output: &str) -> Option<String> {
 const LAYOUTS: &[(&str, &str)] = &[
     ("main", include_str!("../defaults/layouts/main.json")),
     ("terminals", include_str!("../defaults/layouts/terminals.json")),
-    ("win98", include_str!("../defaults/layouts/win98.json")),
     ("erik-conversations", include_str!("../defaults/layouts/erik-conversations.json")),
 ];
 
 /// Pictures shipped layouts name as their `preview`, written beside them.
-const LAYOUT_PREVIEWS: &[(&str, &str)] = &[("win98.svg", include_str!("../defaults/layouts/win98.svg"))];
+const LAYOUT_PREVIEWS: &[(&str, &str)] = &[];
 
 pub fn shipped_layouts() -> Vec<&'static str> {
     LAYOUTS.iter().map(|(n, _)| *n).collect()
@@ -956,7 +955,6 @@ impl AppWindow {
                 let Ok(core) = this.update(cx, |this, _| this.core.clone()) else { break };
                 core.closed().await;
                 tracing::warn!("lost the core; reconnecting");
-                crate::telemetry::count("core_lost");
                 let mut failures = 0u32;
                 let notice = crate::wsl::active().map(|_| mods::new_overlay_id());
                 let fresh = loop {
@@ -1003,29 +1001,7 @@ impl AppWindow {
         } else {
             w.update_success = crate::update_notes::changed();
         }
-        crate::telemetry::window_open();
         w
-    }
-
-    /// What telemetry.rs counts: how much is open, never what's in it.
-    fn observe(&self) {
-        if !crate::telemetry::collecting() {
-            return;
-        }
-        let m = &self.model;
-        let agents: Vec<&model::Agent> = m.agents.iter().filter(|(a, _)| self.live.contains_key(*a) && m.status(a).is_some()).map(|(_, a)| a).collect();
-        crate::telemetry::observe(crate::telemetry::Observation {
-            foreground: self.window_active,
-            agents_working: agents.iter().filter(|a| a.word.as_deref() == Some("working")).count(),
-            agents: agents.iter().map(|a| a.app.clone()).collect(),
-            spaces: m.spaces.len(),
-            tabs: m.spaces.iter().map(|p| p.tabs.len()).sum(),
-            terminals: m.spaces.iter().flat_map(|p| &p.tabs).map(|c| model::addresses(&c.root).len()).sum(),
-            layout: self.layout_name.clone(),
-            mods: self.visible().1.into_iter().map(|(_, i)| i.name).collect(),
-            theme: settings::get().theme.clone(),
-            welcome: mods::shared("frame.welcomed").and_then(|v| v.as_str().map(str::to_owned)),
-        });
     }
 
     /// After an update: unseen spotlights. Asked for: the pending range, or this version's notes.
@@ -1173,7 +1149,6 @@ impl AppWindow {
         let settings_changed = s_time.is_none() || s_time != self.watched.settings;
         if settings_changed {
             let loaded = settings::load_person();
-            crate::telemetry::set_setting(settings::telemetry_setting(&loaded));
             if let Some(mode) = settings::updates_setting(&loaded) {
                 crate::update::set_mode(mode);
             }
@@ -3542,9 +3517,6 @@ impl AppWindow {
         if let Some(arg) = crate::commands::missing(command, &args) {
             return json!({ "error": format!("{name} needs {arg}") });
         }
-        if person {
-            crate::telemetry::command(command.name);
-        }
         if name == "space.new" {
             let machine = new_space_machine(&args, person, &self.model);
             if !args.is_object() { args = json!({}); }
@@ -4212,17 +4184,6 @@ impl AppWindow {
                 }
                 return;
             }
-            "app.feedback" => {
-                let from = Self::owned(a, "from").unwrap_or_else(|| "person".into());
-                if !matches!(from.as_str(), "person" | "agent") {
-                    return self.fail("from must be person or agent");
-                }
-                // A window, not a dialog: the app stays usable behind it (copy an error, paste it in).
-                let spec = json!({ "mod": "frame-feedback", "kind": "window", "key": "feedback", "width": 680,
-                    "props": { "message": Self::owned(a, "message").unwrap_or_default(), "from": from, "layout": self.layout_name } });
-                self.open_overlay(mods::new_overlay_id(), spec, window, cx);
-                return;
-            }
             "app.settings" => {
                 let section = Self::owned(a, "section");
                 if self.overlays.iter().any(|o| o.id == "settings") {
@@ -4857,15 +4818,9 @@ impl AppWindow {
             self.update_status = status;
             self.refresh_mods(cx);
         }
-        if let Some(r) = &self.runtime {
-            crate::bench::note_mods(&r.read_metrics());
-        }
         // With file events the disk is only checked now and then, in case one
         // was missed.
         self.polls += 1;
-        if self.polls.is_multiple_of(25) {
-            self.observe();
-        }
         if self.file_events.is_none() || self.polls.is_multiple_of(25) {
             self.reload_config(window, cx);
             self.check_layout_file(window, cx);
@@ -6451,9 +6406,6 @@ fn shadow(el: Div, s: Option<&str>) -> Div {
 
 impl Render for AppWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::bench::count(&crate::bench::WINDOW);
-        let _timed = crate::bench::timed(&crate::bench::WINDOW_US);
-        crate::bench::frame_start();
         crate::terminal::next_frame();
         window.set_rem_size(px(settings::ui_font_size()));
         // A terminal the person clicked into becomes the focused pane.
@@ -6588,7 +6540,6 @@ impl Render for AppWindow {
             .children(tracker)
             .children(win_tracker)
             .child(pane_drag)
-            .child(crate::bench::frame_end())
     }
 }
 

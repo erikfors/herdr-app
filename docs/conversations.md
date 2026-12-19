@@ -19,7 +19,6 @@ $env:HC_SESSION = "cv" + [guid]::NewGuid().ToString("N").Substring(0,10)
 }
 $env:HERDR_APP_NO_SOUND = "1"
 $env:HERDR_APP_NO_UPDATE = "1"
-$env:HERDR_TELEMETRY = "0"
 $app = (Resolve-Path .\target\debug\herdr-app.exe).Path
 Start-Process $app
 ```

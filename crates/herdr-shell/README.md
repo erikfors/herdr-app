@@ -13,4 +13,4 @@ sync with upstream. Upstream improvements are ported by behavior rather than mer
 ## License
 
 Licensed under the Apache License, Version 2.0. See [`LICENSE-APACHE`](LICENSE-APACHE)
-beside this crate and `THIRD-PARTY-NOTICES` at the repository root.
+beside this crate; third-party license texts are in `licenses/` at the repository root.

@@ -6,9 +6,8 @@
 //! quit, or before opening the next window after a crash. The first start
 //! after a swap runs `hc update` for the core.
 //!
-//! A build from source never updates: only `scripts/package` (the release
-//! builds) sets `HERDR_APP_RELEASE`. `scripts/install-macos` makes a
-//! Herdr.app too, so the install's shape alone can't tell.
+//! A build from source never updates: only release builds set
+//! `HERDR_APP_RELEASE` at compile time, so the install's shape alone can't tell.
 //!
 //! The core is checked on the same clock (`core/latest.json`): a newer core
 //! of the same generation is offered (also applied after an app update), unless
@@ -256,7 +255,6 @@ impl Updater {
             && let Err(error) = self.check_app(root, releases)
         {
             tracing::warn!("update check: {error}");
-            crate::telemetry::count("app_update_failed");
             succeeded = false;
         }
         if check_core_release && allowed() && let Err(error) = check_core_from(releases) {
@@ -420,7 +418,6 @@ pub fn start() {
                 Action::Download(release) => {
                     if let Some(root) = &app && let Err(error) = UPDATER.stage(root, &releases, release, true) {
                         tracing::warn!("update download: {error}");
-                        crate::telemetry::count("app_update_failed");
                     }
                 }
             }
@@ -484,11 +481,9 @@ pub fn update_core() {
             Ok(now) => {
                 c.version = Some(now.trim_start_matches("hc ").to_owned());
                 c.ready = None;
-                crate::telemetry::count("core_update_ok");
             }
             Err(e) => {
                 c.error = Some(e);
-                crate::telemetry::count("core_update_failed");
             }
         }
     });

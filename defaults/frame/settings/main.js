@@ -1,6 +1,6 @@
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
-import { theme, settings, updates, props, run, closeOverlay, nextCommand, window } from "herdr";
+import { theme, settings, updates, props, closeOverlay, nextCommand, window } from "herdr";
 import { MONO, palette, ui } from "./ui.js";
 import { store } from "./store.js";
 import { lookPage } from "./pages/look.js";
@@ -8,7 +8,6 @@ import { keyboardPage } from "./pages/keyboard.js";
 import { herdEnabled, herdPage } from "./pages/herd.js";
 import { alertsPage } from "./pages/alerts.js";
 import { updatesPage } from "./pages/updates.js";
-import { privacyPage } from "./pages/privacy.js";
 
 const sections = () => [
   { id: "look", title: "Look", icon: "palette" },
@@ -16,7 +15,6 @@ const sections = () => [
   { id: "machines", title: herdEnabled() ? "Your herd" : "Machines", icon: "server" },
   { id: "alerts", title: "Alerts", icon: "bell" },
   { id: "updates", title: "Updates", icon: "refresh" },
-  { id: "privacy", title: "Privacy", icon: "shield" },
 ];
 
 export default class Settings extends View {
@@ -149,14 +147,7 @@ export default class Settings extends View {
             .child(div().flex_1().min_w(0).truncate().text_size(13).child(title))
             .when(id === "updates" && waiting, el => el.child(div().w(7).h(7).flex_none().rounded_full().bg(t.accent)));
         }))
-        .child(div().flex_1())
-        .child(div().mt(8).pt(6).border_t(1).border_color(t.subtleBorder)
-          .child(h_flex().id("st-feedback").h(28).px(9).gap(8).items_center().rounded(6)
-            .text_size(12).text_color(t.dim).cursor_pointer().role("button")
-            .hover(s => s.bg(t.navHover).text_color(t.foreground))
-            .on_click(() => run("app.feedback"))
-            .child(svg("frame/welcome/messages.svg").size(13))
-            .child("Send feedback")))));
+));
   }
 
   render(cx) {
@@ -202,4 +193,4 @@ export default class Settings extends View {
   }
 }
 
-Object.assign(Settings.prototype, ui, store, lookPage, keyboardPage, herdPage, alertsPage, updatesPage, privacyPage);
+Object.assign(Settings.prototype, ui, store, lookPage, keyboardPage, herdPage, alertsPage, updatesPage);
