@@ -7,14 +7,18 @@ up agents and programs, read `hc --skill` and use hc.
 Your terminal address is `$HC_TERMINAL_ID`; it is not a pane ID.
 
 In `erik-conversations`, workspaces are spaces and chats are native tabs.
-The sidebar's colored Tabs are local groups, not native tabs. Use Edit chat
-to move or rename a chat. Right-click a child count to reveal live descendants.
+The sidebar's colored Tabs are local sections of chats, not native tabs. Use Edit chat
+to move or rename a chat, or drag chats, tabs and rail workspaces to reorder
+them or move chats between tabs (a chat dropped onto a loose chat asks for a new tab name).
+Every workspace also has one native tab named "Terminal", shown in the sidebar's
+collapsible Base tab with the agent chats opened there. It is not a chat: leave it
+open, because the sidebar reopens it when it goes missing. Right-click a child count to reveal live descendants.
 Agents selects or launches a direct tab. A saved chat does not confirm a
 running agent. Start fresh and New chat open separate tabs, not resumed sessions.
 New chat opens a small setup window beside the chat list (title, model,
 reasoning). Advanced settings opens beside it for agent/project, Autopilot and
 supported next-launch MCP intent. Right-click a chat for Rename, Edit chat,
-New group, Mark unread, MCP servers (read-only On/Off), Stop, Force stop and
+New tab, Mark unread, MCP servers (read-only On/Off), Stop, Force stop and
 Close; the last three confirm once and cover the chat's subagents. Mod commands
 `erik-conversations.new-chat`, `.advanced`, `.chat-menu`, `.close-chat`,
 `.stop-chat`, `.force-stop-chat` and `.mcp` act on the selected chat.

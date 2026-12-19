@@ -187,8 +187,11 @@ shown one's name. Fresh homes in this fork start on `erik-conversations`
 ("Conversations"). Pick a folder with + Create workspace, select spaces on the rail and
 tabs in Chats. Right-click a space to rename it. `erik-workspaces` is a variant of
 Conversations with workspace actions. In Conversations,
-use + Tab for a named group and Edit chat or Shift-click to rename or move a chat. Groups only
-store tab IDs, names and folds on this screen; they never merge histories.
+use + Tab for a named, colored tab and Edit chat or Shift-click to rename or move a chat. Drag workspaces
+on the rail to reorder them within their machine. Drag a chat above or below another to reorder it
+(beside a chat in a tab joins that tab), onto a loose chat to name a new tab of both, onto a
+tab header to join it, or onto empty list space to take it out of its tab; drag tab headers to reorder
+tabs. These tabs only store chat IDs, names and folds on this screen; they never merge histories.
 Create workspace takes a name and optional local folder; blank creates an
 unassigned root with a home-directory shell. Right-click a workspace without
 selecting it to rename, edit its path, hide or remove it. Hide is desktop-only
@@ -211,7 +214,11 @@ rather than retargeting it. See `docs/conversations.md` in the source checkout f
 the setup contract and its separate inactive features.
 Setup is title-first with read-only agent/project context and no folder controls.
 Remember model includes its dependent reasoning only; connections remember
-independently through the profile engine. A source-only UI projection renders
+independently through the profile engine. Model and Reasoning never offer
+Default or Auto: a new chat starts on the project's saved default, else the
+model and reasoning that agent last started with anywhere (this beats a
+per-project remembered pick), else the first available model (reasoning Medium when offered). Start always passes that
+model explicitly, so administrator-managed model overrides don't replace it. A source-only UI projection renders
 supplied model/reasoning choices and connection counts/names, with names also
 available on keyboard focus. Its separate Advanced dialog edits the draft;
 Apply is temporary, Cancel discards edits, and an explicit project-default save
@@ -219,11 +226,15 @@ uses the binding's selected fields. Model fields are opt-in for that save.
 `chat-profile-view.js` projects canonical v1 descriptions without retaining runtime
 paths/argv. Its caller keeps the original description and service identity outside
 the view DTO. Connection entries/counts now follow the canonical #34 contract:
-opaque-ID requests are not policy clearance or health; plugins are informational
-and blocked/required MCP restrictions stay locked. Advanced stages per-chat MCP
-requests without changing global configuration or depending on Remember model.
+opaque-ID requests are not policy clearance or health; plugins are not listed in
+New chat or Advanced (Copilot only switches a plugin for every chat), and blocked/required
+MCP restrictions stay locked. Advanced shows each MCP, built-ins such as
+github-mcp-server included, as an On/Off switch staging a per-chat request
+without changing global configuration or depending on Remember model; Reset clears them.
 Unavailable selections stay visible; explicit runtime-inheritance reset remains
-available when discovery fails, without silently clearing intent.
+available when discovery fails, without silently clearing intent. Start skips
+requests it cannot apply (undetected, plugin, or discovery failed)
+instead of refusing to launch; the saved intent is kept.
 The native UI binding uses the real profile writer. Autopilot belongs only in
 Advanced and remains subject to native permission policy.
 The canonical UI bridge keeps original descriptions with their service
@@ -232,12 +243,11 @@ saves to selected supported groups. Native dispatch preserves inherited-folder
 fallback and newer focus. Remembering waits for a new native tab and live terminal,
 not merely a queued command. Internal correlation names are displayed as the
 requested title or neutral chat label without queued native renames.
-Runtime chat titles are a separate, inactive draft: eligible newly bound Copilot
-chats can cache their first subsequent useful intent title for display only.
-Native manual names always win; fallback remains neutral when origin or freshness
-is uncertain. This never automatically renames a native tab. Production activation,
-real Copilot propagation and file-backed reopen proof remain separate gates; see
-the title-policy section of `docs/conversations.md` in the source checkout.
+A Copilot chat started without a title shows "Chat N" until your first prompt,
+then the session title Copilot generates from it (display only; the native tab is
+never renamed). Native manual names always win; fallback remains neutral when the
+origin is uncertain. See the automatic-titles section of `docs/conversations.md`
+in the source checkout.
 Launch-profile consumers use `mods/erik-conversations/profile-service.js` for
 read-only description and immutable argv preparation; dispatch remains native.
 Model metadata uses the target's installed Copilot SDK catalog protocol and
@@ -262,7 +272,8 @@ MCP enable/disable requests are next-launch-only and remain subject to native
 policy; unknown policy is requested-policy-unverified, not connected/healthy.
 Plugin switches remain unsupported without isolated-launch proof.
 Additional MCP configuration augments configuration, never acts as an allowlist.
-Agents selects the workspace's direct tab by ID or launches it on first use.
+Agents selects the workspace's direct tab by ID or launches it on first use;
+it opens in the workspace's Base tab, and after Close the shortcut starts a fresh one.
 Pending launches are matched on workspace updates, including after reload.
 Draft launch proof (the original service and prepared snapshot) stays in RAM;
 raw snapshots, argv, executables and launch folders are never saved in its ledger.
@@ -273,17 +284,17 @@ Saved chat means no matching live program is confirmed. Start fresh requires
 confirmation and opens a separate session without closing the old tab.
 Add agent shortcut pins an installed preset, not a new profile.
 Right-click any chat for a Windows-style menu (it doesn't select the chat):
-Rename, Edit chat…, New group…, Mark unread | MCP servers… | Stop…, Force
+Rename, Edit chat…, New tab…, Mark unread | MCP servers… | Stop…, Force
 stop… | Close…. Unavailable items are greyed; hover shows why. Arrow keys skip
 them; Enter or Space picks, Escape or clicking outside cancels. Actions act on
 the clicked chat, never the selected one.
-New group names and wraps the clicked existing chat, including Bob/Clanker
+New tab names a tab and puts the clicked existing chat in it, including Bob/Clanker
 shortcut chats, without launching or replacing its session. Each chat belongs
-to one user group; native tab order, history and shortcut binding stay intact.
-Grouped shortcut chats have no second automatic agent Tab. Names, membership
-and folds survive reload; Edit chat can move any chat to another group or
-Standalone. Cancelled, stale or disconnected grouping leaves sessions and
-groups unchanged.
+to one tab; native tab order, history and shortcut binding stay intact.
+Shortcut chats moved into a tab leave the Base tab. Names, membership
+and folds survive reload; Edit chat can move any chat to another tab or
+No tab. Cancelled, stale or disconnected moves leave sessions and
+tabs unchanged.
 MCP servers… lists the clicked agent chat's MCP servers and plugins with
 On/Off, read-only; change them for new chats in Advanced settings. It works
 only for chats whose agent is known (its native preset or shortcut binding).
@@ -297,8 +308,12 @@ Close, Stop and Force stop act on the chat and its subagents (every live
 descendant through core parent links, wherever their panes are). Each asks
 once in a small dialog; Esc cancels, Enter confirms. Stop interrupts each
 member; Force stop ends them, so the chat may close. Close ends the subagents,
-then closes the tab; closing a workspace's last chat opens a fresh tab first
-so the workspace stays. A chat that is gone or on an offline machine is left
+then closes the tab; closing or force stopping a workspace's last chat leaves
+the workspace with its terminal. Every workspace keeps one terminal, shown first
+in a collapsible Base tab above its chats (with the agents opened there) and
+never counted as a chat; new workspaces start
+with only it. If it goes missing (its shell exited) it is reopened; exiting it
+while it is the workspace's only tab still closes the workspace. A chat that is gone or on an offline machine is left
 alone with one short line; other offline machines never block it.
 The sidebar also takes mod commands, which act on the selected chat and can be
 bound to keys: `erik-conversations.new-chat`, `.advanced`, `.chat-menu`,
@@ -310,9 +325,10 @@ Select an indented child terminal beneath a chat to peek at it
 or focus its existing pane. Only core-reported parent links are shown.
 Hidden children use `herdr.seen` when available, otherwise the last turn
 opened here, falling back to the reported state before the first peek.
-Workspace and group totals count chats by their most urgent report:
+Workspace and tab totals count chats by their most urgent report:
 yellow pulse (blocked), red (error), blue (unseen completion, not necessarily
-success), green grid (working). Idle has no marker. Unknown means no report.
+success), green grid and a green wash on the chat (working). Idle and chats with
+no report (plain terminals) have no marker.
 The session strip sits below the native terminal; the CLI owns its prompt.
 Offline and Connecting override last reports, which are not heartbeats.
 Documents toggles a resizable, read-only Files panel beside the active tab.

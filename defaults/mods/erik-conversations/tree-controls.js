@@ -1,4 +1,6 @@
 import { exec, terminals, panes, spaces, machines, run } from "herdr";
+import { ensureWorkspaceTerminal } from "./workspace-terminal.js";
+import { rememberClosed } from "./shared-state.js";
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -54,17 +56,17 @@ export async function controlChat(action, target, pause) {
     }
     return failed ? `Couldn't stop ${failed} of ${ordered.length}.` : null;
   }
+  // Herdr closes a workspace with its last tab (a forced chat's tab goes when its terminal
+  // ends), so a workspace without its Terminal tab gets it first.
+  const tabCount = () => findSpace(target)?.tabs?.length ?? 0;
+  if (tabCount() === 1) {
+    ensureWorkspaceTerminal(findSpace(target));
+    for (let waited = 0; tabCount() < 2 && waited < 5000; waited += 100) await pause(100);
+    if (tabCount() < 2) return `Couldn't keep the workspace open, so the chat ${action === "close" ? "stays" : "keeps running"}.`;
+  }
+  rememberClosed(target.tab);
   const kill = action === "force" ? ordered : ordered.filter(address => !roots.includes(address));
   for (const address of kill) run("terminal.kill", { terminal: address });
-  if (action === "close") {
-    const tabCount = () => findSpace(target)?.tabs?.length ?? 0;
-    // Closing a space's last tab would close the whole workspace; keep it with a fresh tab.
-    if (tabCount() === 1) {
-      run("tab.new", { space: target.space, focus: false });
-      for (let waited = 0; tabCount() < 2 && waited < 5000; waited += 100) await pause(100);
-      if (tabCount() < 2) return "Couldn't keep the workspace open, so the chat stays.";
-    }
-    run("tab.close", { id: target.tab, confirmed: true });
-  }
+  if (action === "close") run("tab.close", { id: target.tab, confirmed: true });
   return null;
 }

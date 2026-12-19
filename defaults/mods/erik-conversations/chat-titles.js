@@ -1,16 +1,31 @@
-import { spaces, panes, agents, terminals, machines, shared, setShared } from "herdr";
+import { spaces, panes, agents, terminals, shared, setShared } from "herdr";
+import { machineReady } from "./shared-state.js";
 import { registerChatLaunchObserver, hasLaunchProfileAdapter, chatLaunchTitle } from "./chat-launcher.js";
 
 let enabled = false;
-const observations = new Map();
+// Receipts whose origin this mount has seen, so a later different process retires them.
+const verified = new Set();
+// Untitled Copilot launches still waiting for their terminal to report.
+const arming = new Map();
+const armWindowMs = 120000;
 const titleKey = (space, tab) => `erik-conversations.chat-title.v1.${JSON.stringify([space.machine ?? null, space.id, tab.id])}`;
 const active = () => enabled && hasLaunchProfileAdapter();
-const ready = space => machines().some(m => m.name === (space.machine ?? null) && m.layout === "ready");
 const sameOrigin = (source, receipt) => source.pane === receipt.pane &&
   source.terminal === receipt.terminal && source.pid === receipt.pid;
 
-// Explicit composition only, after the selected Copilot build's title support is verified.
-export function configureChatTitles(value) { enabled = value === true; observations.clear(); }
+// Every Conversations view init re-enables titles; only a real change resets launches still arming.
+export function configureChatTitles(value) {
+  if (enabled === (value === true)) return;
+  enabled = value === true; verified.clear(); arming.clear();
+}
+
+// Copilot itself, or (on Windows) the node process its npm shim starts.
+function copilotCommand(argv) {
+  if (!Array.isArray(argv) || typeof argv[0] !== "string") return false;
+  const executable = argv[0].split(/[\\/]/).pop().toLowerCase().replace(/\.(?:exe|cmd|bat|ps1)$/, "");
+  if (["copilot", "github-copilot"].includes(executable)) return true;
+  return executable === "node" && typeof argv[1] === "string" && /[\\/]@github[\\/]+copilot[\\/]/i.test(argv[1]);
+}
 
 function origin(space, tab) {
   const candidates = panes().filter(p => p.tab === tab.id);
@@ -23,16 +38,20 @@ function origin(space, tab) {
   const reported = agents().filter(a => a.tab === tab.id);
   if (live.length !== 1 || reported.length !== 1) return null;
   const terminal = live[0], agent = reported[0];
-  if (!Array.isArray(terminal.argv) || typeof terminal.argv[0] !== "string") return null;
-  const executable = terminal.argv[0].split(/[\\/]/).pop().toLowerCase().replace(/\.exe$/, "");
   if (terminal.state !== "live" || !Number.isSafeInteger(terminal.pid) || terminal.pid <= 0 ||
-      !["copilot", "github-copilot"].includes(executable) || terminal.program?.key !== "copilot" ||
-      (terminal.foreground != null && terminal.foreground.pid !== terminal.pid) ||
+      !copilotCommand(terminal.argv) || terminal.program?.key !== "copilot" ||
+      (terminal.foreground != null && terminal.foreground.pid !== terminal.pid && !copilotCommand(terminal.foreground.argv)) ||
       agent.address !== pane.terminal || agent.pane !== pane.pane || agent.space !== space.id ||
       agent.program?.key !== "copilot") return null;
   const title = typeof terminal.title === "string" && terminal.title.length <= 512 &&
     pane.title === terminal.title && agent.title === terminal.title ? terminal.title : null;
   return { pane: pane.pane, terminal: pane.terminal, pid: terminal.pid, title };
+}
+
+// Copilot titles the terminal "<session title> - GitHub Copilot" once a prompt is in.
+function sessionTitle(source) {
+  if (source.title === null) return null;
+  return usefulTitle(source.title.replace(/\s+[-\u2013\u2014|]\s+(?:GitHub\s+)?Copilot(?:\s+CLI)?\s*$/i, ""), source);
 }
 
 function usefulTitle(value, source) {
@@ -64,69 +83,71 @@ registerChatLaunchObserver(launch => {
   if (!active() || launch.title !== "" || launch.agentKey !== "copilot" ||
       !Array.isArray(launch.beforeTerminals) || launch.beforeTerminals.length > 512 ||
       !launch.beforeTerminals.every(id => typeof id === "string" && id.length > 0 && id.length <= 512)) return;
+  const key = titleKey({ machine: launch.machine, id: launch.workspaceId }, { id: launch.tab });
+  arming.set(key, { launch, until: Date.now() + armWindowMs });
+  arm(key);
+});
+
+// Enrolls a new untitled chat once its own Copilot terminal reports, which can
+// take a moment after the tab appears.
+function arm(key) {
+  const { launch, until } = arming.get(key);
   const space = spaces().find(s => s.id === launch.workspaceId && (s.machine ?? null) === launch.machine);
   const tab = space?.tabs.find(t => t.id === launch.tab);
-  if (!tab || !ready(space) || !tab.named || tab.name !== launch.token) return;
-  const source = origin(space, tab), key = titleKey(space, tab);
-  if (!source || source.title === null || launch.beforeTerminals.includes(source.terminal) || shared(key) != null) return;
+  if (shared(key) != null || Date.now() > until || (space && !tab) ||
+      tab && tab.named && tab.name !== launch.token) return void arming.delete(key);
+  if (!tab || !machineReady(space)) return;
+  const source = origin(space, tab);
+  if (!source) return;
+  arming.delete(key);
+  if (launch.beforeTerminals.includes(source.terminal)) return;
   setShared(key, { schemaVersion: 1, machine: launch.machine, workspaceId: space.id,
     tab: tab.id, token: launch.token, pane: source.pane, terminal: source.terminal,
-    pid: source.pid, initialTitle: source.title, title: null, manual: false });
-  observations.set(key, source.title);
-});
+    pid: source.pid, initialTitle: source.title ?? "", title: sessionTitle(source), manual: false });
+  verified.add(key);
+}
 
 export function reconcileChatTitles() {
   if (!active()) return;
-  const present = new Set();
+  for (const key of [...arming.keys()]) arm(key);
   for (const space of spaces()) {
+    if (!machineReady(space)) continue;
     for (const tab of space.tabs) {
       const key = titleKey(space, tab), receipt = savedReceipt(space, tab);
       if (!receipt || receipt.manual || receipt.retired) continue;
-      present.add(key);
-      if (!ready(space)) {
-        if (observations.has(key)) observations.set(key, null);
-        continue;
-      }
       if (tab.named && tab.name !== receipt.token) {
         setShared(key, { ...receipt, manual: true });
-        observations.delete(key);
+        verified.delete(key);
         continue;
       }
       const source = origin(space, tab);
-      if (!source) {
-        // Clear freshness without forgetting that this mount verified the origin.
-        if (observations.has(key)) observations.set(key, null);
-        continue;
-      }
+      if (!source) continue;
       if (!sameOrigin(source, receipt)) {
-        if (observations.has(key)) setShared(key, { ...receipt, retired: true });
-        observations.delete(key);
+        // Only a process this mount saw can be called replaced; a cold restore stays uncertain.
+        if (verified.has(key)) setShared(key, { ...receipt, retired: true });
+        verified.delete(key);
         continue;
       }
-      if (source.title === null) continue;
-      if (receipt.title) { observations.set(key, source.title); continue; }
-      const previous = observations.get(key);
-      observations.set(key, source.title);
-      const title = usefulTitle(source.title, source);
-      if (tab.named || previous == null || source.title === previous || source.title === receipt.initialTitle ||
-          title === null) continue;
-      setShared(key, { ...receipt, title });
+      verified.add(key);
+      const title = sessionTitle(source);
+      if (title !== null && title !== receipt.title) setShared(key, { ...receipt, title });
     }
   }
-  for (const key of observations.keys()) if (!present.has(key)) {
-    const receipt = shared(key);
-    if (receipt?.schemaVersion === 1 && !receipt.manual && !receipt.retired) observations.set(key, null);
-    else observations.delete(key);
-  }
+}
+
+function automaticTitle(space, tab) {
+  if (!active() || !machineReady(space)) return null;
+  const receipt = savedReceipt(space, tab);
+  if (!receipt?.title || receipt.manual || receipt.retired || tab.named && tab.name !== receipt.token) return null;
+  const source = origin(space, tab);
+  return !source || sameOrigin(source, receipt) ? receipt.title : null;
 }
 
 export function chatDisplayTitle(space, tab) {
   const fallback = tab.panes > 1 ? `${tab.index}  ${tab.panes} panes` : `Chat ${tab.index}`;
+  const automatic = automaticTitle(space, tab);
+  if (automatic !== null) return automatic;
   const pending = chatLaunchTitle(space, tab);
   if (pending !== null) return pending;
-  if (tab.named) return tab.name;
-  if (!active() || !ready(space)) return fallback;
-  const receipt = savedReceipt(space, tab), source = origin(space, tab);
-  return receipt && !receipt.manual && !receipt.retired && source && sameOrigin(source, receipt) ?
-    receipt.title ?? fallback : fallback;
+  return tab.named ? tab.name : fallback;
 }

@@ -24,6 +24,15 @@ export class ChatSettingsDraft extends ChatProfileDraft {
   change(field, value, cx) {
     if (this.closed || this.loading) return;
     this.edits[field] = value;
+    // Only another agent needs a new description; other picks redraw at once.
+    if (field !== "agent" && this.ownerScoped && this.view && this.binding.reproject) {
+      try {
+        this.view = this.binding.reproject(this.captured, clone(this.edits), this);
+        this.error = null;
+        cx.notify();
+        return;
+      } catch { /* the setup expired: read it again below */ }
+    }
     return cx.spawn(async cx => { await this.refresh(); cx.notify(); });
   }
   // Its Advanced settings window goes with it.
@@ -37,9 +46,21 @@ export class ChatSettingsDraft extends ChatProfileDraft {
 
 export const advancedWidth = 400;
 
+// Closes the setup's Advanced settings window, if one is open; its caller hears null.
+export function closeChatSettings(draft) {
+  const entry = draft.editorId ? editors.get(draft.editorId) : null;
+  if (draft.editorId) editors.delete(draft.editorId);
+  draft.editorId = null;
+  if (!entry) return;
+  entry.apply(null);
+  if (entry.overlay) closeOverlay(entry.overlay);
+}
+
 // placement: { at } beside the New chat box, or {} to center it.
+// apply always hears back once: the edited copy, or null.
 export function openChatSettings(draft, recapture, apply, placement = {}) {
-  if (draft.editorId || draft.closed) return draft.editorId;
+  if (draft.closed) { apply(null); return null; }
+  closeChatSettings(draft);
   const id = `chat-settings-${++nextEditor}`;
   draft.editorId = id;
   editors.set(id, { draft, recapture, apply });
@@ -59,21 +80,21 @@ export class ChatSettingsEditor {
     this.draft = this.entry.draft.fork();
     this.fields = new Set(writableGroups(this.draft.view, ["agent", "autopilot", "connections"]));
     cx.spawn(async cx => {
-      await Promise.all([this.refreshAgents(), this.draft.refreshOwner()]);
+      await Promise.all([this.refreshAgents(), this.draft.adopted ? null : this.draft.refreshOwner()]);
       if (!this.closed) cx.notify();
     });
   }
   async refreshAgents() {
-    this.agents = [];
     try { this.agents = await knownAgents({ on: this.draft.captured.context.machine }); }
     catch (error) { this.error = "Couldn't list the installed agents."; }
   }
   close() {
+    if (this.closed) return;
+    this.closed = true;
     this.draft?.close();
     this.entry?.apply(null);
     if (this.entry?.draft.editorId === this.options.chatSettings) this.entry.draft.editorId = null;
     editors.delete(this.options.chatSettings);
-    this.closed = true;
   }
   dismiss() { this.close(); closeOverlay(this.options.overlay); }
   changeProject(id, cx) {
@@ -109,6 +130,8 @@ export class ChatSettingsEditor {
       if (!result?.ok) throw new Error(result?.message
         ? formatProfileError(result)
         : result?.errors?.map(e => `${e.field ? `${e.field}: ` : ""}${e.message}`).join("\n") || "Project defaults were not saved.");
+      // Saved defaults change what the setup was read from.
+      this.draft.stale = true;
       if (!this.closed && scope === this.saveScope()) this.saved = scope;
     } catch (error) { if (!this.closed) this.error = String(error.message ?? error); }
     finally { this.busy = false; if (!this.closed) cx.notify(); }
@@ -127,41 +150,32 @@ export class ChatSettingsEditor {
       this.dismiss();
     });
   }
+  // MCP servers, built-ins included, as On/Off switches. Plugins are not offered:
+  // Copilot can only turn a plugin on or off for every chat, not for one.
   connections(form, enabled, change) {
-    const t = theme(), draft = this.draft, view = draft.view;
-    const categories = Object.entries(view?.connections ?? {});
-    if (!categories.length) return;
-    const head = h_flex().items_center().justify_between().child(uiLabel("Connections"));
-    if (categories.some(([, c]) => c.inheritSupported))
-      head.child(uiButton("advanced-connections-inherit", "Use defaults", cx => change("connections", null, cx), "link", enabled)
-        .tooltip("Start with the agent's own MCP and plugin setup."));
-    const notes = categories.map(([, category]) => category.state === "ready" ? category.message : null).filter(Boolean);
+    const t = theme(), view = this.draft.view;
+    const category = view?.connections?.mcp;
+    if (!category) return;
+    const head = h_flex().items_center().justify_between().child(uiLabel("MCP servers"));
+    const changed = (category.items ?? []).some(item => item.value !== null);
+    if (category.inheritSupported && changed)
+      head.child(uiButton("advanced-connections-inherit", "Reset", cx => change("connections", null, cx), "link", enabled)
+        .tooltip("Start with the agent's own MCP setup."));
     const list = v_flex().id("advanced-connections").gap(2)
-      .when(notes.length > 0, el => el.tooltip(notes.join("\n"))).max_h(220).overflow_y_scrollbar()
-      .p(6).rounded(6).border_1().border_color(t.border).bg(t.input ?? t.background);
-    for (const [kind, category] of categories) {
-      const name = kind === "mcp" ? "MCP servers" : "Plugins";
-      if (category.state === "ready" && categories.length > 1)
-        list.child(div().px(4).pt(4).text_size(11).text_color(t.muted).child(name));
-      if (category.state !== "ready")
-        list.child(div().id(`advanced-${kind}-state`).px(4).h(26).flex().items_center().text_size(12).text_color(t.muted)
-          .truncate().tooltip(category.message ?? category.state ?? "unavailable").child(`${name} unavailable`));
-      if (category.builtins)
-        list.child(uiDropdown(this, "advanced-builtins", "Built-in MCPs", category.builtins, category.builtins.value,
-          (value, cx) => change("connections", category.builtins.options.find(option => option.id === value).intent, cx), enabled, true));
-      for (const item of category.items ?? []) {
-        const tip = [item.source && item.source !== "unknown" && `From ${item.source}`, item.status, item.message].filter(Boolean).join(" · ");
-        if (item.options) {
-          list.child(uiDropdown(this, `advanced-${kind}-${item.id}`, item.name, { ...item, message: tip || undefined }, item.value,
-            (value, cx) => change("connections", item.options.find(option => option.id === value).intent, cx), enabled, true));
-          continue;
-        }
-        const selected = draft.edits.connections?.[kind]?.[item.id] ?? item.selected;
-        list.child(uiCheckbox(`advanced-${kind}-${item.id}`, selected == null ? `${item.name} (unknown)` : item.name,
-          selected === true, (_value, cx) => change("connections", { ...draft.edits.connections, [kind]: {
-            ...draft.edits.connections?.[kind], [item.id]: !selected,
-          } }, cx), enabled && item.editable === true).when(Boolean(tip), el => el.tooltip(tip)));
-      }
+      .when(Boolean(category.message) && category.state === "ready", el => el.tooltip(category.message))
+      .max_h(220).overflow_y_scrollbar().px(10).py(4).rounded(6).border_1().border_color(t.border).bg(t.input ?? t.background);
+    if (category.state !== "ready")
+      list.child(div().id("advanced-mcp-state").h(26).flex().items_center().text_size(12).text_color(t.muted)
+        .truncate().tooltip(category.message ?? category.state ?? "unavailable").child("MCP servers unavailable"));
+    else if (!(category.items ?? []).length)
+      list.child(div().h(26).flex().items_center().text_size(12).text_color(t.muted).child("No MCP servers."));
+    for (const item of category.items ?? []) {
+      const tip = [item.source && item.source !== "unknown" && `From ${item.source}`, item.message].filter(Boolean).join(" · ");
+      const on = item.selected === true;
+      const next = item.options?.find(option => option.id === (on ? "disabled" : "enabled"));
+      list.child(uiSwitch(`advanced-mcp-${item.id}`, item.name, on,
+        (_value, cx) => change("connections", next.intent, cx), enabled && Boolean(next) && !next.disabled)
+        .when(Boolean(tip || next?.message), el => el.tooltip(next?.disabled && next.message ? next.message : tip)));
     }
     form.child(v_flex().gap(6).child(head).child(list));
   }
@@ -178,6 +192,7 @@ export class ChatSettingsEditor {
     const change = (field, value, cx) => { if (enabled) return draft.change(field, value, cx); };
     form.child(h_flex().gap(10).items_start()
       .child(uiDropdown(this, "advanced-agent", "Agent", {
+        label: view?.agent?.label,
         options: [...(this.agents ?? []).filter(a => a.installed && a.key !== "shell")
           .map(a => ({ id: a.key, label: a.name ?? a.key })), { id: "shell", label: "Terminal" }],
       }, draft.edits.agent ?? view?.agent?.value, (value, cx) => change("agent", value, cx), enabled))

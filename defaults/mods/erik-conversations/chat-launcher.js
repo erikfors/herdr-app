@@ -3,7 +3,7 @@ import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { spaces, panes, terminals, machines, knownAgents, run, theme, shared, setShared, focused, openOverlay, closeOverlay, layout, settings, notify } from "herdr";
 import { workspaceLaunchFolder, validateWorkspaceFolder } from "./workspace-actions.js";
 import { configureChatSettings, chatSettingsBinding, ChatSettingsDraft, openChatSettings, advancedWidth } from "./chat-settings.js";
-import { uiButton, uiCheckbox, uiDropdown, uiLabel, uiError, uiWindow, uiFooter } from "./ui.js";
+import { uiButton, uiCheckbox, uiDropdown, uiLabel, uiError, uiWindow, uiFooter, uiSection } from "./ui.js";
 import { describeLegacyChatProfile } from "./chat-profile-binding.js";
 import { formatProfileError } from "./profile-helpers.js";
 
@@ -287,7 +287,7 @@ export function currentNewChat() {
 const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 function connectionLine(view) {
   const parts = [], tips = [];
-  for (const [kind, word, title] of [["mcp", "MCP", "MCPs"], ["plugins", "plugin", "Plugins"]]) {
+  for (const [kind, word, title] of [["mcp", "MCP", "MCPs"]]) {
     const category = view?.connections?.[kind];
     if (!category) continue;
     const items = Array.isArray(category.items) ? category.items : [];
@@ -326,11 +326,12 @@ export class ChatLauncher {
     this.choices = [];
     this.title.on("submit", (_e, cx) => this.submit(cx));
     cx.spawn(async cx => {
+      const agents = Promise.resolve().then(() => knownAgents({ on: this.context.machine })).catch(() => []);
+      // The setup is read while the agent list loads.
+      const setup = this.settings ? this.settings.initialize(this.adapter) : null;
+      this.choices = await agents;
       try {
-        this.choices = await knownAgents({ on: this.context.machine });
-      } catch { this.choices = []; }
-      try {
-        const selection = this.settings ? await this.settings.initialize(this.adapter) :
+        const selection = setup ? await setup :
           this.adapter ? await describeLegacyChatProfile(this.adapter, this.context) : {};
         if (!this.closed) Object.assign(this, selection);
         const launch = pendingLaunch(this.context);
@@ -379,30 +380,31 @@ export class ChatLauncher {
   }
 
   openAdvanced(cx) {
-    if (this.closed || this.state !== "editing" || this.openingAdvanced) return;
+    if (this.closed || this.state !== "editing") return;
     if (this.settings) {
-      this.openingAdvanced = true;
+      if (this.settings.loading) return;
+      // Opening again replaces any earlier window, which then reports null.
+      const opening = this.advancedOpening = (this.advancedOpening ?? 0) + 1;
       return cx.spawn(async cx => {
-        try {
-          // Only the result crosses views; this task retains ownership of redraws.
-          const draft = await new Promise(resolve => {
-            this.finishSettings = resolve;
-            openChatSettings(this.settings, captureChatLaunchContext, resolve, advancedPlacement(this.placement, this.mod));
-          });
-          if (!draft || this.closed || this.state !== "editing") return;
-          this.captured = draft.captured;
-          this.context = this.captured.context;
-          this.source = this.captured.source;
-          this.workspaceName = this.captured.name;
-          const selection = await this.settings.apply(draft);
-          if (!this.closed) Object.assign(this, selection);
-          if (!this.closed) cx.notify();
-        } finally {
-          this.finishSettings = null;
-          this.openingAdvanced = false;
-        }
+        // Only the result crosses views; this task retains ownership of redraws.
+        const draft = await new Promise(resolve => {
+          this.finishSettings = resolve;
+          openChatSettings(this.settings, captureChatLaunchContext, resolve, advancedPlacement(this.placement, this.mod));
+        });
+        if (opening === this.advancedOpening) this.finishSettings = null;
+        if (!draft || this.closed || this.state !== "editing") return;
+        this.captured = draft.captured;
+        this.context = this.captured.context;
+        this.source = this.captured.source;
+        this.workspaceName = this.captured.name;
+        const applying = this.settings.apply(draft);
+        cx.notify();
+        const selection = await applying;
+        if (!this.closed) Object.assign(this, selection);
+        if (!this.closed) cx.notify();
       });
     }
+    if (this.openingAdvanced) return;
     if (!this.advancedSettingsOpener) {
       this.error = "Advanced settings aren't available.";
       cx.notify();
@@ -438,8 +440,15 @@ export class ChatLauncher {
         if (this.settings) {
           if (this.settings.loading || this.settings.error || !this.settings.view)
             throw new Error(this.settings.error ?? "Still loading. Try again in a moment.");
-          const result = await this.settings.binding.prepareLaunch(this.captured,
+          let result = await this.settings.binding.prepareLaunch(this.captured,
             { ...this.settings.edits, rememberModel }, this.settings);
+          // The setup went out of date (saved defaults, an agent update): read it again once.
+          if (!result.ok && String(result.code).startsWith("stale-") && !this.closed) {
+            await this.settings.refresh();
+            if (this.settings.error || !this.settings.view) throw new Error(this.settings.error ?? formatProfileError(result));
+            result = await this.settings.binding.prepareLaunch(this.captured,
+              { ...this.settings.edits, rememberModel }, this.settings);
+          }
           if (!result.ok) throw new Error(formatProfileError(result));
           prepared = result.value;
           if (prepared.snapshot?.version !== 1 || prepared.native?.space !== this.context.workspaceId ||
@@ -518,15 +527,16 @@ export class ChatLauncher {
       .on_key_down((e, cx) => {
         if (e.key === "escape") { cx.stop_propagation(); this.dismiss(cx); }
       })
-      .child(Input.new(this.title).h(34).px(10).rounded(6).border_1().border_color(t.border).bg(t.input ?? t.background))
-      .child(h_flex().gap(16).tooltip(`Machine: ${this.context.machine ?? "this computer"}`)
-        .child(pair("Agent", agent)).child(pair("Project", this.workspaceName)));
+      .child(Input.new(this.title).h(34).px(10).rounded(6).border_1().border_color(t.border).bg(t.input ?? t.background));
+    const setup = uiSection(null, h_flex().gap(16).tooltip(`Machine: ${this.context.machine ?? "this computer"}`)
+      .child(pair("Agent", agent)).child(pair("Project", this.workspaceName)));
+    card.child(setup);
     if (draft) {
-      card.child(h_flex().gap(10).items_start()
+      setup.child(h_flex().gap(10).items_start()
         .child(uiDropdown(draft, "chat-model", "Model", view?.model,
-          draft.edits.model ?? view?.model?.value, (value, cx) => draft.change("model", value, cx), editing))
+          view?.model?.value ?? draft.edits.model, (value, cx) => draft.change("model", value, cx), editing))
         .child(uiDropdown(draft, "chat-reasoning", "Reasoning", view?.reasoning,
-          draft.edits.reasoning ?? view?.reasoning?.value, (value, cx) => draft.change("reasoning", value, cx), editing)));
+          view?.reasoning?.value ?? draft.edits.reasoning, (value, cx) => draft.change("reasoning", value, cx), editing)));
     }
     card.child(h_flex().items_center().justify_between().gap(10)
       .child(uiCheckbox("chat-remember-model", "Remember model", this.rememberModel, (value, cx) => {

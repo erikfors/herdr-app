@@ -53,7 +53,13 @@ opt-in restore behavior and automatic fresh-home selection.
 ### Controls
 
 Use **+ Create workspace** to enter a name and optional local folder. Leaving
-the folder blank creates an unassigned workspace; its shell starts at home.
+the folder blank creates an unassigned workspace; its chats start at home.
+Every workspace has a collapsible **Base** tab above its chats. It holds the
+workspace's terminal, which is never counted as a chat and can't be closed, and
+each agent you open from **Agents**, which can be closed or dragged to another tab. A new
+workspace starts with only it, and closing a workspace's last chat leaves it instead of opening another
+chat. If its shell exits while chats remain, the terminal opens again; exiting
+it when it is the workspace's only tab still closes the workspace.
 Right-click a workspace for a pointer-anchored menu without selecting it:
 Rename, Workspace path, Hide or Remove. Hide is desktop-only presentation state:
 running sessions and other clients are unchanged. **Hidden workspaces** shows
@@ -89,7 +95,7 @@ connection counts (names on hover), then Advanced settings, Cancel and Start
 chat. **Advanced settings** opens as its own small window beside it (over it
 when there is no room, never over the chat list), on the first click. Esc or clicking + New chat again closes them.
 
-Right-click a chat for a Windows-style menu: Rename, Edit chat…, New group…,
+Right-click a chat for a Windows-style menu: Rename, Edit chat…, New tab…,
 Mark unread | MCP servers… | Stop…, Force stop… | Close…. Greyed items explain
 why on hover. **Close**, **Stop** and **Force stop** ask once in a small dialog
 and act on the chat and its subagents; see `docs/chat-tree-controls.md`.
@@ -201,21 +207,33 @@ Configured state and staged enable/disable requests are distinct from policy
 clearance and connectivity: unknown policy stays unknown, and health stays null.
 The summary counts selected intent and detected entries, flags partial unknowns,
 and discloses all detected names/statuses on hover, focus and accessibility labels.
-Plugins remain informational; known blocked/required MCP restrictions stay locked.
+Plugins are not shown in setup (Copilot can only switch a plugin for every chat,
+not one); built-in MCPs such as github-mcp-server are listed like any other and
+switched by name. Known blocked/required MCP restrictions stay locked.
 Failed or incomplete metadata never becomes an empty or healthy catalog.
-Advanced uses the source action permissions for per-chat MCP enable/disable
-requests and the help-proven builtin-disable capability. Each choice's `intent`
+Advanced shows each listed MCP as an On/Off switch using the source action
+permissions; switching back to its configured state drops that request, and
+requests for undetected or plugin entries are dropped before launch so
+they can never block Start. Each choice's `intent`
 is a detached canonical ID-only connection intent; the presentation binding
 receives it as `edits.connections`, independently of Remember model. Choice
-inheritance removes only that row's override; “Inherit runtime connections”
+inheritance removes only that row's override; **Reset**
 stages canonical null for the whole connection selection. Conflicting builtin
 requests, ambiguous identities and source-reported preset conflicts remain
 unavailable; final preparation validation still belongs to the producer.
 Unavailable selected IDs remain explicit, labeled unavailable placeholders rather
 than invented discoveries. Inherit-only row choices and the global null reset stay
 reachable through Advanced even after failed/unsupported discovery; resetting
-does not claim the catalog recovered. Model/reasoning inheritance likewise remains
-selectable with unavailable metadata. Nothing is cleared merely by opening setup.
+does not claim the catalog recovered. Model and Reasoning offer no Default or Auto:
+setup picks the project's saved default model, else the agent's last-started
+model and reasoning (`erik-conversations.last-model.v1`, recorded on every start
+and preferred over a per-project remembered pick), else the first available
+model with Medium reasoning when offered, and Start always passes that model
+explicitly so administrator-managed overrides cannot replace it. Model and
+reasoning picks reproject the loaded description without re-reading the agent.
+Nothing is cleared merely by opening setup. Start sends only the connection
+requests a launch can honor (detected MCPs, built-ins included) and skips the rest
+instead of failing; the stored intent is unchanged.
 Project-default saving stays unavailable until the real #33 writer binding is connected.
 No service import, native binding, persistence operation or production activation
 is added by this projection; its current tests use only canonical fictional inputs.
@@ -271,59 +289,53 @@ two-workspace lifecycle proof remain required. No production store was inspected
 Rollback removes only launcher-owned keys after backing them up outside Git;
 it leaves profile/workspace/direct keys, native tabs and unrelated/newer data intact.
 
-### Draft runtime title policy (inactive)
+### Automatic chat titles
 
-`chat-titles.js` is opt-in through `configureChatTitles(true)` **and** an explicitly
-connected launch-profile adapter. Neither is installed in production composition.
-It is a mod-internal seam, not a shared API or a runtime setting. Keep it inactive
-until the selected runtime's propagation and the storage checks below are verified.
+`chat-titles.js` is enabled in production composition by `configureChatTitles(true)`
+in `native-chat-launch.js`. It is a mod-internal seam, not a shared API or a runtime
+setting. A Copilot chat started with an empty name shows "Chat N" until Copilot
+publishes a session title, then shows that title.
 
-Enrollment occurs only at the launcher's unique new-tab token match, before its
-normal token cleanup and independently of profile remembrance. An empty requested
-name and captured Copilot selection are required. At that instant there must be
-exactly one terminal pane, one matching workspace/tab/pane/address agent report,
-and one live raw terminal. All three must identify Copilot. The direct terminal
-argv must identify `copilot` or `github-copilot` (including Windows `.exe`) and
-provide a positive process PID; a different foreground process is unsupported.
-The terminal must be absent from the bounded pre-dispatch terminal/pane snapshot.
-Snapshots exceeding 512 identities disable title enrollment, not native creation.
-Wrappers, missing process metadata, late-arriving origins and ambiguous splits
-retain fallback. Completed launcher records never reconstruct a missing origin.
+Enrollment starts at the launcher's unique new-tab token match and stays armed for
+up to 120 seconds while the Copilot process starts and reports. It needs an empty
+requested name and the Copilot agent. Arming waits until there is exactly one
+terminal pane, one matching workspace/tab/pane/address agent report, and one live
+raw terminal, all identifying Copilot. The terminal argv must identify `copilot` or
+`github-copilot` (with an optional `.exe`, `.cmd`, `.bat` or `.ps1`) and provide a
+positive PID. A foreground process with another PID is accepted only when it is
+Copilot itself (Windows' npm shim runs `node .../@github/copilot/npm-loader.js`);
+any other foreground program is rejected. The terminal must be absent from the
+bounded pre-dispatch snapshot (at most 512 identities). Renaming the tab or closing
+it while armed cancels enrollment.
 
-The enrollment title is a baseline, not a candidate. Only a **later** consistently
-published title from that same origin/process can fill the cache. Generic program/
-status strings, terminal addresses, paths, user@host/SSH/host labels, correlation markers, control characters
-and overlong text are ineligible. A generic-string filter alone supplies no
-provenance. Once adopted, the title stays stable. Native `tab.named` always wins,
-even when the manual name equals the cached title; observing it retires automatic
-ownership, including after clearing that manual name. The title policy issues no
-`tab.rename`, focus, launch, profile or runtime-setting command. The launcher's one
-correlation-name cleanup remains separate.
+Copilot first sets the title to the raw prompt, then within seconds to a generated
+session title, both suffixed with ` - GitHub Copilot`. The suffix is stripped and the
+display follows the current eligible title from that same origin/process. Generic
+program/status strings, terminal addresses, paths, user@host/SSH/host labels,
+correlation markers, control characters and overlong text are ineligible, so a
+generic title never replaces a real one. Native `tab.named` always wins (except the
+launcher's own pending token, which keeps showing the automatic title); observing a
+manual name retires automatic ownership, including after clearing that name. The
+title policy issues no `tab.rename`, focus, launch, profile or runtime-setting
+command.
 
-Each bounded receipt/cache lives at
+Each bounded receipt lives at
 `erik-conversations.chat-title.v1.[machine,workspaceId,tabId]` in the existing local
 resolved shared store, separate from profile/workspace keys. It retains only
 identity/provenance, the initial title, an optional 160-character display title,
 and manual/retirement flags, never argv or terminal text. Later launches do not
 replace earlier chats' records. Restoration validates the full scope and current
 original pane/address/PID; uncertain or unknown/newer records remain untouched.
-An empty restored receipt arms from a fresh baseline rather than adopting the
-reload snapshot. Metadata gaps similarly require a new baseline, while retaining
-this mount's prior origin verification across missing sources, disconnected
-machines and temporarily absent workspaces. An observed different origin/process
-retires that receipt even after a gap; uncertain cold-restore metadata alone
-still leaves it untouched. Process identity
-is not an authenticated conversation ID: a missed restart/PID reuse cannot be
-proved away by these existing snapshots, so runtime continuity remains a native
-verification gate, not a fixture claim.
+An observed different origin/process retires that receipt; a missing origin (the
+process exited or metadata is temporarily absent) keeps the last title. Process
+identity is not an authenticated conversation ID: PID reuse cannot be proved away
+by these snapshots.
 
-Copilot CLI 1.0.128's build documentation describes `updateTerminalTitle` as updating
-the terminal title with current intent (default On; `COPILOT_DISABLE_TERMINAL_TITLE`
-can disable it). This grounds the conservative policy, not proof
-that a selected installed build delivers it through Herdr. The real-mod mount
-tests use fictional events. Native `check` proves module loading/initial rendering
-only. Actual selected-Copilot propagation, visual adoption/manual ownership and
-save/close/reopen remain distinct acceptance gates.
+Verified against Copilot CLI 1.0.129 in an isolated herdr core: the terminal title
+went `GitHub Copilot` → `<prompt> - GitHub Copilot` → `Plan Cat Birthday Party -
+GitHub Copilot` about three seconds after the first prompt, and stayed stable across
+later prompts. The core reported the npm shim PID with a separate `node.exe`
+foreground. The real-mod mount tests replay these shapes with fictional events.
 
 Before any file-backed verification, resolve a fictional home outside Git through
 the real `src\mods.rs::app_dir` path and run Brain's
@@ -336,20 +348,27 @@ No live store, account, agent or GUI probe is authorized by this source.
 Right-click a chat with a child count to expand or
 collapse it. Select an indented subagent to peek at its terminal
 or focus its pane. Only live children reported by core appear here, not
-private tasks internal to a CLI. **+ Tab** creates a colored group by name.
+private tasks internal to a CLI. **+ Tab** creates a colored tab by name.
 **Edit chat** (or Shift-click a chat) renames or moves it, including back to
-Standalone. Native space and tab order determine row order
-within each section. Use **Menu** for native commands; Ctrl+Shift+B
+no tab. Native space and tab order determine row order
+within each section, and dragging changes them: drag a workspace on the rail
+to reorder it within its machine; drag a chat to the top or bottom edge of
+another chat to place it there (beside a chat in a tab joins that tab), onto
+the middle of a loose chat to name a new tab holding both, onto a tab
+header to join it, or onto empty list space to take it out of its tab. Drag a tab
+header onto another to reorder tabs. Use **Menu** for native commands; Ctrl+Shift+B
 toggles Chats. Drag the divider after opening **Documents**.
 
 The bottom strip belongs to the native terminal. The CLI positions its
-own prompt. Green grid = working, yellow pulse = blocked, blue = unseen
-completion and red = error. Counts summarize chats, not processes. Idle
-is unmarked; unknown or disconnected sessions are not assumed idle.
+own prompt. Green grid and a green wash = working, yellow pulse = blocked,
+blue = unseen completion and red = error. Counts summarize chats, not
+processes. Idle and unreported chats (plain terminals) are unmarked;
+disconnected sessions show Offline or Connecting.
 
 **Agents** opens a direct conversation in the current workspace. The
 shortcut selects the same native tab by ID even after a rename, rather than
-restarting its program. Direct chats stay in their own agent Tab.
+restarting its program. Direct chats open in the workspace's Base tab,
+labelled with their agent. Closing one lets its shortcut start a fresh chat.
 **Saved chat** means Herdr cannot confirm the matching program in a live
 terminal. Selecting it shows the existing tab, even if only a shell remains.
 If a launch is pending after a reload, Herdr waits for the original tab.
@@ -372,7 +391,7 @@ shipped; use separate homes.
 Run `just check` with Bun installed and `& $app check` on each changed
 mod folder. In the same trial home before and after rebuilding, compare
 `& $app ls` and `& $app status`. Use two spaces and several tabs, rename
-and fold a group, move a chat, and check a waiting report on an inactive
+and fold a tab, move a chat, and check a waiting report on an inactive
 space. Toggle and resize Documents, select a text file and switch spaces.
 Reopen against the same trial core: check order, selection, folds, preview
 and terminal addresses. Test a missing file and stock fallback. A restored
@@ -384,6 +403,14 @@ panels, filters the rail and supplies launch folders. New launchers must spread
 `workspaceLaunchFolder(space, sourceTabId)` into `tab.new` (omitting the tab
 uses the active chat). New workspaces bind their root metadata by a unique
 initial-tab token when native IDs arrive; reloads reconcile without relaunching.
+Herdr closes a workspace with its last tab, so each workspace keeps a shell tab
+named Terminal (`workspace-terminal.js`), bound in shared
+`erik-conversations.workspace-terminal.[machine,space]`. A new workspace binds
+its initial tab; otherwise the view opens one with `tab.new` under a unique
+pending name and binds it on a later render (three tries ten seconds apart,
+then a minute's pause). Lists, counts and chat commands skip it, so a chat whose terminal ends
+cannot take the workspace with it; Close and Force stop on a workspace's only
+tab add it first.
 Hide/root keys include machine and stable workspace ID. Chat overrides also
 include stable tab ID. Keep the `erik-conversations.*` storage namespace when
 cloning the mod so existing bindings and visibility choices survive.
