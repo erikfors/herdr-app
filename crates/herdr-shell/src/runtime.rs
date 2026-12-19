@@ -581,7 +581,9 @@ fn relative_error_paths(message: &str) -> String {
         return message.to_owned();
     };
     let root = current_dir.to_string_lossy();
-    message.replace(&format!("{root}/"), "")
+    message
+        .replace(&format!("{root}/"), "")
+        .replace(&format!("{root}\\"), "")
 }
 
 fn system_monospace_font() -> &'static str {

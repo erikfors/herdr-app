@@ -8091,6 +8091,9 @@ export default class TestSettings extends Settings {
         if !running_alone("system_notifications") {
             return;
         }
+        // The window's frame reads settings.json on a thread of its own; when
+        // the machine is busy that read lands after the executor went idle.
+        cx.executor().allow_parking();
         let click = |tag: &str| SystemNotificationResponse { tag: tag.to_owned().into(), action_id: None };
         let main_js = r#"
 import { View, div } from "gpui-kit";

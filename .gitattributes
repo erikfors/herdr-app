@@ -2,3 +2,6 @@
 *.js text eol=lf
 *.ts text eol=lf
 docs/commands.md text eol=lf
+scripts/hooks/* text eol=lf
+# Upstream bytes: its build applies patches to the C sources, so keep them as-is.
+vendor/quickjs-jit-sys/** -text

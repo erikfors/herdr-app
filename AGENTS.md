@@ -52,10 +52,21 @@ remote Linux machines are still supported as places to run herdr-core.
 
 ## Building and testing
 
-`just build`, `just test` (what CI runs), `just check` (the tests).
-They need `just`, Bun 1.4.4 and Git's `sh` on PATH (some script tests skip
-without `sh`). A local failure CI doesn't show is a bug to fix or track in #38,
-not a baseline.
+`just build`, `just test`, `just check` (the tests). There is no hosted CI:
+`just test` (`scripts/ci.ps1`) is the check. It builds once, then runs every
+group in parallel (app and shell unit tests, each integration test, the Bun
+script tests, the docs check, the installer tests), then the few tests that
+measure real time on their own, and prints a summary with the commit it
+tested; logs stay in `target/ci/`. A warm run takes under a minute, a first
+build in a new worktree about five more.
+It needs `just`, cargo (Rust 1.95), Bun 1.4.4, PowerShell 7 and Git for
+Windows; it adds Git's `sh` to PATH itself and fails if a tool is missing
+rather than skipping tests. A test that measures real time goes in `$alone`
+in `scripts/ci.ps1`. `tests/shot_pixels.rs` opens a real window, so it never
+runs there.
+`just hooks` makes every `git push` from the clone run `just test` first; it
+refuses uncommitted changes or pushing a commit that isn't checked out.
+A failure is a bug to fix or track, never a baseline.
 `just install` builds and installs the desktop app into
 `%LOCALAPPDATA%\Programs\herdr-app` and the Start menu; quit and reopen
 Herdr to use the new build.
@@ -69,7 +80,9 @@ an isolated app home and core session for testing.
 ## Contributing
 
 Work on a branch and open a pull request to `master` in
-`erikfors/herdr-app`. CI must pass and Erik approves; merges are squashed.
+`erikfors/herdr-app`. `just test` must pass on the commit you push (say so,
+with its summary line, in the pull request) and Erik approves; merges are
+squashed.
 Commit messages: lowercase conventional commits, single line, no AI
 co-author lines.
 

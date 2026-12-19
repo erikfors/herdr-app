@@ -309,8 +309,8 @@ fn a_templated_panel_against_the_chain_it_replaces(cx: &mut TestAppContext) {
     const ITERATIONS: usize = 50;
     const ROUNDS: usize = 7;
 
-    let inline = time_board(cx, INLINE_WATCHLIST, ITERATIONS, ROUNDS);
-    let templated = time_board(cx, TEMPLATED_WATCHLIST, ITERATIONS, ROUNDS);
+    let (inline, templated) =
+        time_boards(cx, INLINE_WATCHLIST, TEMPLATED_WATCHLIST, ITERATIONS, ROUNDS);
 
     println!(
         "\n[H] template against builder chain — 40-row watchlist\
@@ -331,28 +331,36 @@ fn a_templated_panel_against_the_chain_it_replaces(cx: &mut TestAppContext) {
     );
 }
 
-fn time_board(
+/// Times two boards in one runtime, alternating their rounds so a busy
+/// machine slows both alike; the best round of each.
+fn time_boards(
     cx: &mut TestAppContext,
-    source: &str,
+    first: &str,
+    second: &str,
     iterations: usize,
     rounds: usize,
-) -> std::time::Duration {
-    let (runtime, mut context, object) = script_object(cx, source);
+) -> (std::time::Duration, std::time::Duration) {
+    let (runtime, mut context, first) = script_object(cx, first);
+    let second_type = runtime.load_source("second.js", second).expect("load");
     context.update(|window, cx| {
-        let mut build = || {
-            runtime
-                .build_snapshot(&object, None, crate::policy::default(), window, cx)
-                .expect("render")
-        };
-        build();
-
-        let mut best = std::time::Duration::MAX;
-        for _ in 0..rounds {
+        let second = runtime
+            .instantiate(&second_type, window, cx)
+            .expect("instantiate");
+        let mut round = |object: &crate::engine::ViewObject| {
             let started = std::time::Instant::now();
             for _ in 0..iterations {
-                build();
+                runtime
+                    .build_snapshot(object, None, crate::policy::default(), window, cx)
+                    .expect("render");
             }
-            best = best.min(started.elapsed() / iterations as u32);
+            started.elapsed() / iterations as u32
+        };
+        round(&first);
+        round(&second);
+        let mut best = (std::time::Duration::MAX, std::time::Duration::MAX);
+        for _ in 0..rounds {
+            best.0 = best.0.min(round(&first));
+            best.1 = best.1.min(round(&second));
         }
         best
     })
@@ -474,8 +482,8 @@ fn what_automatic_templating_of_the_safe_helpers_would_buy(cx: &mut TestAppConte
     const ITERATIONS: usize = 50;
     const ROUNDS: usize = 7;
 
-    let plain = time_board(cx, BOARD_PLAIN, ITERATIONS, ROUNDS);
-    let templated = time_board(cx, BOARD_TEMPLATED_HELPERS, ITERATIONS, ROUNDS);
+    let (plain, templated) =
+        time_boards(cx, BOARD_PLAIN, BOARD_TEMPLATED_HELPERS, ITERATIONS, ROUNDS);
 
     println!(
         "\n[I] automatic templating of leaf helpers — 20-row board, 6 cells\

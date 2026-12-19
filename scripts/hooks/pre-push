@@ -1,0 +1,19 @@
+#!/bin/sh
+# Runs the whole local check before every push; `just hooks` turns it on.
+# Skip once: git push --no-verify
+# Git hands hooks its repository variables; the tests' own Git repos must not see them.
+unset $(git rev-parse --local-env-vars)
+# The check tests the working tree, so that must be exactly what is pushed.
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+  echo "pre-push: commit or stash your changes first; the check tests the working tree." >&2
+  exit 1
+fi
+head=$(git rev-parse HEAD)
+zero=0000000000000000000000000000000000000000
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [ "$local_sha" != "$zero" ] && [ "$local_sha" != "$head" ]; then
+    echo "pre-push: $local_ref is not the checked-out commit; check it out to push it." >&2
+    exit 1
+  fi
+done
+exec just test

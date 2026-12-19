@@ -173,9 +173,16 @@ mod tests {
     const EXPECTED_RESOLVER_WORKERS: usize = 2;
     static RESOLVER_TEST_LOCK: Mutex<()> = Mutex::new(());
 
+    // One failure must not fail the others through a poisoned lock.
+    fn resolver_test_lock() -> std::sync::MutexGuard<'static, ()> {
+        RESOLVER_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     #[test]
     fn dns_resolution_is_bounded_by_the_shared_deadline() {
-        let _guard = RESOLVER_TEST_LOCK.lock().unwrap();
+        let _guard = resolver_test_lock();
         let (release, wait) = mpsc::channel();
         let (finished, done) = mpsc::channel();
         let started = Instant::now();
@@ -198,7 +205,7 @@ mod tests {
 
     #[test]
     fn dns_resolution_consumes_the_same_deadline_as_connect() {
-        let _guard = RESOLVER_TEST_LOCK.lock().unwrap();
+        let _guard = resolver_test_lock();
         let (release, wait) = mpsc::channel();
         let (finished, done) = mpsc::channel();
         let deadline = Instant::now() + Duration::from_millis(20);
@@ -246,7 +253,7 @@ mod tests {
 
     #[test]
     fn concurrent_dns_work_uses_a_small_fixed_worker_pool() {
-        let _guard = RESOLVER_TEST_LOCK.lock().unwrap();
+        let _guard = resolver_test_lock();
         let active = Arc::new(AtomicUsize::new(0));
         let maximum = Arc::new(AtomicUsize::new(0));
         let callers = (0..8)
@@ -276,7 +283,7 @@ mod tests {
 
     #[test]
     fn queued_dns_work_observes_its_own_deadline() {
-        let _guard = RESOLVER_TEST_LOCK.lock().unwrap();
+        let _guard = resolver_test_lock();
         let occupied = Arc::new(Barrier::new(EXPECTED_RESOLVER_WORKERS + 1));
         let release = Arc::new(Barrier::new(EXPECTED_RESOLVER_WORKERS + 1));
         let blockers = (0..EXPECTED_RESOLVER_WORKERS)

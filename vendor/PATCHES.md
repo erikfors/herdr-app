@@ -25,6 +25,7 @@ To upgrade a crate later, import the new pristine tarball and replay only the `f
 | `gpui-pre-macos` | `vendor/gpui-pre-macos` | `0.3.14` | 9 | Updated `0.3.8 -> 0.3.14` (M1 dropped; M2 narrowed to macOS <= 13; M6 moved to A3; M8 added for Rust 1.95.0; M9 keeps `Selection` blur below macOS 26; M10 backports zed `#67486` `CADisplayLink`; M11 draws `CADisplayLink` ticks from the main queue) |
 | `gpui-pre-windows` | `vendor/gpui-pre-windows` | `0.3.14` | 6 | Updated `0.3.8 -> 0.3.14` (Win6 dropped; Win7 reshaped for depth buffer + translucent-only path) |
 | `quickjs-jit-runtime` | `vendor/quickjs-jit-runtime` | `0.12.11` | 2 | Kept untouched for Stage 2a; verified `0.14.1` still lacks both Q1 and Q2 |
+| `quickjs-jit-sys` | `vendor/quickjs-jit-sys` | `0.12.11` (git `96593cd`) | 1 | S1: 64-bit `size_t` in the Windows bindings |
 | `zed-xim` | `vendor/zed-xim` | `0.4.0-zed` | 2 | Kept untouched (`gpui-pre-linux 0.3.14` still pins `0.4.0-zed`) |
 | `xim-ctext` | `vendor/xim-ctext` | `0.3.0` | 1 | Kept untouched (`zed-xim 0.4.0-zed` still pins `0.3.0`) |
 | `gpui-base` | `vendor/gpui-kit/crates/base` | `832cfdc0` (v0.11.0+) | 27 | Updated `1ccf011 -> 832cfdc0` (B1, B6, B7 dropped; B5 literal HTML; B13–B28, B30 preserve master input, focus, scroll, selection, slider, scrollbar, tab-stop, backspace, and caret behavior; B31 replaces `instant`; tested on Linux via `just test-base`) |
@@ -142,6 +143,16 @@ Pristine import commit: `chore(vendor): import gpui-pre-windows 0.3.14`
 | Q1 | `d47cb43` (`longbridge/quickjs-jit#38`) | Avoids cloning the global call-feedback table for rejected baseline-refresh candidates. | Eliminates ~40% main-thread CPU overhead in JS mods with many small object-returning functions. | **Missing** (PR `#38` open; `0.14.1` still calls `self.feedback.snapshot(...)` before `call_ready \|\| property_ready`). | `cargo test -p quickjs-jit-runtime cold_refresh_candidates_do_not_clone_unrelated_call_feedback` (with `compiler` + `test-support` features). | `longbridge/quickjs-jit#38` merges and ships in a released version. |
 | Q2 | `0fa2b61` | Calls `self.maintenance_if_due(false)` instead of unconditional `self.maintenance()` inside `ProductionBackend::poll`. | Stops full feedback-table scans before/after every pending QuickJS promise job. | **Missing** (`0.14.1` still calls `self.maintenance()` unconditionally). | Run a mod with rapid `Promise.resolve()` / async polling loop and verify low main-thread CPU while JIT still compiles hot functions. | Upstream merges throttled maintenance in `poll()`. |
 | *(pkg)* | `d47cb43` | Strips vendored tests/benches/fuzz/examples/bins (`autobins`/`autotests = false`). | Keeps workspace clean and build fast. | N/A (vendoring packaging). | `cargo check`. | Delete when Q1 and Q2 are deleted. |
+
+---
+
+## 7b. `quickjs-jit-sys` (`vendor/quickjs-jit-sys`, base `0.12.11` at git `96593cd`)
+
+Pristine import commit: `chore(vendor): import quickjs-jit-sys 0.12.11` (the files its `Cargo.toml` `include` lists, byte-identical; `.gitattributes` keeps them `-text` because `build.rs` applies `patches/*.patch` to the C sources).
+
+| ID | Commit | What | Why | Upstream status (`96593cd`) | How it is tested | Delete when |
+| --- | --- | --- | --- | --- | --- | --- |
+| S1 | `fix(vendor): declare size_t 64-bit in windows quickjs bindings` | `pub type size_t = c_ulonglong` (was `c_ulong`) in `src/bindings/{x86_64,aarch64}-pc-windows-msvc.rs` and `x86_64-pc-windows-gnu.rs`. | `c_ulong` is 32-bit on Windows, so `JS_GetTypedArrayBuffer`/`JS_GetArrayBuffer` wrote 8 bytes into 4-byte Rust out-parameters and corrupted the caller's stack. With the dev/release optimizer every typed array read as empty: `zlib.inflateSync(zlib.deflateSync(buffer))` threw `incomplete deflate stream`. | **Missing** (the bundled Windows bindings were generated with Linux type sizes). | `just test`: `tests/kitchen_sink.rs` and herdr-shell `llrt_pure_modules_execute_inside_the_shell_runtime` round-trip zlib through typed arrays. | Upstream ships Windows bindings with a 64-bit `size_t`. |
 
 ---
 

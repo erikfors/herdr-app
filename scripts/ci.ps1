@@ -1,0 +1,214 @@
+# The whole check, run locally: what `just test` runs and what a branch must
+# pass before its pull request merges. Hosted CI is off (see ci.yml).
+#
+# One build, then every test group in parallel, each in its own scratch
+# folder, with a summary at the end. Logs stay in target/ci/.
+#
+#   just test     build what changed, then run everything
+#
+# Needs cargo (Rust 1.95), Bun 1.4.4, PowerShell 7 and Git for Windows.
+# The screenshot harness (tests/shot_pixels.rs) opens a real window, so it is
+# never run here; run it by hand with `cargo test --test shot_pixels`.
+param(
+    # A group that runs this long is stuck; it is stopped and fails.
+    [int]$TimeoutSeconds = 600
+)
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path $PSScriptRoot -Parent
+Set-Location $repo
+$started = Get-Date
+# Run from a Git hook, Git's repository variables are set; tests that make
+# their own repositories would then commit into this one.
+foreach ($name in (& git rev-parse --local-env-vars)) { Remove-Item "env:$name" -ErrorAction SilentlyContinue }
+
+function Fail($message) {
+    Write-Host "ci: $message" -ForegroundColor Red
+    if ($script:scratch) { Remove-Item -Recurse -Force $script:scratch -ErrorAction SilentlyContinue }
+    exit 1
+}
+
+# Prerequisites. Tests that need `sh` skip without it, so a missing `sh` is
+# an error here rather than a quietly smaller run.
+if (-not (Get-Command sh -ErrorAction SilentlyContinue)) {
+    $gitSh = Join-Path $env:ProgramFiles 'Git\usr\bin'
+    if (Test-Path (Join-Path $gitSh 'sh.exe')) { $env:PATH = "$env:PATH;$gitSh" }
+}
+foreach ($tool in 'cargo', 'bun', 'git', 'sh', 'pwsh') {
+    if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { Fail "$tool is not on PATH" }
+}
+$bunVersion = (& bun --version).Trim()
+if ($bunVersion -ne '1.4.4') { Write-Host "ci: Bun $bunVersion, the tests expect 1.4.4" -ForegroundColor Yellow }
+
+$commit = (& git rev-parse --short HEAD).Trim()
+$dirty = [bool](& git status --porcelain)
+$logs = Join-Path $repo 'target\ci'
+New-Item -ItemType Directory -Force $logs | Out-Null
+Get-ChildItem $logs -Filter '*.log' | Remove-Item -Force
+
+# Short scratch roots: Git dependency tests nest deep checkouts and Windows
+# paths stop at 260 characters unless Git is told otherwise. Not under %TMP%,
+# which may itself be a deep scratch folder.
+$tempRoot = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Temp' } else { [IO.Path]::GetTempPath() }
+$scratch = Join-Path $tempRoot "hci\$PID"
+# Folders a killed run left behind.
+Get-ChildItem (Join-Path $tempRoot 'hci') -Directory -ErrorAction SilentlyContinue |
+    Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-1) } |
+    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force $scratch | Out-Null
+$gitConfigs = [int]$env:GIT_CONFIG_COUNT
+Set-Item "env:GIT_CONFIG_KEY_$gitConfigs" 'core.longpaths'
+Set-Item "env:GIT_CONFIG_VALUE_$gitConfigs" 'true'
+$env:GIT_CONFIG_COUNT = $gitConfigs + 1
+$env:RUST_BACKTRACE = '0'
+# Nothing here may open a window on the real setup.
+$env:HERDR_APP_HOME = Join-Path $scratch 'app-home'
+
+# Build once, before anything runs: the test groups then share no build lock.
+$build = Join-Path $logs 'build.log'
+$tests = @()
+Write-Host "ci: building tests ($commit$(if ($dirty) { ', uncommitted changes' }))"
+$cargoArgs = @('test', '--locked', '-p', 'herdr-app', '-p', 'herdr-shell', '--no-run', '--message-format=json-render-diagnostics')
+$buildStart = Get-Date
+# Cargo's progress goes to stderr, which Windows PowerShell turns into errors.
+$ErrorActionPreference = 'Continue'
+$json = & cargo @cargoArgs 2> $build
+$ErrorActionPreference = 'Stop'
+if ($LASTEXITCODE -ne 0) {
+    Get-Content $build -Tail 30
+    Fail "build failed, see $build"
+}
+$buildSeconds = ((Get-Date) - $buildStart).TotalSeconds
+foreach ($line in $json) {
+    if (-not $line.StartsWith('{')) { continue }
+    $message = $line | ConvertFrom-Json
+    if ($message.reason -ne 'compiler-artifact' -or -not $message.executable -or -not $message.profile.test) { continue }
+    $name = $message.target.name
+    if ($name -eq 'shot_pixels') { continue }
+    $tests += [pscustomobject]@{
+        Name = if ($message.target.kind -contains 'test') { "tests/$name" } else { "$name (unit)" }
+        Exe = $message.executable
+        Dir = Split-Path $message.manifest_path -Parent
+    }
+}
+if (-not (Test-Path 'target\debug\herdr-app.exe')) { Fail 'the build did not produce target\debug\herdr-app.exe' }
+if ($tests.Count -lt 6) { Fail "expected at least 6 test binaries, the build listed $($tests.Count)" }
+
+# Tests that measure real time (two timings compared, or a deadline in
+# milliseconds): they only mean something on a quiet machine, so they run
+# after the parallel groups, alone.
+$alone = @{ 'herdr_shell (unit)' = @(
+    'tests::template::a_templated_panel_against_the_chain_it_replaces',
+    'tests::template::what_automatic_templating_of_the_safe_helpers_would_buy',
+    'engine::quickjs::standard::connect::tests::dns_resolution_is_bounded_by_the_shared_deadline',
+    'engine::quickjs::standard::connect::tests::dns_resolution_consumes_the_same_deadline_as_connect',
+    'engine::quickjs::standard::connect::tests::concurrent_dns_work_uses_a_small_fixed_worker_pool',
+    'engine::quickjs::standard::connect::tests::queued_dns_work_observes_its_own_deadline'
+) }
+
+# Every group: a name, a program, its arguments and folder.
+$powershell = (Get-Command powershell.exe).Source
+$groups = @(
+    foreach ($test in $tests) {
+        $skips = @($alone[$test.Name] | Where-Object { $_ } | ForEach-Object { '--skip', $_ })
+        @{ Name = $test.Name; File = $test.Exe; Args = $skips; Dir = $test.Dir }
+    }
+    # Bun's 5 s per-test default is too tight with every group running at once.
+    @{ Name = 'scripts'; File = (Get-Command bun).Source; Args = @('run', 'test:scripts', '--timeout', '30000'); Dir = $repo }
+    @{ Name = 'docs'; File = $powershell; Dir = $repo; Args = @('-NoProfile', '-Command',
+        'bun test scripts/docs.test.ts; if ($LASTEXITCODE) { exit $LASTEXITCODE }; bun scripts/docs.ts check; exit $LASTEXITCODE') }
+    @{ Name = 'installer'; File = $powershell; Dir = $repo; Args = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
+        '& ./scripts/test-install-windows.ps1; & ./scripts/test-uninstall-windows.ps1') }
+)
+$afterwards = @(
+    foreach ($test in $tests) {
+        if ($alone[$test.Name]) {
+            @{ Name = "$($test.Name -replace ' \(unit\)', '') timing"; File = $test.Exe; Dir = $test.Dir
+               Args = @($alone[$test.Name]) + @('--exact', '--test-threads=1'); Expected = @($alone[$test.Name]).Count }
+        }
+    }
+)
+
+$script:index = 0
+function Start-Groups($groups) {
+    foreach ($group in $groups) {
+        $safe = $group.Name -replace '[\\/]', '-'
+        $tmp = Join-Path $scratch ($script:index++)
+        New-Item -ItemType Directory -Force $tmp | Out-Null
+        $env:TMP = $tmp; $env:TEMP = $tmp
+        $log = Join-Path $logs "$safe.log"
+        $options = @{
+            FilePath = $group.File; WorkingDirectory = $group.Dir; NoNewWindow = $true; PassThru = $true
+            RedirectStandardOutput = $log; RedirectStandardError = "$log.err"
+        }
+        if ($group.Args.Count) { $options.ArgumentList = $group.Args | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } } }
+        $process = Start-Process @options
+        $null = $process.Handle # keeps the exit code readable on Windows PowerShell
+        [pscustomobject]@{ Name = $group.Name; Process = $process; Log = $log; Start = Get-Date; Seconds = 0; Result = '' }
+    }
+}
+
+# Each phase gets the whole limit: a slow parallel phase must not starve
+# the groups that run alone after it.
+function Wait-Groups($runs) {
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    foreach ($run in $runs) {
+        $left = [math]::Max(0, ($deadline - (Get-Date)).TotalMilliseconds)
+        if (-not $run.Process.WaitForExit([int]$left)) {
+            # taskkill complains on stderr if the process exits meanwhile.
+            $ErrorActionPreference = 'Continue'
+            & taskkill.exe /T /F /PID $run.Process.Id 2>&1 | Out-Null
+            $ErrorActionPreference = 'Stop'
+            $run.Result = "stuck, stopped after ${TimeoutSeconds}s"
+        }
+    }
+}
+
+Write-Host "ci: running $($groups.Count) groups in parallel, then $($afterwards.Count) alone"
+$running = @(Start-Groups $groups)
+Wait-Groups $running
+foreach ($group in $afterwards) {
+    $run = @(Start-Groups @($group))
+    Wait-Groups $run
+    $run[0] | Add-Member Expected $group.Expected
+    $running += $run
+}
+
+# Summary. Counts come from the runners' own totals.
+$failed = 0
+foreach ($run in $running) {
+    $run.Process.WaitForExit()
+    $run.Seconds = ($run.Process.ExitTime - $run.Start).TotalSeconds
+    Add-Content $run.Log (Get-Content "$($run.Log).err" -Raw -ErrorAction SilentlyContinue)
+    Remove-Item "$($run.Log).err" -ErrorAction SilentlyContinue
+    $text = Get-Content $run.Log -Raw
+    $counts = ''
+    $sum = 0, 0, 0
+    $rust = [regex]::Matches($text, 'test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored')
+    if ($rust.Count) {
+        $sum = 0, 0, 0
+        foreach ($m in $rust) { for ($i = 0; $i -lt 3; $i++) { $sum[$i] += [int]$m.Groups[$i + 1].Value } }
+        $counts = "$($sum[0]) passed, $($sum[1]) failed, $($sum[2]) ignored"
+    } else {
+        $pass = [regex]::Matches($text, '(?m)^\s*(\d+) pass\r?$') | ForEach-Object { [int]$_.Groups[1].Value } | Measure-Object -Sum
+        $fail = [regex]::Matches($text, '(?m)^\s*(\d+) fail\r?$') | ForEach-Object { [int]$_.Groups[1].Value } | Measure-Object -Sum
+        $skip = [regex]::Matches($text, '(?m)^\s*(\d+) skip\r?$') | ForEach-Object { [int]$_.Groups[1].Value } | Measure-Object -Sum
+        if ($pass.Count) { $counts = "$($pass.Sum) passed, $($fail.Sum) failed, $($skip.Sum) skipped" }
+    }
+    if (-not $run.Result) { $run.Result = if ($run.Process.ExitCode -eq 0) { 'ok' } else { "failed (exit $($run.Process.ExitCode))" } }
+    # A renamed test would otherwise drop out of the alone phase unnoticed.
+    if ($run.Result -eq 'ok' -and $run.PSObject.Properties['Expected'] -and $sum[0] -ne $run.Expected) {
+        $run.Result = "ran $($sum[0]) of $($run.Expected)"
+    }
+    if ($run.Result -ne 'ok') { $failed++ }
+    $color = if ($run.Result -eq 'ok') { 'Green' } else { 'Red' }
+    Write-Host ("  {0,-30} {1,-26} {2,6:n0}s  {3}" -f $run.Name, $run.Result, $run.Seconds, $counts) -ForegroundColor $color
+}
+Write-Host "  not run: tests/shot_pixels (opens a real window)"
+
+$total = ((Get-Date) - $started).TotalSeconds
+Write-Host ("ci: {0} on {1}{2}, build {3:n0}s, total {4:n0}s, logs in target\ci" -f `
+    $(if ($failed) { "$failed of $($running.Count) groups failed" } else { "all $($running.Count) groups passed" }),
+    $commit, $(if ($dirty) { ' with uncommitted changes' } else { '' }), $buildSeconds, $total)
+Remove-Item -Recurse -Force $scratch -ErrorAction SilentlyContinue
+if ($failed) { exit 1 }
+exit 0

@@ -87,7 +87,7 @@ See the [command reference](docs/commands.md) for arguments.
 
 ## Build from source
 
-Use Rust 1.95.0 and Zig 0.16.0, the versions used in [CI](.github/workflows/ci.yml). Clone with submodules.
+Use Rust 1.95.0, Zig 0.16.0, Bun 1.4.4, PowerShell 7 and Git for Windows. Clone with submodules.
 
 ```powershell
 just build
@@ -96,6 +96,8 @@ just install
 ```
 
 Install [just](https://github.com/casey/just) to use these recipes.
+`just test` builds once and runs every test group in parallel; it is the check
+a change must pass (there is no hosted CI).
 `just install` builds a release and installs it to `%LOCALAPPDATA%\Programs\herdr-app`.
 Quit and reopen Herdr to use the new build.
 

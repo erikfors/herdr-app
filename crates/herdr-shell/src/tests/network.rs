@@ -937,7 +937,7 @@ fn websocket_write_rejects_when_the_peer_stops_reading(cx: &mut TestAppContext) 
         let (stream, _) = listener.accept().expect("WebSocket connection");
         let _socket = tungstenite::accept(stream).expect("WebSocket handshake");
         accepted.send(()).expect("accepted signal");
-        let _ = release_receiver.recv_timeout(Duration::from_secs(1));
+        let _ = release_receiver.recv_timeout(Duration::from_secs(10));
     });
 
     let source =
@@ -947,13 +947,19 @@ fn websocket_write_rejects_when_the_peer_stops_reading(cx: &mut TestAppContext) 
     accepted_receiver
         .recv_timeout(Duration::from_millis(500))
         .expect("WebSocket handshake completed");
-    for _ in 0..12 {
+    // Real time has to pass for the stalled write to time out; on a busy
+    // machine it can take longer than the timeout itself.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let rendered = loop {
         thread::sleep(Duration::from_millis(50));
         context.executor().advance_clock(Duration::from_millis(50));
         context.run_until_parked();
-    }
-    draw(&mut context, &view);
-    let rendered = snapshot(&mut context, &view);
+        draw(&mut context, &view);
+        let rendered = snapshot(&mut context, &view);
+        if !rendered.contains("pending") || Instant::now() >= deadline {
+            break rendered;
+        }
+    };
 
     let _ = release.send(());
     server.join().expect("WebSocket server");
@@ -1016,11 +1022,19 @@ fn websocket_write_rejects_after_the_server_closes(cx: &mut TestAppContext) {
     let (_runtime, view, mut context) = probe(cx, &source);
     context.run_until_parked();
     server.join().expect("WebSocket server");
-    thread::sleep(Duration::from_millis(10));
-    context.executor().advance_clock(Duration::from_millis(10));
-    context.run_until_parked();
-    draw(&mut context, &view);
-    let rendered = snapshot(&mut context, &view);
+    // The socket's actor sees the close on its own thread: wait for it to
+    // land rather than for a fixed time.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let rendered = loop {
+        thread::sleep(Duration::from_millis(10));
+        context.executor().advance_clock(Duration::from_millis(10));
+        context.run_until_parked();
+        draw(&mut context, &view);
+        let rendered = snapshot(&mut context, &view);
+        if !rendered.contains("pending") || Instant::now() >= deadline {
+            break rendered;
+        }
+    };
     assert!(
         rendered.contains("rejected:WebSocket connection is closed"),
         "{rendered}"
