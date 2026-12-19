@@ -57,9 +57,10 @@ opt-in restore behavior and automatic fresh-home selection.
 
 Use **+ Create workspace** to enter a name and optional local folder. Leaving
 the folder blank creates an unassigned workspace; its chats start at home.
-Every workspace keeps one **Terminal** tab, shown as a small row between New
-chat and the chats and never counted as a chat. A new workspace starts with only
-it, and closing a workspace's last chat leaves it instead of opening another
+Every workspace keeps one **Terminal** tab, shown first in a collapsible
+Terminal group above the chats and never counted as a chat. Agents opened from
+**Agents** join that group and can be closed; the Terminal can't. A new
+workspace starts with only it, and closing a workspace's last chat leaves it instead of opening another
 chat. If its shell exits while chats remain, the Terminal opens again; exiting
 it when it is the workspace's only tab still closes the workspace.
 Right-click a workspace for a pointer-anchored menu without selecting it:
@@ -369,7 +370,8 @@ disconnected sessions show Offline or Connecting.
 
 **Agents** opens a direct conversation in the current workspace. The
 shortcut selects the same native tab by ID even after a rename, rather than
-restarting its program. Direct chats stay in their own agent Tab.
+restarting its program. Direct chats sit in the workspace's Terminal group,
+labelled with their agent. Closing one lets its shortcut start a fresh chat.
 **Saved chat** means Herdr cannot confirm the matching program in a live
 terminal. Selecting it shows the existing tab, even if only a shell remains.
 If a launch is pending after a reload, Herdr waits for the original tab.

@@ -2416,7 +2416,7 @@ test("Bob and Clanker keep the same bound saved chat after grouping, folding and
     open(calls.pop().props).click("chat-action-group");
     open(calls.pop().props).submit("Fictional team");
     const sidebar = open();
-    assert.ok(!sidebar.has(`fold-agent-${key}`));
+    assert.ok(!sidebar.has("fold-terminal"));
     assert.equal(sidebar.text.filter(t => t === "Fictional saved history").length, 1);
     sidebar.click("fold-0");
     assert.ok(!open().has("chat-saved"));
@@ -2430,7 +2430,7 @@ test("Bob and Clanker keep the same bound saved chat after grouping, folding and
     open().right("chat-saved");
     open(calls.pop().props).click("chat-action-edit");
     open(calls.pop().props).click("standalone");
-    assert.ok(open().has(`fold-agent-${key}`));
+    assert.ok(open().has("fold-terminal"));
     assert.deepEqual(store.get(binding), record);
     assert.deepEqual(calls, []);
   }
@@ -2487,6 +2487,34 @@ test("group membership recovery keeps existing groups and ignores malformed or d
   assert.deepEqual(groups.map(g => [g.id, g.name, g.members]),
     [[1, "Legacy", ["b"]], [2, "Other", []], [3, "Recovered", ["a"]]]);
   assert.deepEqual(calls, []);
+});
+
+test("agents sit in the collapsible Terminal group, and closing one lets its shortcut start fresh", async () => {
+  const calls = [], space = { id: "s", machine: null, active: true,
+    tabs: [{ id: "bob", named: true, name: "Direct" }, { id: "other", active: true }] };
+  const store = new Map([[`erik-conversations.direct.${JSON.stringify(["s", "copilot"])}`, { kind: "bound", id: "bob" }]]);
+  const host = {
+    knownAgents: async () => [{ key: "copilot", installed: true, run: ["copilot"] }],
+    panes: () => [{ pane: "p", tab: "bob", terminal: "t", program: { key: "copilot" } }],
+    terminals: () => [{ address: "t", state: "live" }],
+    run: (...args) => { calls.push(args); if (args[0] === "tab.close") space.tabs.shift(); return null; },
+  };
+  const open = props => mount(props, [space], calls, store, host);
+  const list = open();
+  assert.ok(list.text.includes("Bob") && list.has("fold-terminal") && list.has("chat-bob"), "agents open in the Terminal group");
+  list.click("fold-terminal");
+  assert.ok(!open().has("chat-bob"), "the Terminal group folds");
+  open().click("fold-terminal");
+  open().right("chat-bob");
+  open(calls.pop().props).click("chat-action-close");
+  const panel = open(calls.pop().props);
+  await panel.click("tree-execute"); await panel.idle();
+  assert.deepEqual(calls.at(-1), ["tab.close", { id: "bob", confirmed: true }]);
+  const rail = open({ part: "rail" });
+  assert.ok(!rail.has("recover-copilot"), "no Start fresh step after a deliberate close");
+  await rail.click("agent-copilot"); await rail.idle();
+  assert.equal(calls.at(-1)[0], "tab.new");
+  assert.deepEqual(calls.at(-1)[1].argv, ["copilot"]);
 });
 
 test("a late direct tab binds after reload without a second launch", async () => {

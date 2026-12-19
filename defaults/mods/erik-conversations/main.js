@@ -11,6 +11,7 @@ import { reconcileChatTitles, chatDisplayTitle } from "./chat-titles.js";
 import { ChatSettingsEditor } from "./chat-settings.js";
 import { initializeNativeChatLauncher } from "./native-chat-launch.js";
 import { uiWindow, uiButton, uiSection, uiFooter } from "./ui.js";
+import { closedOnPurpose } from "./tree-controls.js";
 import { chatTabs, isWorkspaceTerminal, workspaceTerminal, ensureWorkspaceTerminals } from "./workspace-terminal.js";
 
 const workspaceMod = { mod: "erik-conversations" };
@@ -193,6 +194,7 @@ function directState(space, key) {
   const value = typeof record === "string" ? { id: record } : record;
   if (value && typeof value === "object" && "id" in value && typeof value.id === "string") {
     const tab = space.tabs.find(tab => tab.id === value.id);
+    if (!tab && closedOnPurpose(value.id)) return { kind: "empty", tab: null };
     return { kind: tab ? "bound" : "missing", tab, token: value.id };
   }
   if (value && typeof value === "object" && "name" in value && "until" in value &&
@@ -306,7 +308,7 @@ function dropMark(el, over) {
     .when(over.zone === "before", line => line.top(-5)).when(over.zone === "after", line => line.bottom(-5)));
 }
 
-function chat(space, tab, report, connection, expanded, drag = null) {
+function chat(space, tab, report, connection, expanded, drag = null, role = null) {
   const t = colors(), helpers = report.helpers.get(tab.id) ?? [];
   const title = chatDisplayTitle(space, tab);
   const state = displayState(report.state(tab), connection);
@@ -326,6 +328,7 @@ function chat(space, tab, report, connection, expanded, drag = null) {
     .when(state !== "idle", el => el.child(signal(state)))
     .when(isUnread(space, tab), el => el.child(signal("unread")))
     .child(v_flex().flex_1().min_w(0).gap(4)
+      .when(Boolean(role), el => el.child(div().truncate().text_size(11).text_color(t.muted).child(role)))
       .child(div().truncate().text_size(14).font_semibold().child(title))
       .when(helpers.length > 0, el => el.child(h_flex().id(`children-${tab.id}`).gap(5).text_size(12)
         .cursor_pointer().tooltip(expanded.has(tab.id) ? "Hide child agents" : "Show child agents")
@@ -726,7 +729,7 @@ export default class Conversations extends View {
     const groups = groupsFor(space);
     const grouped = new Set(groups.flatMap(g => g.members));
     const connection = connections.get(space.machine);
-    const row = tab => dropMark(chat(space, tab, report, connection, this.expanded, this),
+    const row = (tab, role = null) => dropMark(chat(space, tab, report, connection, this.expanded, this, role),
       this.drag?.over?.kind === "chat" && this.drag.over.id === tab.id ? this.drag.over : null);
     const list = column.id(`chats-${space.id}`).overflow_y_scrollbar()
       .on_window_mouse_up("left", (_e, cx) => this.release(cx, all, space))
@@ -736,13 +739,6 @@ export default class Conversations extends View {
         .child(button("new-chat", this.creating ? "Cancel" : "+ New chat", (_, cx) => this.newChat(space, cx))
           .h(38).flex_1().justify_center().bg(t.solid).text_color(t.solid_foreground).font_semibold())
         .child(button("new-group", "+ Tab", () => dialog(space, {})).h(38)))
-      .when(Boolean(workspaceTerminal(space)), el => {
-        const terminal = workspaceTerminal(space);
-        return el.child(button("workspace-terminal", ">_  Terminal", () => openUnreadChat(space, terminal))
-          .h(30).px(10).text_size(12).text_color(terminal.active ? t.foreground : t.muted)
-          .when(terminal.active, row => row.bg(t.selected))
-          .tooltip("This workspace's terminal. It stays open when every chat is closed."));
-      })
       .when(Boolean(this.creating), el => {
         const choice = (key, label) => button(key, label, (_, cx) => {
           if (!this.creating) return;
@@ -756,19 +752,29 @@ export default class Conversations extends View {
           .children(Array.from(presets, ([key, preset]) => choice(key, `${preset.role} / ${preset.name}`)))
           .child(choice("shell", "Terminal")));
       });
-    /** @type {Array<{id: string | number, name: string, members: string[], tint: number, folded: boolean, foldKey?: string}>} */
-    const wrappers = [...groups];
+    // The workspace's own group: its Terminal (never closed) and the agents opened here (closable).
+    const terminal = workspaceTerminal(space), roles = new Map();
     for (const [key, preset] of shortcuts(space)) {
       const tab = directTab(space, key);
       if (!tab || grouped.has(tab.id)) continue;
       grouped.add(tab.id);
-      const foldKey = `erik-conversations.fold.${space.id}.${key}`;
       const live = connection === "ready" && report.running(tab, key);
-      wrappers.push({ id: `agent-${key}`, name: live ? preset.role : `${preset.role} (saved)`, tint: preset.tint,
-        members: [tab.id], folded: shared(foldKey) === true, foldKey });
+      roles.set(tab.id, live ? preset.role : `${preset.role} (saved)`);
     }
+    /** @type {Array<{id: string | number, name: string, members: string[], tint: number, folded: boolean, foldKey?: string}>} */
+    const wrappers = [...groups];
+    if (terminal || roles.size) {
+      const foldKey = `erik-conversations.fold.${space.id}.terminal`;
+      wrappers.unshift({ id: "terminal", name: "Terminal", tint: 3, folded: shared(foldKey) === true, foldKey,
+        members: [...(terminal ? [terminal.id] : []), ...roles.keys()] });
+    }
+    const terminalRow = tab => button("workspace-terminal", ">_  Terminal", () => openUnreadChat(space, tab))
+      .h(36).px(12).text_size(13).text_color(tab.active ? t.foreground : t.muted)
+      .when(tab.active, el => el.bg(t.selected))
+      .tooltip("This workspace's terminal. It stays open when every chat is closed.");
     for (const g of wrappers) {
-      const tabs = space.tabs.filter(tab => g.members.includes(tab.id));
+      const tabs = g.id === "terminal" ? g.members.map(id => space.tabs.find(tab => tab.id === id)).filter(Boolean)
+        : space.tabs.filter(tab => g.members.includes(tab.id));
       const edge = palette[g.tint], tint = mix(t.background, edge, 0.21);
       const target = this.drag?.over?.kind === "group" && this.drag.over.id === g.id ? this.drag.over : null;
       const over = e => ({ kind: "group", id: g.id, zone: this.drag?.kind === "group" ? zone(e, false) : "onto" });
@@ -790,7 +796,7 @@ export default class Conversations extends View {
           .child(chatDisplayTitle(space, focus)));
         items.child(attention(space, tabs, connection, report));
       }
-      if (!g.folded) items.children(tabs.map(row));
+      if (!g.folded) items.children(tabs.map(tab => tab === terminal ? terminalRow(tab) : row(tab, roles.get(tab.id))));
       wrapper.child(items);
       list.child(wrapper);
       if (g.folded) list.child(div().mx(9).h(3).flex_none().rounded(2).bg(edge).opacity(0.5));
