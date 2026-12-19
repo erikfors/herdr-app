@@ -2756,10 +2756,13 @@ test("a spare Terminal is closed and a placeholder renamed once, however often t
   store.set(`erik-conversations.chat-name.v1.${JSON.stringify([null, "d", "chat"])}`,
     { schemaVersion: 1, token: "Chat pending one", title: "Some nice to haves" });
   const shell = tab => ({ pane: `p-${tab}`, tab, terminal: `t-${tab}`, program: { key: "shell" } });
-  const ui = mount(null, [space], calls, store, { workspaceTerminals: true, launchProfiles: profileFixture(),
+  const host = () => ({ workspaceTerminals: true, launchProfiles: profileFixture(),
     panes: () => [shell("extra"), shell("bound"), { pane: "w", tab: "chat", terminal: "w", program: { key: "copilot" } }] });
+  const ui = mount(null, [space], calls, store, host());
   await ui.settle();
   await ui.settle();
+  // The layout's bar and rail run their own copy of the mod beside the list.
+  for (const part of ["rail", "bar"]) mount({ part }, [space], calls, store, host());
   assert.deepEqual(calls.filter(c => c[0] === "tab.close"), [["tab.close", { id: "extra", confirmed: true }]]);
   assert.deepEqual(calls.filter(c => c[0] === "tab.rename"), [["tab.rename", { id: "chat", name: "Some nice to haves" }]]);
 });

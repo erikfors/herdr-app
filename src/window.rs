@@ -4706,6 +4706,9 @@ impl AppWindow {
         if edited.is_empty() {
             return;
         }
+        if let Some(events) = &self.file_events {
+            events.edited(&edited);
+        }
         self.failed_loads.retain(|name| !edited.contains(name));
         // Copies that load now (a new folder, a fixed failed load) already run the
         // saved code: reloading them too would start them twice.
@@ -7756,6 +7759,31 @@ export default class TestSettings extends Settings {
         assert_eq!(edit_heavy(&view, 1, 200, cx), (1, vec![]));
         assert!(first.upgrade().is_none(), "a real edit refreshes the healthy full VM");
         assert_eq!(edit_heavy(&view, 2, 200, cx), (1, vec![]), "healthy proactive refreshes are not capped");
+    }
+
+    #[test]
+    fn only_real_mod_edits_give_new_copies_new_code() {
+        in_own_process("mod_code_revision");
+    }
+
+    /// The layout runs a mod in several blocks, which share one module while
+    /// its code revision stands. An event for unchanged files (the startup
+    /// install of shipped mods) reloads nothing, so it must not move the
+    /// revision either: blocks that load after it would get a module of their own.
+    #[gpui::test]
+    fn mod_code_revision(cx: &mut gpui::TestAppContext) {
+        if !running_alone("mod_code_revision") {
+            return;
+        }
+        let (view, cx) = open_heavy(cx, 1);
+        let root = crate::mods::app_dir().join("mods/heavy");
+        let events = view.update(cx, |this, _| this.file_events.clone().unwrap());
+        let revision = events.revision_provider();
+        let before = revision(&root);
+        cx.update(|window, cx| view.update(cx, |this, cx| this.files_changed(vec!["mods/heavy/main.js".into()], window, cx)));
+        assert_eq!(revision(&root), before, "unchanged files keep the shared module");
+        assert_eq!(edit_heavy(&view, 1, 1, cx), (1, vec![]));
+        assert!(revision(&root) > before, "a real edit gives copies loaded later the new code");
     }
 
     #[test]

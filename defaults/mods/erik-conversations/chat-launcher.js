@@ -144,7 +144,8 @@ function settleChatNames(space, context, launch) {
   }
 }
 
-export function reconcileChatLaunches(cx) {
+// The layout runs a copy of the mod in each of its blocks; only the list block calls this.
+export function settleChatPlaceholders() {
   if (!profileAdapter && !launchProofs.size) return;
   for (const space of spaces()) {
     const context = { machine: space.machine ?? null, workspaceId: space.id };
@@ -152,6 +153,16 @@ export function reconcileChatLaunches(cx) {
     let launch;
     try { launch = pendingLaunch(context); } catch { launch = undefined; }
     settleChatNames(space, context, launch);
+  }
+}
+
+export function reconcileChatLaunches(cx) {
+  if (!profileAdapter && !launchProofs.size) return;
+  for (const space of spaces()) {
+    const context = { machine: space.machine ?? null, workspaceId: space.id };
+    if (!ready(context)) continue;
+    let launch;
+    try { launch = pendingLaunch(context); } catch { launch = undefined; }
     if (launch === undefined) continue;
     if (!launch || !["pending", "created"].includes(launch.status)) continue;
     if (launch.status === "pending") {
