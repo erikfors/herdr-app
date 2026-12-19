@@ -222,6 +222,21 @@ test("every workspace gets one Terminal tab, shown above its chats rather than a
   assert.equal(calls.length, before, "a bound Terminal is left alone");
 });
 
+test("a Terminal tab that never arrives is retried after a pause, not given up for good", async () => {
+  const calls = [], store = new Map(), realNow = Date.now;
+  let now = 1_000_000;
+  Date.now = () => now;
+  try {
+    const space = { id: "s", machine: null, active: true, tabs: [{ id: "chat", name: "Chat", named: true, active: true }] };
+    const launches = () => calls.filter(c => c[0] === "tab.new").length;
+    for (let i = 0; i < 6; i++) { mount(null, [space], calls, store, { workspaceTerminals: true }); now += 10_001; }
+    assert.equal(launches(), 3);
+    now += 60_000;
+    mount(null, [space], calls, store, { workspaceTerminals: true });
+    assert.equal(launches(), 4);
+  } finally { Date.now = realNow; }
+});
+
 test("the Terminal tab is never a chat command target", async () => {
   const calls = [], queue = ["close-chat"], store = new Map();
   const space = { id: "s", machine: null, active: true, tabs: [{ id: "term", name: "Terminal", named: true, active: true }] };

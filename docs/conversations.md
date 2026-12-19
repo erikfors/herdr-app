@@ -60,7 +60,8 @@ the folder blank creates an unassigned workspace; its chats start at home.
 Every workspace keeps one **Terminal** tab, shown as a small row between New
 chat and the chats and never counted as a chat. A new workspace starts with only
 it, and closing a workspace's last chat leaves it instead of opening another
-chat. If its shell exits, the Terminal opens again.
+chat. If its shell exits while chats remain, the Terminal opens again; exiting
+it when it is the workspace's only tab still closes the workspace.
 Right-click a workspace for a pointer-anchored menu without selecting it:
 Rename, Workspace path, Hide or Remove. Hide is desktop-only presentation state:
 running sessions and other clients are unchanged. **Hidden workspaces** shows
@@ -407,8 +408,8 @@ Herdr closes a workspace with its last tab, so each workspace keeps a shell tab
 named Terminal (`workspace-terminal.js`), bound in shared
 `erik-conversations.workspace-terminal.[machine,space]`. A new workspace binds
 its initial tab; otherwise the view opens one with `tab.new` under a unique
-pending name and binds it on a later render (up to three tries, ten seconds
-apart). Lists, counts and chat commands skip it, so a chat whose terminal ends
+pending name and binds it on a later render (three tries ten seconds apart,
+then a minute's pause). Lists, counts and chat commands skip it, so a chat whose terminal ends
 cannot take the workspace with it; Close and Force stop on a workspace's only
 tab add it first.
 Hide/root keys include machine and stable workspace ID. Chat overrides also
