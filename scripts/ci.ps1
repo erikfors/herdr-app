@@ -17,6 +17,9 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 Set-Location $repo
 $started = Get-Date
+# Run from a Git hook, Git's repository variables are set; tests that make
+# their own repositories would then commit into this one.
+foreach ($name in (& git rev-parse --local-env-vars)) { Remove-Item "env:$name" -ErrorAction SilentlyContinue }
 
 function Fail($message) {
     Write-Host "ci: $message" -ForegroundColor Red
@@ -42,8 +45,10 @@ New-Item -ItemType Directory -Force $logs | Out-Null
 Get-ChildItem $logs -Filter '*.log' | Remove-Item -Force
 
 # Short scratch roots: Git dependency tests nest deep checkouts and Windows
-# paths stop at 260 characters unless Git is told otherwise.
-$scratch = Join-Path ([IO.Path]::GetTempPath()) "hci\$PID"
+# paths stop at 260 characters unless Git is told otherwise. Not under %TMP%,
+# which may itself be a deep scratch folder.
+$tempRoot = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Temp' } else { [IO.Path]::GetTempPath() }
+$scratch = Join-Path $tempRoot "hci\$PID"
 New-Item -ItemType Directory -Force $scratch | Out-Null
 $gitConfigs = [int]$env:GIT_CONFIG_COUNT
 Set-Item "env:GIT_CONFIG_KEY_$gitConfigs" 'core.longpaths'

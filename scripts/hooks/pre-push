@@ -1,4 +1,6 @@
 #!/bin/sh
 # Runs the whole local check before every push; `just hooks` turns it on.
 # It tests the working tree, so commit first. Skip once: git push --no-verify
+# Git hands hooks its repository variables; the tests' own Git repos must not see them.
+unset $(git rev-parse --local-env-vars)
 exec just test
