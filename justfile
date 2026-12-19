@@ -9,8 +9,11 @@ build:
     cargo build --locked
 
 test:
-    bun run test:scripts
-    cargo test --locked -p herdr-app -p herdr-shell
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/ci.ps1
+
+# Run `just test` before every push from this clone (all its worktrees).
+hooks:
+    git config core.hooksPath scripts/hooks
 
 docs-generate: build
     bun scripts/docs.ts generate

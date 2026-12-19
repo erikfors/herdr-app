@@ -1,14 +1,16 @@
 # Build and test on Windows, the only platform this fork targets.
 #
+# Off by default: the repository is private and hosted runners are not paid
+# for, so `just test` (scripts/ci.ps1) on a local machine is the check a
+# branch must pass. Start this by hand from the Actions tab if minutes are
+# available again; it does not run the herdr-shell tests the local check runs.
+#
 # Rust caches use one pinned toolchain and only master pushes save, so PR
 # caches can't evict the ones everybody restores. setup-zig caches separately.
 name: ci
 
 on:
-  push:
-    branches: [master]
-  # No paths-ignore here: CI is required to merge, so every PR needs it.
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
