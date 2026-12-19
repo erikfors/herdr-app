@@ -187,11 +187,11 @@ shown one's name. Fresh homes in this fork start on `erik-conversations`
 ("Conversations"). Pick a folder with + Create workspace, select spaces on the rail and
 tabs in Chats. Right-click a space to rename it. Switch to `main`
 ("Herdr") for the upstream layout and reset fallback. In Conversations,
-use + Tab for a named group and Edit chat or Shift-click to rename or move a chat. Drag workspaces
+use + Tab for a named, colored tab and Edit chat or Shift-click to rename or move a chat. Drag workspaces
 on the rail to reorder them within their machine. Drag a chat above or below another to reorder it
-(beside a grouped chat joins that group), onto a loose chat to name a new group of both, onto a
-group header to join it, or onto empty list space to leave its group; drag group headers to reorder
-groups. Groups only store tab IDs, names and folds on this screen; they never merge histories.
+(beside a chat in a tab joins that tab), onto a loose chat to name a new tab of both, onto a
+tab header to join it, or onto empty list space to take it out of its tab; drag tab headers to reorder
+tabs. These tabs only store chat IDs, names and folds on this screen; they never merge histories.
 Create workspace takes a name and optional local folder; blank creates an
 unassigned root with a home-directory shell. Right-click a workspace without
 selecting it to rename, edit its path, hide or remove it. Hide is desktop-only
@@ -226,13 +226,14 @@ uses the binding's selected fields. Model fields are opt-in for that save.
 `chat-profile-view.js` projects canonical v1 descriptions without retaining runtime
 paths/argv. Its caller keeps the original description and service identity outside
 the view DTO. Connection entries/counts now follow the canonical #34 contract:
-opaque-ID requests are not policy clearance or health; plugins and built-in MCPs
-are not listed in New chat or Advanced, and blocked/required MCP restrictions stay
-locked. Advanced shows each MCP as an On/Off switch staging a per-chat request
+opaque-ID requests are not policy clearance or health; plugins are not listed in
+New chat or Advanced (Copilot only switches a plugin for every chat), and blocked/required
+MCP restrictions stay locked. Advanced shows each MCP, built-ins such as
+github-mcp-server included, as an On/Off switch staging a per-chat request
 without changing global configuration or depending on Remember model; Reset clears them.
 Unavailable selections stay visible; explicit runtime-inheritance reset remains
 available when discovery fails, without silently clearing intent. Start skips
-requests it cannot apply (undetected, built-in, plugin, or discovery failed)
+requests it cannot apply (undetected, plugin, or discovery failed)
 instead of refusing to launch; the saved intent is kept.
 The native UI binding uses the real profile writer. Autopilot belongs only in
 Advanced and remains subject to native permission policy.
@@ -283,17 +284,17 @@ Saved chat means no matching live program is confirmed. Start fresh requires
 confirmation and opens a separate session without closing the old tab.
 Add agent shortcut pins an installed preset, not a new profile.
 Right-click any chat for a Windows-style menu (it doesn't select the chat):
-Rename, Edit chat…, New group…, Mark unread | MCP servers… | Stop…, Force
+Rename, Edit chat…, New tab…, Mark unread | MCP servers… | Stop…, Force
 stop… | Close…. Unavailable items are greyed; hover shows why. Arrow keys skip
 them; Enter or Space picks, Escape or clicking outside cancels. Actions act on
 the clicked chat, never the selected one.
-New group names and wraps the clicked existing chat, including Bob/Clanker
+New tab names a tab and puts the clicked existing chat in it, including Bob/Clanker
 shortcut chats, without launching or replacing its session. Each chat belongs
-to one user group; native tab order, history and shortcut binding stay intact.
-Grouped shortcut chats have no second automatic agent Tab. Names, membership
-and folds survive reload; Edit chat can move any chat to another group or
-Standalone. Cancelled, stale or disconnected grouping leaves sessions and
-groups unchanged.
+to one tab; native tab order, history and shortcut binding stay intact.
+Shortcut chats moved into a tab leave the Base tab. Names, membership
+and folds survive reload; Edit chat can move any chat to another tab or
+No tab. Cancelled, stale or disconnected moves leave sessions and
+tabs unchanged.
 MCP servers… lists the clicked agent chat's MCP servers and plugins with
 On/Off, read-only; change them for new chats in Advanced settings. It works
 only for chats whose agent is known (its native preset or shortcut binding).
@@ -311,7 +312,8 @@ then closes the tab; closing or force stopping a workspace's last chat leaves
 the workspace with its terminal. Every workspace keeps one terminal, shown first
 in a collapsible Base tab above its chats (with the agents opened there) and
 never counted as a chat; new workspaces start
-with only it. A chat that is gone or on an offline machine is left
+with only it. If it goes missing (its shell exited) it is reopened; exiting it
+while it is the workspace's only tab still closes the workspace. A chat that is gone or on an offline machine is left
 alone with one short line; other offline machines never block it.
 The sidebar also takes mod commands, which act on the selected chat and can be
 bound to keys: `erik-conversations.new-chat`, `.advanced`, `.chat-menu`,
@@ -323,7 +325,7 @@ Select an indented child terminal beneath a chat to peek at it
 or focus its existing pane. Only core-reported parent links are shown.
 Hidden children use `herdr.seen` when available, otherwise the last turn
 opened here, falling back to the reported state before the first peek.
-Workspace and group totals count chats by their most urgent report:
+Workspace and tab totals count chats by their most urgent report:
 yellow pulse (blocked), red (error), blue (unseen completion, not necessarily
 success), green grid and a green wash on the chat (working). Idle and chats with
 no report (plain terminals) have no marker.

@@ -1,8 +1,9 @@
-import { shared, setShared, run, machines, spaces } from "herdr";
+import { shared, setShared, run, spaces } from "herdr";
+import { spaceScope, machineReady } from "./shared-state.js";
 
 // Every workspace keeps one Terminal tab, shown above its chats and never counted as one.
 // Herdr closes a workspace with its last tab, so closing every chat leaves the workspace open.
-const key = space => `erik-conversations.workspace-terminal.${JSON.stringify([space.machine ?? null, space.id])}`;
+const key = space => `erik-conversations.workspace-terminal.${spaceScope(space)}`;
 const WAIT = 10000, ATTEMPTS = 3, PAUSE = 60000;
 let enabled = false;
 
@@ -37,7 +38,7 @@ export function bindWorkspaceTerminal(space, tab) {
 // for a minute before trying again.
 export function ensureWorkspaceTerminal(space) {
   if (!space || workspaceTerminal(space)) return;
-  if (!machines().some(m => m.name === (space.machine ?? null) && m.layout === "ready")) return;
+  if (!machineReady(space)) return;
   const pending = record(space).pending;
   if (pending && typeof pending.token === "string") {
     const tab = space.tabs.find(t => t.named && t.name === pending.token);

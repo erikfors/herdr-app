@@ -1,5 +1,6 @@
-import { exec, terminals, panes, spaces, machines, run, shared, setShared } from "herdr";
+import { exec, terminals, panes, spaces, machines, run } from "herdr";
 import { ensureWorkspaceTerminal } from "./workspace-terminal.js";
+import { rememberClosed } from "./shared-state.js";
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -39,13 +40,6 @@ function blocked(target) {
   return null;
 }
 
-// Tabs the user closed on purpose; an agent shortcut whose chat is among them starts fresh.
-const closedKey = "erik-conversations.closed-tabs";
-export function closedOnPurpose(id) {
-  const closed = shared(closedKey);
-  return Array.isArray(closed) && closed.includes(id);
-}
-
 // Returns null when done, or one short line saying what went wrong.
 // pause(ms) waits; tab.new only adds its tab a moment after it is asked.
 export async function controlChat(action, target, pause) {
@@ -70,8 +64,7 @@ export async function controlChat(action, target, pause) {
     for (let waited = 0; tabCount() < 2 && waited < 5000; waited += 100) await pause(100);
     if (tabCount() < 2) return `Couldn't keep the workspace open, so the chat ${action === "close" ? "stays" : "keeps running"}.`;
   }
-  const closed = shared(closedKey);
-  setShared(closedKey, [...(Array.isArray(closed) ? closed.filter(id => id !== target.tab) : []), target.tab].slice(-50));
+  rememberClosed(target.tab);
   const kill = action === "force" ? ordered : ordered.filter(address => !roots.includes(address));
   for (const address of kill) run("terminal.kill", { terminal: address });
   if (action === "close") run("tab.close", { id: target.tab, confirmed: true });

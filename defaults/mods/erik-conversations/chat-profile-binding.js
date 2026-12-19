@@ -25,15 +25,15 @@ function firstModel(description) {
   return model ? { id: model.id, provider: model.provider } : null;
 }
 
-// Only switches a launch can honor: detected, non-built-in MCPs that differ
-// from their configured state. Anything else would stop the chat starting.
+// Only switches a launch can honor: detected MCPs (built-ins too, by name) that
+// differ from their configured state. Anything else would stop the chat starting.
 function sanitizeConnections(description, intent) {
   if (intent == null) return null;
   const mcp = description.capabilities.mcp;
   if (!["ready", "empty"].includes(mcp.status) || !Array.isArray(mcp.entries)) return null;
   const keep = mode => (intent.mcp?.[mode] ?? []).filter(id => {
     const row = mcp.entries.find(other => other.id === id);
-    return row && row.source !== "builtin" && row.availability === "detected" && row.control === "launch-only" &&
+    return row && row.availability === "detected" && row.control === "launch-only" &&
       !["blocked", "required"].includes(row.restriction) && row.enabled !== (mode === "enabled");
   });
   const enabled = keep("enabled"), disabled = keep("disabled");

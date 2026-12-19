@@ -2,9 +2,10 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { spaces, panes, machines, shared, setShared, run, openOverlay, closeOverlay, pickFolder, exec, home, window, settings, theme } from "herdr";
 import { bindWorkspaceTerminal } from "./workspace-terminal.js";
+import { spaceScope, machineReady } from "./shared-state.js";
 
 const pendingKey = "erik-conversations.workspace-launches";
-const workspaceKey = space => `erik-conversations.workspace.${JSON.stringify([space.machine ?? null, space.id])}`;
+const workspaceKey = space => `erik-conversations.workspace.${spaceScope(space)}`;
 const chatKey = (space, tab) => `erik-conversations.chat-folder.${JSON.stringify([space.machine ?? null, space.id, tab])}`;
 const record = space => {
   const data = shared(workspaceKey(space));
@@ -12,7 +13,6 @@ const record = space => {
   return { hidden: data.hidden === true,
     ...(data.root === null || typeof data.root === "string" ? { root: data.root } : {}) };
 };
-const ready = space => machines().some(m => m.name === (space.machine ?? null) && m.layout === "ready");
 const pending = () => {
   const value = shared(pendingKey);
   return Array.isArray(value) ? value.filter(p => p && typeof p.token === "string" &&
@@ -43,7 +43,7 @@ export function setWorkspaceHidden(space, hidden) {
 export function reconcileWorkspaceLaunches() {
   const remaining = [];
   for (const launch of pending()) {
-    const matches = spaces().filter(s => ready(s) && (s.machine ?? null) === launch.machine &&
+    const matches = spaces().filter(s => machineReady(s) && (s.machine ?? null) === launch.machine &&
       s.tabs.some(t => t.named && t.name === launch.token));
     if (matches.length !== 1) { remaining.push(launch); continue; }
     const space = matches[0], tab = space.tabs.find(t => t.name === launch.token);
@@ -115,7 +115,7 @@ export class WorkspacePanel {
   items() {
     const space = this.space();
     if (!space) return [];
-    const connected = ready(space);
+    const connected = machineReady(space);
     return [
       { label: "Rename", enabled: connected, action: () => run("space.rename", { id: space.id }) },
       { label: "Workspace path...", enabled: connected, action: () => openWorkspacePanel(this.mod, "paths", space) },
@@ -144,7 +144,7 @@ export class WorkspacePanel {
     const space = this.space(), name = this.name.value().trim(), folder = this.folder.value().trim();
     const chatFolder = this.chatFolder.value().trim();
     if (workspaceAction === "new" && !name) { this.error = "Enter a workspace name."; cx.notify(); return; }
-    if (workspaceAction === "paths" && (!space || !ready(space) || (tab && !space.tabs.some(t => t.id === tab)))) {
+    if (workspaceAction === "paths" && (!space || !machineReady(space) || (tab && !space.tabs.some(t => t.id === tab)))) {
       this.error = "Workspace or chat unavailable. Reconnect and try again."; cx.notify(); return;
     }
     if (workspaceAction === "new" && !machines().some(m => m.name === null && m.layout === "ready")) {
@@ -165,7 +165,7 @@ export class WorkspacePanel {
           run("space.new", { name, folder: folder || home(), machine: "", tab: token });
         } else {
           const current = this.space();
-          if (!current || !ready(current) || (tab && !current.tabs.some(t => t.id === tab)))
+          if (!current || !machineReady(current) || (tab && !current.tabs.some(t => t.id === tab)))
             throw new Error("Workspace or chat changed while checking the folder.");
           setShared(workspaceKey(current), { ...record(current), root: folder || null });
           if (tab) setShared(chatKey(current, tab), chatFolder || null);

@@ -554,7 +554,7 @@ test("the chat menu is a compact Windows-style list: short labels, groups, reaso
   const host = { panes: () => [{ tab: "t", terminal: "root" }],
     terminals: () => [{ address: "root", state: "live", status: "idle" }] };
   const menu = mount({ chatMenu: { machine: null, space: "s", tab: "t", terminals: ["root"] } }, [space], [], new Map(), host);
-  assert.deepEqual(menu.text, ["Rename", "Edit chat…", "New group…", "Mark unread", "MCP servers…",
+  assert.deepEqual(menu.text, ["Rename", "Edit chat…", "New tab…", "Mark unread", "MCP servers…",
     "Stop…", "Force stop…", "Close…"]);
   assert.ok(menu.tips.includes("Only for agent chats; this one's agent is unknown or changed."), "why MCP servers is greyed shows on hover");
   space.tabs = [];
@@ -694,7 +694,7 @@ function profileFixture(remembered = []) {
   };
 }
 
-function canonicalProfileFixture(workspace = "s") {
+function canonicalProfileFixture(workspace = "s", mcpEntries = null) {
   const store = new Map(), prepared = [], verified = [];
   let writes = 0, unavailable = false, folder = "/fictional-transient";
   const captured = { context: { machine: null, workspaceId: workspace }, source: null, name: "Fictional" };
@@ -712,7 +712,7 @@ function canonicalProfileFixture(workspace = "s") {
       models: [{ id: "fictional-model", provider: null, label: "Fictional model",
         efforts: ["low", "high"], available: true, restriction: "enabled" }] }),
     readConnections: async () => ({
-      mcp: { status: "ready", source: "fictional", revision: "fictional-mcp", entries: [
+      mcp: { status: "ready", source: "fictional", revision: "fictional-mcp", entries: mcpEntries ?? [
         { id: "opaque-a", name: "Fictional server", source: "user", enabled: false,
           restriction: "unknown", availability: "detected", connectivity: "unknown", control: "launch-only" },
       ] },
@@ -782,6 +782,25 @@ test("model and reasoning picks reproject without re-reading the agent, and buil
   assert.equal(launch.ok, true, launch.message);
   const argv = launch.value.argv.join(" ");
   assert.ok(argv.includes("--enable-mcp-server Fictional server") && !argv.includes("never-detected") && !argv.includes("some-plugin"));
+});
+
+test("built-in MCP servers such as GitHub's get On and Off, and the launch honors them", async () => {
+  const builtin = (id, name, enabled) => ({ id, name, source: "builtin", enabled, restriction: "unknown",
+    availability: "detected", connectivity: "unknown", control: "launch-only", actions: { enable: !enabled, disable: true } });
+  const f = canonicalProfileFixture("s", [builtin("opaque-github", "github-mcp-server", true),
+    builtin("opaque-computer", "computer-use", false)]), owner = {};
+  const bridge = createChatProfileBinding(f.service);
+  const view = await bridge.describe(f.captured, {}, owner);
+  const item = id => view.connections.mcp.items.find(entry => entry.id === id);
+  assert.deepEqual([item("opaque-github")?.selected, item("opaque-computer")?.selected], [true, false]);
+  const off = item("opaque-github").options.find(option => option.id === "disabled");
+  assert.equal(off.disabled, false, off.message);
+  const on = item("opaque-computer").options.find(option => option.id === "enabled");
+  const connections = { ...off.intent, mcp: { enabled: on.intent.mcp.enabled, disabled: off.intent.mcp.disabled } };
+  const launch = await bridge.prepareLaunch(f.captured, { connections }, owner);
+  assert.equal(launch.ok, true, launch.message);
+  const argv = launch.value.argv.join(" ");
+  assert.ok(argv.includes("--disable-mcp-server github-mcp-server") && argv.includes("--enable-mcp-server computer-use"), argv);
 });
 
 test("Advanced reopens after Apply or Close, and Start retries once after saved settings changed underneath", async () => {
@@ -1269,10 +1288,10 @@ function v1ConnectionsDescription() {
         availability: "detected", connectivity: "unknown", control: "launch-only", actions: { enable: false, disable: true } },
       { id: "opaque-disabled", name: "Disabled MCP", source: "workspace", enabled: false, restriction: "unknown",
         availability: "detected", connectivity: "unknown", control: "launch-only", actions: { enable: true, disable: true } },
-      { id: "opaque-builtin", name: "Builtin MCP", source: "builtin", enabled: null, restriction: "unknown",
-        availability: "detected", connectivity: "unknown", control: "launch-only", actions: { enable: true, disable: true } },
+      { id: "opaque-builtin", name: "Builtin MCP", source: "builtin", enabled: true, restriction: "unknown",
+        availability: "detected", connectivity: "unknown", control: "launch-only", actions: { enable: false, disable: true } },
     ],
-    counts: { detected: 3, configuredEnabled: 1, configuredDisabled: 1, unknown: 1, healthy: null },
+    counts: { detected: 3, configuredEnabled: 2, configuredDisabled: 1, unknown: 0, healthy: null },
   };
   description.capabilities.plugins = {
     status: "ready", source: "copilot-plugin-list", scope: "inherited", revision: "fictional-plugins-1",
@@ -1292,7 +1311,7 @@ test("a draft left on Auto from before still projects, with Auto shown as unavai
   assert.match(view.model.message ?? view.model.messages?.join(" ") ?? "", /unavailable/i);
 });
 
-test("v1 connection presentation separates requested opaque-ID intent from configured state, leaving out built-ins and plugins", async () => {
+test("v1 connection presentation separates requested opaque-ID intent from configured state, listing built-ins but not plugins", async () => {
   const description = v1ConnectionsDescription();
   description.draft.connections = { mcp: { enabled: ["opaque-disabled"], disabled: ["opaque-user"] },
     builtins: null, plugins: { enabled: [], disabled: [] } };
@@ -1304,7 +1323,8 @@ test("v1 connection presentation separates requested opaque-ID intent from confi
   assert.equal(view.connections.mcp.state, "ready");
   assert.equal(view.connections.mcp.builtins, undefined, "no Built-in MCPs control");
   assert.deepEqual(view.connections.mcp.items.map(item => [item.id, item.selected, item.value, item.restriction]),
-    [["opaque-user", false, "disabled", "unknown"], ["opaque-disabled", true, "enabled", "unknown"]]);
+    [["opaque-user", false, "disabled", "unknown"], ["opaque-disabled", true, "enabled", "unknown"],
+      ["opaque-builtin", true, null, "unknown"]]);
   assert.ok(view.connections.mcp.items.every(item => item.options.every(option => option.id !== null)), "no Default choice");
   assert.match(view.connections.mcp.message, /policy unverified/i);
   const calls = [], store = new Map();
@@ -1314,16 +1334,16 @@ test("v1 connection presentation separates requested opaque-ID intent from confi
     machines: () => [{ name: "fictional", layout: "ready" }],
   });
   ui.click("new-chat"); await ui.flush();
-  assert.ok(ui.text.includes("1 MCP"));
+  assert.ok(ui.text.includes("2 MCPs"));
   assert.ok(ui.tips.some(tip => /Enabled MCP \(off\)/.test(tip) && /Disabled MCP(?! \()/.test(tip) &&
-    !/Builtin MCP|Fictional addon/.test(tip) && /policy unverified/i.test(tip)));
+    !/Fictional addon/.test(tip) && /policy unverified/i.test(tip)));
   assert.ok(!ui.text.some(text => /Disabled MCP|Fictional addon/.test(text)), "names stay on hover");
   assert.deepEqual(description, before);
   assert.equal(store.size, 0);
   assert.deepEqual(calls, []);
 });
 
-test("Advanced MCP switches stage per-chat requests; built-ins, plugins and policy-locked servers stay put", async () => {
+test("Advanced MCP switches stage per-chat requests, built-ins included; plugins and policy-locked servers stay put", async () => {
   const description = v1ConnectionsDescription();
   description.capabilities.mcp.entries.push(
     { id: "opaque-blocked", name: "Blocked MCP", source: "user", enabled: false, restriction: "blocked",
@@ -1347,9 +1367,10 @@ test("Advanced MCP switches stage per-chat requests; built-ins, plugins and poli
   const editor = ui.openOverlay(); await editor.flush();
   assert.ok(editor.text.includes("Blocked MCP") && editor.tips.some(tip => /policy blocked/i.test(tip)));
   assert.ok(editor.text.includes("Required MCP") && editor.tips.some(tip => /policy required/i.test(tip)));
-  for (const id of ["advanced-builtins", "advanced-mcp-opaque-builtin", "advanced-plugins-opaque-addon"])
+  for (const id of ["advanced-builtins", "advanced-plugins-opaque-addon"])
     assert.ok(!editor.has(id), `${id} is not offered`);
-  assert.ok(!editor.text.some(text => /Builtin MCP|Fictional addon|Default/.test(text)));
+  assert.ok(editor.has("advanced-mcp-opaque-builtin") && editor.text.includes("Builtin MCP"), "built-ins get a switch");
+  assert.ok(!editor.text.some(text => /Fictional addon|Default/.test(text)));
   const unchanged = edits.length;
   for (const id of ["advanced-mcp-opaque-blocked", "advanced-mcp-opaque-required"]) {
     editor.click(id); await editor.flush();
@@ -1367,7 +1388,7 @@ test("Advanced MCP switches stage per-chat requests; built-ins, plugins and poli
   assert.deepEqual(edits.at(-1).connections.mcp.disabled, [], "back to its configured state clears the request");
   assert.ok(editor.labels.includes("Enabled MCP, on"), "an already-on server can be switched back on");
   editor.click("advanced-apply"); await ui.flush();
-  assert.ok(ui.text.includes("3 MCPs"));
+  assert.ok(ui.text.includes("4 MCPs"));
   assert.deepEqual(description, before);
   assert.deepEqual(calls.filter(Array.isArray), []);
   assert.equal(store.size, 0);
@@ -2416,7 +2437,7 @@ test("Bob and Clanker keep the same bound saved chat after grouping, folding and
     open(calls.pop().props).click("chat-action-group");
     open(calls.pop().props).submit("Fictional team");
     const sidebar = open();
-    assert.ok(!sidebar.has("fold-terminal"));
+    assert.ok(!sidebar.has("fold-base"));
     assert.equal(sidebar.text.filter(t => t === "Fictional saved history").length, 1);
     sidebar.click("fold-0");
     assert.ok(!open().has("chat-saved"));
@@ -2430,7 +2451,7 @@ test("Bob and Clanker keep the same bound saved chat after grouping, folding and
     open().right("chat-saved");
     open(calls.pop().props).click("chat-action-edit");
     open(calls.pop().props).click("standalone");
-    assert.ok(open().has("fold-terminal"));
+    assert.ok(open().has("fold-base"));
     assert.deepEqual(store.get(binding), record);
     assert.deepEqual(calls, []);
   }
@@ -2489,7 +2510,7 @@ test("group membership recovery keeps existing groups and ignores malformed or d
   assert.deepEqual(calls, []);
 });
 
-test("agents sit in the collapsible Terminal group, and closing one lets its shortcut start fresh", async () => {
+test("agents sit in the collapsible Base tab, and closing one lets its shortcut start fresh", async () => {
   const calls = [], space = { id: "s", machine: null, active: true,
     tabs: [{ id: "bob", named: true, name: "Direct" }, { id: "other", active: true }] };
   const store = new Map([[`erik-conversations.direct.${JSON.stringify(["s", "copilot"])}`, { kind: "bound", id: "bob" }]]);
@@ -2501,10 +2522,10 @@ test("agents sit in the collapsible Terminal group, and closing one lets its sho
   };
   const open = props => mount(props, [space], calls, store, host);
   const list = open();
-  assert.ok(list.text.includes("Bob") && list.has("fold-terminal") && list.has("chat-bob"), "agents open in the Terminal group");
-  list.click("fold-terminal");
-  assert.ok(!open().has("chat-bob"), "the Terminal group folds");
-  open().click("fold-terminal");
+  assert.ok(list.text.includes("Bob") && list.has("fold-base") && list.has("chat-bob"), "agents open in the Base tab");
+  list.click("fold-base");
+  assert.ok(!open().has("chat-bob"), "the Base tab folds");
+  open().click("fold-base");
   open().right("chat-bob");
   open(calls.pop().props).click("chat-action-close");
   const panel = open(calls.pop().props);
@@ -2595,7 +2616,7 @@ test("dragging group headers reorders groups and a released drag outside the win
   assert.deepEqual(store.get("erik-conversations.v1.s").map(g => g.name), ["One", "Two"], "a chat row inside a group is part of its group's drop target");
   ui.click("down:chat-a", { button: "left" });
   ui.click("move:chats-s", { local_position: { x: 0, y: 0 }, bounds: { x: 0, y: 0, width: 1, height: 1 } });
-  assert.equal(ui.view.drag, null, "no button held: the drag is over");
+  assert.equal(ui.view.dnd.current, null, "no button held: the drag is over");
   assert.deepEqual(calls, []);
 });
 
@@ -3479,7 +3500,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   };
   const moduleExports = overrides.moduleExports ?? {};
   if (mod === "erik-conversations" && !overrides.moduleExports) {
-    for (const file of ["ui.js", "workspace-terminal.js", "profile-helpers.js", "workspace-actions.js", "chat-settings.js", "chat-launcher.js", "chat-titles.js",
+    for (const file of ["ui.js", "shared-state.js", "chat-drag.js", "workspace-terminal.js", "profile-helpers.js", "workspace-actions.js", "chat-settings.js", "chat-launcher.js", "chat-titles.js",
       "unread.js", "tree-controls.js", "tree-panel.js", "chat-mcp.js", "chat-menu.js",
       ...(overrides.nativeProfiles ? ["native-chat-launch.js"] : [])]) {
       const module = read(`mods/erik-conversations/${file}`);

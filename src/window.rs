@@ -7365,7 +7365,7 @@ mod tests {
         cx.simulate_keystrokes("down down enter");
         cx.run_until_parked();
         view.update(cx, |this, _| {
-            let overlay = this.overlays.last().expect("New group opens a name dialog");
+            let overlay = this.overlays.last().expect("New tab opens a name dialog");
             let props = &this.copies[&overlay.slot].inst.props;
             assert_eq!(props["tab"], "b");
             assert_eq!(props["newGroup"], true);

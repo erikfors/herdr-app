@@ -60,8 +60,8 @@ export class ChatMenu {
       { id: "edit", label: "Edit chat…", enabled: exists, reason: !exists ? reason : null,
         action: () => openOverlay({ mod: this.mod, kind: "dialog", frame: "none", ...editDialogSize,
           props: { space: target.space, machine: target.machine, tab: target.tab } }) },
-      { id: "group", label: "New group…", enabled: exists && ready,
-        reason: reason?.replace("rename", "group"),
+      { id: "group", label: "New tab…", enabled: exists && ready,
+        reason: reason?.replace("rename", "make a tab"),
         action: () => openOverlay({ mod: this.mod, kind: "dialog", frame: "none", ...nameDialogSize,
           props: { space: target.space, machine: target.machine, tab: target.tab, newGroup: true } }) },
       ...(exists && ready && this.report().state(tab) === "idle" ? [

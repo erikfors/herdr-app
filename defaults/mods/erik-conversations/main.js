@@ -11,7 +11,8 @@ import { reconcileChatTitles, chatDisplayTitle } from "./chat-titles.js";
 import { ChatSettingsEditor } from "./chat-settings.js";
 import { initializeNativeChatLauncher } from "./native-chat-launch.js";
 import { uiWindow, uiButton, uiSection, uiFooter } from "./ui.js";
-import { closedOnPurpose } from "./tree-controls.js";
+import { closedOnPurpose, machineReady } from "./shared-state.js";
+import { DragDrop, zone } from "./chat-drag.js";
 import { chatTabs, isWorkspaceTerminal, workspaceTerminal, ensureWorkspaceTerminals } from "./workspace-terminal.js";
 
 const workspaceMod = { mod: "erik-conversations" };
@@ -291,14 +292,6 @@ function dialog(space, options) {
     props: { space: space.id, machine: space.machine ?? null, ...options } });
 }
 
-// Where a drag over a row would land: its top quarter is before it, its bottom quarter after, the rest onto it.
-function zone(event, onto = true) {
-  const y = event?.local_position?.y, height = event?.bounds?.height;
-  if (typeof y !== "number" || !(height > 0)) return onto ? "onto" : "after";
-  if (!onto) return y < height / 2 ? "before" : "after";
-  return y < height / 4 ? "before" : y > height * 3 / 4 ? "after" : "onto";
-}
-
 // Insertion line (before/after) or outline (onto) for the row under a drag.
 function dropMark(el, over) {
   const t = colors();
@@ -308,7 +301,21 @@ function dropMark(el, over) {
     .when(over.zone === "before", line => line.top(-5)).when(over.zone === "after", line => line.bottom(-5)));
 }
 
-function chat(space, tab, report, connection, expanded, drag = null, role = null) {
+// Puts the chats in one tab (none for null) and takes them out of every other.
+function assignTab(groups, ids, target) {
+  for (const g of groups) {
+    g.members = g.members.filter(id => !ids.includes(id));
+    if (g === target) g.members.push(...ids);
+  }
+}
+
+// Moves a chat just before or after another in the window's tab strip.
+function moveBeside(space, id, other, after) {
+  const order = space.tabs.map(tab => tab.id).filter(t => t !== id), at = order.indexOf(other);
+  if (at >= 0) run("tab.move", { id, index: at + (after ? 2 : 1) });
+}
+
+function chat(space, tab, report, connection, expanded, dnd = null, role = null) {
   const t = colors(), helpers = report.helpers.get(tab.id) ?? [];
   const title = chatDisplayTitle(space, tab);
   const state = displayState(report.state(tab), connection);
@@ -324,7 +331,7 @@ function chat(space, tab, report, connection, expanded, drag = null, role = null
       cx.stop_propagation();
       openChatMenu(workspaceMod.mod, space, tab, e.position);
     })
-    .when(Boolean(drag), el => drag.source(el, "chat", tab.id, e => ({ kind: "chat", id: tab.id, zone: zone(e) })))
+    .when(Boolean(dnd), el => dnd.source(el, "chat", tab.id, e => ({ kind: "chat", id: tab.id, zone: zone(e) })))
     .when(state !== "idle", el => el.child(signal(state)))
     .when(isUnread(space, tab), el => el.child(signal("unread")))
     .child(v_flex().flex_1().min_w(0).gap(4)
@@ -357,6 +364,7 @@ export default class Conversations extends View {
   init(_props, cx) {
     initializeNativeChatLauncher();
     this.expanded = new Set();
+    this.dnd = new DragDrop();
     const p = props();
     if (p?.newChat) {
       const entry = newChatEntry(p.newChat, p.overlay);
@@ -386,7 +394,7 @@ export default class Conversations extends View {
       return;
     }
     if (p?.space && (!p.tab || p.newGroup)) {
-      this.input = InputState.new({ value: p.name ?? "", placeholder: p.newGroup ? "Group name" : "Tab name" });
+      this.input = InputState.new({ value: p.name ?? "", placeholder: "Tab name" });
       this.input.on("submit", () => this.save());
       this.input.focus();
     }
@@ -435,63 +443,10 @@ export default class Conversations extends View {
     this.chatSettingsEditor?.close();
   }
 
-  // Drag and drop: a press arms a drag; moves name what is under the pointer (the innermost element
-  // claims a move, the column last); a release anywhere drops on it.
-  source(el, kind, id, target) {
-    return el.on_mouse_down("left", () => { this.drag = { kind, id, over: null, hit: false }; })
-      .on_mouse_move(this.hover(target))
-      .when(this.drag?.kind === kind && this.drag.id === id && this.drag.over != null, el => el.opacity(0.5));
-  }
-
-  hover(target) {
-    return (event, cx) => {
-      const drag = this.drag;
-      if (!drag || drag.hit || this.stale(event, cx)) return;
-      let over = target(event);
-      // A group dragged over a chat row belongs to the row's group wrapper.
-      if (drag.kind === "group" && over?.kind === "chat") return;
-      drag.hit = true;
-      if (over && (over.kind === drag.kind && over.id === drag.id ||
-          drag.kind === "space" && over.kind !== "space" || drag.kind === "group" && over.kind !== "group")) over = null;
-      if (drag.kind === "space" && over) {
-        const all = spaces(), from = all.find(s => s.id === drag.id), to = all.find(s => s.id === over.id);
-        if ((from?.machine ?? null) !== (to?.machine ?? null)) over = null;
-      }
-      this.point(over, cx);
-    };
-  }
-
-  backdrop(kind = null) {
-    return (event, cx) => {
-      const drag = this.drag;
-      if (!drag || this.stale(event, cx)) return;
-      if (!drag.hit) this.point(kind && drag.kind === "chat" ? { kind } : null, cx);
-      drag.hit = false;
-    };
-  }
-
-  // A drag whose button came up outside the window ends at the next move.
-  stale(event, cx) {
-    if (!event || event.pressed_button === "left") return false;
-    this.drag = null;
-    cx.notify();
-    return true;
-  }
-
-  point(over, cx) {
-    const was = this.drag.over;
-    if (was?.kind === over?.kind && was?.id === over?.id && was?.zone === over?.zone) return;
-    this.drag.over = over;
-    cx.notify();
-  }
-
   release(cx, all, space) {
-    const drag = this.drag;
+    const drag = this.dnd.end(cx);
     if (!drag) return;
-    this.drag = null;
-    cx.notify();
     const over = drag.over;
-    if (!over) return;
     if (drag.kind === "space") {
       const order = all.map(s => s.id).filter(id => id !== drag.id), at = order.indexOf(over.id);
       if (at >= 0) run("space.move", { id: drag.id, index: at + (over.zone === "after" ? 2 : 1) });
@@ -510,10 +465,7 @@ export default class Conversations extends View {
     if (!space.tabs.some(tab => tab.id === drag.id)) return;
     const owner = id => groups.find(g => g.members.includes(id)) ?? null;
     const place = group => {
-      for (const g of groups) {
-        g.members = g.members.filter(id => id !== drag.id);
-        if (g === group) g.members.push(drag.id);
-      }
+      assignTab(groups, [drag.id], group);
       setShared(groupKey(space), groups);
     };
     if (over.kind === "loose") return owner(drag.id) && place(null);
@@ -524,8 +476,7 @@ export default class Conversations extends View {
     const group = owner(over.id);
     if (over.zone === "onto" && !group) return dialog(space, { tab: drag.id, newGroup: true, with: over.id });
     if (group !== owner(drag.id)) place(group);
-    const order = space.tabs.map(tab => tab.id).filter(id => id !== drag.id), at = order.indexOf(over.id);
-    if (at >= 0) run("tab.move", { id: drag.id, index: at + (over.zone === "before" ? 1 : 2) });
+    moveBeside(space, drag.id, over.id, over.zone !== "before");
   }
 
   availableShortcuts(space, cx) {
@@ -548,7 +499,7 @@ export default class Conversations extends View {
     const section = (id, title) => v_flex().id(id).flex_1().min_h(0).gap(8).overflow_y_scrollbar()
       .child(div().text_size(12).font_semibold().text_color(t.muted).child(title));
     const work = section("workspaces", "WORKSPACES")
-      .children(all.filter(s => !workspaceHidden(s)).map(s => this.source(tile(`space-${s.id}`, s.name, attention(s, chatTabs(s), connections.get(s.machine), report),
+      .children(all.filter(s => !workspaceHidden(s)).map(s => this.dnd.source(tile(`space-${s.id}`, s.name, attention(s, chatTabs(s), connections.get(s.machine), report),
         s.active, () => run("space.select", { id: s.id })), "space", s.id, e => ({ kind: "space", id: s.id, zone: zone(e, false) }))
         .tooltip(`${s.name}  ${s.machine ?? "Local"}  ${workspaceRoot(s) || "No assigned root"}`)
         .on_mouse_down("right", (e, cx) => {
@@ -560,7 +511,7 @@ export default class Conversations extends View {
         `Hidden workspaces (${all.filter(workspaceHidden).length})`, () => openWorkspacePanel(workspaceMod.mod, "hidden"))
         .tooltip("Hidden on this desktop. Sessions keep running.")
         .children(all.filter(workspaceHidden).map(s => attention(s, chatTabs(s), connections.get(s.machine), report)))));
-    column.child(work.on_window_mouse_up("left", (_e, cx) => this.release(cx, all, null)).on_mouse_move(this.backdrop()));
+    column.child(work.on_window_mouse_up("left", (_e, cx) => this.release(cx, all, null)).on_mouse_move(this.dnd.backdrop()));
     if (!space) return column;
     const agents = section("agents", "AGENTS").border_t(1).border_color(t.border).pt(12);
     for (const [key, preset] of shortcuts(space)) {
@@ -616,7 +567,7 @@ export default class Conversations extends View {
     const p = props(), space = spaces().find(s => s.id === p.space &&
       (!("machine" in p) || (s.machine ?? null) === p.machine));
     if (!space) return closeOverlay(p.overlay);
-    if (p.tab && !machines().some(m => m.name === (space.machine ?? null) && m.layout === "ready"))
+    if (p.tab && !machineReady(space))
       return closeOverlay(p.overlay);
     const groups = groupsFor(space);
     if (p.tab) {
@@ -631,14 +582,8 @@ export default class Conversations extends View {
         groups.push({ id, name, members: [], folded: false, tint: Math.floor(Math.random() * palette.length) });
         target = id;
       } else if (target != null && !groups.some(g => g.id === target)) return closeOverlay(p.overlay);
-      for (const g of groups) {
-        g.members = g.members.filter(id => id !== p.tab && id !== partner);
-        if (g.id === target) g.members.push(...(partner ? [partner] : []), p.tab);
-      }
-      if (partner) {
-        const order = space.tabs.map(tab => tab.id).filter(id => id !== p.tab);
-        run("tab.move", { id: p.tab, index: order.indexOf(partner) + 2 });
-      }
+      assignTab(groups, partner ? [partner, p.tab] : [p.tab], groups.find(g => g.id === target) ?? null);
+      if (partner) moveBeside(space, p.tab, partner, true);
     } else {
       const name = this.input.value().trim();
       if (!name) return;
@@ -696,12 +641,12 @@ export default class Conversations extends View {
               openWorkspacePanel(workspaceMod.mod, "paths", space, p.tab);
             })))
           .child(uiSection("MOVE TO", v_flex().id("targets").max_h(190).gap(2).overflow_y_scrollbar()
-            .child(target("standalone", "No group", current == null, () => this.save()))
+            .child(target("standalone", "No tab", current == null, () => this.save()))
             .children(groups.map(g => target(`target-${g.id}`, g.name, current === g.id, () => this.save(g.id), palette[g.tint])))))
           .child(div().flex_1())
           .child(uiFooter(null, uiButton("cancel", "Close", close)));
       }
-      const title = p.newGroup ? "New group" : p.group == null ? "New Tab" : "Rename Tab";
+      const title = p.newGroup || p.group == null ? "New Tab" : "Rename Tab";
       return uiWindow("chat-dialog", title).size_full()
         .child(Input.new(this.input).h(34).px(8).rounded(6).border_1().border_color(t.border).bg(t.background))
         .child(div().flex_1())
@@ -729,11 +674,11 @@ export default class Conversations extends View {
     const groups = groupsFor(space);
     const grouped = new Set(groups.flatMap(g => g.members));
     const connection = connections.get(space.machine);
-    const row = (tab, role = null) => dropMark(chat(space, tab, report, connection, this.expanded, this, role),
-      this.drag?.over?.kind === "chat" && this.drag.over.id === tab.id ? this.drag.over : null);
+    const row = (tab, role = null) => dropMark(chat(space, tab, report, connection, this.expanded, this.dnd, role),
+      this.dnd.over("chat", tab.id));
     const list = column.id(`chats-${space.id}`).overflow_y_scrollbar()
       .on_window_mouse_up("left", (_e, cx) => this.release(cx, all, space))
-      .on_mouse_move(this.backdrop("loose"))
+      .on_mouse_move(this.dnd.backdrop("loose"))
       .child(div().px(7).py(6).font_semibold().truncate().child("Chats"))
       .child(h_flex().flex_none().gap(6)
         .child(button("new-chat", this.creating ? "Cancel" : "+ New chat", (_, cx) => this.newChat(space, cx))
@@ -764,8 +709,9 @@ export default class Conversations extends View {
     /** @type {Array<{id: string | number, name: string, members: string[], tint: number, folded: boolean, foldKey?: string}>} */
     const wrappers = [...groups];
     if (terminal || roles.size) {
+      // The key keeps its first name so folds already saved still apply.
       const foldKey = `erik-conversations.fold.${space.id}.terminal`;
-      wrappers.unshift({ id: "terminal", name: "Base", tint: 3, folded: shared(foldKey) === true, foldKey,
+      wrappers.unshift({ id: "base", name: "Base", tint: 3, folded: shared(foldKey) === true, foldKey,
         members: [...(terminal ? [terminal.id] : []), ...roles.keys()] });
     }
     const terminalRow = tab => button("workspace-terminal", ">_  Terminal", () => openUnreadChat(space, tab))
@@ -773,15 +719,15 @@ export default class Conversations extends View {
       .when(tab.active, el => el.bg(t.selected))
       .tooltip("This workspace's terminal. It stays open when every chat is closed.");
     for (const g of wrappers) {
-      const tabs = g.id === "terminal" ? g.members.map(id => space.tabs.find(tab => tab.id === id)).filter(Boolean)
+      const tabs = g.id === "base" ? g.members.map(id => space.tabs.find(tab => tab.id === id)).filter(Boolean)
         : space.tabs.filter(tab => g.members.includes(tab.id));
       const edge = palette[g.tint], tint = mix(t.background, edge, 0.21);
-      const target = this.drag?.over?.kind === "group" && this.drag.over.id === g.id ? this.drag.over : null;
-      const over = e => ({ kind: "group", id: g.id, zone: this.drag?.kind === "group" ? zone(e, false) : "onto" });
+      const target = this.dnd.over("group", g.id);
+      const over = e => ({ kind: "group", id: g.id, zone: this.dnd.current?.kind === "group" ? zone(e, false) : "onto" });
       const wrapper = v_flex().id(`group-${g.id}`).flex_none().border_l(4).border_b(3).rounded_l(10).border_color(edge)
-        .when(!g.foldKey, el => el.on_mouse_move(this.hover(over)));
+        .when(!g.foldKey, el => el.on_mouse_move(this.dnd.hover(over)));
       wrapper.child(dropMark(h_flex().id(`group-head-${g.id}`).flex_none().items_center().rounded_t(7).bg(tint).h(42).px(4), target)
-        .when(!g.foldKey, el => this.source(el, "group", g.id, over))
+        .when(!g.foldKey, el => this.dnd.source(el, "group", g.id, over))
         .child(button(`fold-${g.id}`, g.folded ? ">" : "v", () => {
           g.folded = !g.folded;
           if (g.foldKey) setShared(g.foldKey, g.folded);

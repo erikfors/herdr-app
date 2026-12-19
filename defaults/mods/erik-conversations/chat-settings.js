@@ -150,8 +150,8 @@ export class ChatSettingsEditor {
       this.dismiss();
     });
   }
-  // MCP servers as On/Off switches. Built-in MCPs and plugins have no switch
-  // a chat can be started with, so they are not offered.
+  // MCP servers, built-ins included, as On/Off switches. Plugins are not offered:
+  // Copilot can only turn a plugin on or off for every chat, not for one.
   connections(form, enabled, change) {
     const t = theme(), view = this.draft.view;
     const category = view?.connections?.mcp;

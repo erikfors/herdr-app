@@ -48,8 +48,7 @@ function connectionView(kind, capability, intent, runtime, conflict) {
   const discoveryMessage = state === "unsupported" ? `${label} customization unsupported.` :
     state === "failed" ? `${label} discovery failed.` :
     state === "stale" ? `${label} discovery stale. Refresh setup.` : `${label} details unavailable.`;
-  // Built-in MCPs come with the agent and have no per-chat switch worth offering.
-  const entries = (capability.entries ?? []).filter(row => !(kind === "mcp" && row.source === "builtin"));
+  const entries = capability.entries ?? [];
   const missing = [...new Set([...(intent?.[kind]?.enabled ?? []), ...(intent?.[kind]?.disabled ?? [])])]
     .filter(id => !(capability.entries ?? []).some(row => row.id === id));
   // Placeholders retain unusable requests, never discovered catalog entries.
@@ -67,8 +66,7 @@ function connectionView(kind, capability, intent, runtime, conflict) {
     const items = rows.map((row, index) => {
       const value = intent?.[kind]?.enabled.includes(row.id) ? "enabled" :
         intent?.[kind]?.disabled.includes(row.id) ? "disabled" : null;
-      const selected = value === "enabled" ? true : value === "disabled" ||
-        kind === "mcp" && row.source === "builtin" && intent?.builtins === "disabled" ? false : row.enabled;
+      const selected = value === "enabled" ? true : value === "disabled" ? false : row.enabled;
       const restricted = ["blocked", "required"].includes(row.restriction);
       const ambiguous = rows.some((other, otherIndex) => otherIndex !== index &&
         (other.id === row.id || other.name.toLowerCase() === row.name.toLowerCase()));
@@ -81,9 +79,7 @@ function connectionView(kind, capability, intent, runtime, conflict) {
       const options = kind === "mcp" ? [
         ...[["enabled", "enable"], ["disabled", "disable"]].map(([value, action]) => {
           const configured = value === "enabled" ? row.enabled === true : row.enabled === false;
-          const message = locked ?? (row.actions?.[action] !== true && !configured ? "Session action unavailable." :
-            value === "enabled" && row.source === "builtin" && intent?.builtins === "disabled"
-              ? "Conflicts with the per-chat builtin disable request." : null);
+          const message = locked ?? (row.actions?.[action] !== true && !configured ? "Session action unavailable." : null);
           return { id: value, label: value === "enabled" ? "On" : "Off",
             intent: connectionIntent(intent, kind, row.id, configured ? null : value),
             disabled: message !== null, message: message ??
@@ -94,9 +90,7 @@ function connectionView(kind, capability, intent, runtime, conflict) {
         id: row.id, name: row.name, source: row.source, restriction: row.restriction, availability: row.availability,
         connectivity: row.connectivity, configured: row.enabled, selected, value,
         options, editable: options?.some(option => !option.disabled) ?? false,
-        status: value === null ? kind === "mcp" && row.source === "builtin" && intent?.builtins === "disabled"
-          ? "Disabled by per-chat builtin request"
-          : `Inherited · configured ${row.enabled === null ? "unknown" : row.enabled ? "on" : "off"}` :
+        status: value === null ? `Inherited · configured ${row.enabled === null ? "unknown" : row.enabled ? "on" : "off"}` :
           `${value === "enabled" ? "Enable" : "Disable"} requested · policy ${row.restriction === "unknown" ? "unverified" : row.restriction}`,
         message: row.availability === "unavailable" ? "Selected request unavailable. Reset connections to clear." :
           restricted ? `Policy ${row.restriction}; session changes locked.` :

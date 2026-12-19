@@ -1,4 +1,5 @@
-import { spaces, panes, agents, terminals, machines, shared, setShared } from "herdr";
+import { spaces, panes, agents, terminals, shared, setShared } from "herdr";
+import { machineReady } from "./shared-state.js";
 import { registerChatLaunchObserver, hasLaunchProfileAdapter, chatLaunchTitle } from "./chat-launcher.js";
 
 let enabled = false;
@@ -9,7 +10,6 @@ const arming = new Map();
 const armWindowMs = 120000;
 const titleKey = (space, tab) => `erik-conversations.chat-title.v1.${JSON.stringify([space.machine ?? null, space.id, tab.id])}`;
 const active = () => enabled && hasLaunchProfileAdapter();
-const ready = space => machines().some(m => m.name === (space.machine ?? null) && m.layout === "ready");
 const sameOrigin = (source, receipt) => source.pane === receipt.pane &&
   source.terminal === receipt.terminal && source.pid === receipt.pid;
 
@@ -96,7 +96,7 @@ function arm(key) {
   const tab = space?.tabs.find(t => t.id === launch.tab);
   if (shared(key) != null || Date.now() > until || (space && !tab) ||
       tab && tab.named && tab.name !== launch.token) return void arming.delete(key);
-  if (!tab || !ready(space)) return;
+  if (!tab || !machineReady(space)) return;
   const source = origin(space, tab);
   if (!source) return;
   arming.delete(key);
@@ -111,7 +111,7 @@ export function reconcileChatTitles() {
   if (!active()) return;
   for (const key of [...arming.keys()]) arm(key);
   for (const space of spaces()) {
-    if (!ready(space)) continue;
+    if (!machineReady(space)) continue;
     for (const tab of space.tabs) {
       const key = titleKey(space, tab), receipt = savedReceipt(space, tab);
       if (!receipt || receipt.manual || receipt.retired) continue;
@@ -136,7 +136,7 @@ export function reconcileChatTitles() {
 }
 
 function automaticTitle(space, tab) {
-  if (!active() || !ready(space)) return null;
+  if (!active() || !machineReady(space)) return null;
   const receipt = savedReceipt(space, tab);
   if (!receipt?.title || receipt.manual || receipt.retired || tab.named && tab.name !== receipt.token) return null;
   const source = origin(space, tab);

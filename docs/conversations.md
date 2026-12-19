@@ -98,7 +98,7 @@ connection counts (names on hover), then Advanced settings, Cancel and Start
 chat. **Advanced settings** opens as its own small window beside it (over it
 when there is no room, never over the chat list), on the first click. Esc or clicking + New chat again closes them.
 
-Right-click a chat for a Windows-style menu: Rename, Edit chat…, New group…,
+Right-click a chat for a Windows-style menu: Rename, Edit chat…, New tab…,
 Mark unread | MCP servers… | Stop…, Force stop… | Close…. Greyed items explain
 why on hover. **Close**, **Stop** and **Force stop** ask once in a small dialog
 and act on the chat and its subagents; see `docs/chat-tree-controls.md`.
@@ -210,13 +210,13 @@ Configured state and staged enable/disable requests are distinct from policy
 clearance and connectivity: unknown policy stays unknown, and health stays null.
 The summary counts selected intent and detected entries, flags partial unknowns,
 and discloses all detected names/statuses on hover, focus and accessibility labels.
-Plugins and built-in MCPs are not shown in setup (no isolated per-chat switch is
-proven for plugins, and built-ins only offer an all-or-nothing disable); known
-blocked/required MCP restrictions stay locked.
+Plugins are not shown in setup (Copilot can only switch a plugin for every chat,
+not one); built-in MCPs such as github-mcp-server are listed like any other and
+switched by name. Known blocked/required MCP restrictions stay locked.
 Failed or incomplete metadata never becomes an empty or healthy catalog.
 Advanced shows each listed MCP as an On/Off switch using the source action
 permissions; switching back to its configured state drops that request, and
-requests for undetected, built-in or plugin entries are dropped before launch so
+requests for undetected or plugin entries are dropped before launch so
 they can never block Start. Each choice's `intent`
 is a detached canonical ID-only connection intent; the presentation binding
 receives it as `edits.connections`, independently of Remember model. Choice
@@ -235,7 +235,7 @@ model with Medium reasoning when offered, and Start always passes that model
 explicitly so administrator-managed overrides cannot replace it. Model and
 reasoning picks reproject the loaded description without re-reading the agent.
 Nothing is cleared merely by opening setup. Start sends only the connection
-requests a launch can honor (detected, non-built-in MCPs) and skips the rest
+requests a launch can honor (detected MCPs, built-ins included) and skips the rest
 instead of failing; the stored intent is unchanged.
 Project-default saving stays unavailable until the real #33 writer binding is connected.
 No service import, native binding, persistence operation or production activation
@@ -351,15 +351,15 @@ No live store, account, agent or GUI probe is authorized by this source.
 Right-click a chat with a child count to expand or
 collapse it. Select an indented subagent to peek at its terminal
 or focus its pane. Only live children reported by core appear here, not
-private tasks internal to a CLI. **+ Tab** creates a colored group by name.
+private tasks internal to a CLI. **+ Tab** creates a colored tab by name.
 **Edit chat** (or Shift-click a chat) renames or moves it, including back to
-no group. Native space and tab order determine row order
+no tab. Native space and tab order determine row order
 within each section, and dragging changes them: drag a workspace on the rail
 to reorder it within its machine; drag a chat to the top or bottom edge of
-another chat to place it there (beside a grouped chat joins that group), onto
-the middle of a loose chat to name a new group holding both, onto a group
-header to join it, or onto empty list space to leave its group. Drag a group
-header onto another to reorder groups. Use **Menu** for native commands; Ctrl+Shift+B
+another chat to place it there (beside a chat in a tab joins that tab), onto
+the middle of a loose chat to name a new tab holding both, onto a tab
+header to join it, or onto empty list space to take it out of its tab. Drag a tab
+header onto another to reorder tabs. Use **Menu** for native commands; Ctrl+Shift+B
 toggles Chats. Drag the divider after opening **Documents**.
 
 The bottom strip belongs to the native terminal. The CLI positions its
@@ -394,7 +394,7 @@ branding or update-channel change is part of this workflow.
 Run `just check` with Bun installed and `& $app check` on each changed
 mod folder. In the same trial home before and after rebuilding, compare
 `& $app ls` and `& $app status`. Use two spaces and several tabs, rename
-and fold a group, move a chat, and check a waiting report on an inactive
+and fold a tab, move a chat, and check a waiting report on an inactive
 space. Toggle and resize Documents, select a text file and switch spaces.
 Reopen against the same trial core: check order, selection, folds, preview
 and terminal addresses. Test a missing file and stock fallback. A restored
