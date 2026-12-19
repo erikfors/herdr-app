@@ -57,8 +57,10 @@ opt-in restore behavior and automatic fresh-home selection.
 
 Use **+ Create workspace** to enter a name and optional local folder. Leaving
 the folder blank creates an unassigned workspace; its chats start at home.
-A workspace with no chats is just empty: a new workspace starts that way, and
-closing a workspace's last chat leaves it empty instead of opening another one.
+Every workspace keeps one **Terminal** tab, shown as a small row between New
+chat and the chats and never counted as a chat. A new workspace starts with only
+it, and closing a workspace's last chat leaves it instead of opening another
+chat. If its shell exits, the Terminal opens again.
 Right-click a workspace for a pointer-anchored menu without selecting it:
 Rename, Workspace path, Hide or Remove. Hide is desktop-only presentation state:
 running sessions and other clients are unchanged. **Hidden workspaces** shows
@@ -401,11 +403,12 @@ panels, filters the rail and supplies launch folders. New launchers must spread
 `workspaceLaunchFolder(space, sourceTabId)` into `tab.new` (omitting the tab
 uses the active chat). New workspaces bind their root metadata by a unique
 initial-tab token when native IDs arrive; reloads reconcile without relaunching.
-Herdr closes a workspace with its last tab, so an empty workspace keeps one tab
-holding only this mod with `{emptyWorkspace: true}` and no terminal
-(`empty-workspace.js`). Lists, counts and chat commands skip it; a new
-workspace swaps its initial terminal tab for it (keeping the terminal if it
-never arrives). It stays after chats start, so a chat whose terminal ends
+Herdr closes a workspace with its last tab, so each workspace keeps a shell tab
+named Terminal (`workspace-terminal.js`), bound in shared
+`erik-conversations.workspace-terminal.[machine,space]`. A new workspace binds
+its initial tab; otherwise the view opens one with `tab.new` under a unique
+pending name and binds it on a later render (up to three tries, ten seconds
+apart). Lists, counts and chat commands skip it, so a chat whose terminal ends
 cannot take the workspace with it; Close and Force stop on a workspace's only
 tab add it first.
 Hide/root keys include machine and stable workspace ID. Chat overrides also

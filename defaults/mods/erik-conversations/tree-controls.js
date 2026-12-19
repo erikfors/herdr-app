@@ -1,5 +1,5 @@
 import { exec, terminals, panes, spaces, machines, run } from "herdr";
-import { keepWorkspaceEmpty } from "./empty-workspace.js";
+import { ensureWorkspaceTerminal } from "./workspace-terminal.js";
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -56,10 +56,10 @@ export async function controlChat(action, target, pause) {
     return failed ? `Couldn't stop ${failed} of ${ordered.length}.` : null;
   }
   // Herdr closes a workspace with its last tab (a forced chat's tab goes when its terminal
-  // ends), so keep the workspace with an empty placeholder first.
+  // ends), so a workspace without its Terminal tab gets it first.
   const tabCount = () => findSpace(target)?.tabs?.length ?? 0;
   if (tabCount() === 1) {
-    keepWorkspaceEmpty(findSpace(target));
+    ensureWorkspaceTerminal(findSpace(target));
     for (let waited = 0; tabCount() < 2 && waited < 5000; waited += 100) await pause(100);
     if (tabCount() < 2) return `Couldn't keep the workspace open, so the chat ${action === "close" ? "stays" : "keeps running"}.`;
   }

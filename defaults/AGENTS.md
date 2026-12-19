@@ -307,8 +307,9 @@ descendant through core parent links, wherever their panes are). Each asks
 once in a small dialog; Esc cancels, Enter confirms. Stop interrupts each
 member; Force stop ends them, so the chat may close. Close ends the subagents,
 then closes the tab; closing or force stopping a workspace's last chat leaves
-the workspace empty (a hidden placeholder tab with no terminal keeps it). New
-workspaces start empty too. A chat that is gone or on an offline machine is left
+the workspace with its Terminal tab. Every workspace keeps one Terminal tab,
+shown as a row above its chats and never counted as a chat; new workspaces start
+with only it. A chat that is gone or on an offline machine is left
 alone with one short line; other offline machines never block it.
 The sidebar also takes mod commands, which act on the selected chat and can be
 bound to keys: `erik-conversations.new-chat`, `.advanced`, `.chat-menu`,

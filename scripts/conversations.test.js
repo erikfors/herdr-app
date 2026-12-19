@@ -166,57 +166,71 @@ test("Close asks once, then ends the chat's subagents and closes its tab", async
   assert.ok(panel.closed);
 });
 
-test("closing a workspace's last chat leaves it empty, without starting another chat", async () => {
-  // Like the app, tab.new only adds the tab a moment later.
-  const f = chatControlFixture({ tabs: [{ id: "target", active: true }], run: (space, calls, name, args) => {
-    calls.push([name, args, space.tabs.length]);
-    if (name === "tab.new") Promise.resolve().then(() => space.tabs.push({ id: "fresh" }));
-    return null;
-  } });
+// Like the app, tab.new only adds its tab a moment later.
+const lateTabs = (space, calls, name, args) => {
+  calls.push([name, args, space.tabs.length]);
+  if (name === "tab.new") Promise.resolve().then(() => space.tabs.push({ id: "fresh", named: true, name: args.name }));
+  return null;
+};
+const terminalLaunch = (space, launch) => {
+  assert.equal(launch[0], "tab.new");
+  assert.equal(launch[1].space, space);
+  assert.equal(launch[1].focus, false);
+  assert.match(launch[1].name, /^Terminal pending /);
+  assert.equal(launch[1].mod, undefined);
+};
+
+test("closing a workspace's last chat leaves its Terminal tab, without starting another chat", async () => {
+  const f = chatControlFixture({ tabs: [{ id: "target", active: true }], run: lateTabs });
   const panel = f.dialog("close");
   await panel.click("tree-execute"); await panel.idle();
   for (let i = 0; i < 5; i++) await panel.settle();
-  assert.deepEqual([f.calls[0], f.calls.at(-1)], [["tab.new", { space: "s", mod: "erik-conversations", props: { emptyWorkspace: true }, focus: false }, 1],
-    ["tab.close", { id: "target", confirmed: true }, 2]]);
+  terminalLaunch("s", f.calls[0]);
+  assert.deepEqual(f.calls.at(-1), ["tab.close", { id: "target", confirmed: true }, 2]);
   assert.ok(panel.closed);
 });
 
-test("an empty workspace shows no chats, and its placeholder is never a chat target", async () => {
-  const calls = [], queue = ["close-chat", "chat-menu"];
-  const space = { id: "s", machine: null, active: true, tabs: [{ id: "empty", name: "1", active: true }] };
-  const host = { panes: () => [{ pane: "p", tab: "empty", terminal: null, mod: "erik-conversations", title: "erik-conversations" }],
-    nextCommand: () => queue.length ? Promise.resolve(queue.shift()) : new Promise(() => {}) };
-  const ui = mount(null, [space], calls, new Map(), host);
-  await ui.settle(); await ui.settle(); await ui.settle();
-  assert.ok(!ui.has("chat-empty"));
-  assert.deepEqual(calls, []);
-  const rail = mount({ part: "rail" }, [space], calls, new Map(), host);
-  assert.ok(!rail.text.some(text => /unknown/i.test(text)));
-  space.tabs.push({ id: "real", name: "Real chat" });
-  assert.ok(mount(null, [space], calls, new Map(), host).has("chat-real"));
-});
-
-test("an empty workspace's placeholder tab shows an empty state and leaves chat commands to the list", async () => {
-  const calls = [], queue = ["new-chat"];
-  const space = { id: "s", machine: null, active: true, tabs: [{ id: "empty", name: "1", active: true }] };
-  const ui = mount({ emptyWorkspace: true }, [space], calls, new Map(),
-    { nextCommand: () => queue.length ? Promise.resolve(queue.shift()) : new Promise(() => {}) });
-  await ui.settle(); await ui.settle();
-  assert.deepEqual(ui.text, ["No chats in this workspace"]);
-  assert.deepEqual(queue, ["new-chat"]);
-});
-
-test("force stopping a workspace's only chat keeps the workspace, empty", async () => {
-  const f = chatControlFixture({ tabs: [{ id: "target", active: true }], run: (space, calls, name, args) => {
-    calls.push([name, args]);
-    if (name === "tab.new") Promise.resolve().then(() => space.tabs.push({ id: "fresh" }));
-    return null;
-  } });
+test("force stopping a workspace's only chat leaves its Terminal tab", async () => {
+  const f = chatControlFixture({ tabs: [{ id: "target", active: true }], run: lateTabs });
   const panel = f.dialog("force");
   await panel.click("tree-execute"); await panel.idle();
   for (let i = 0; i < 5; i++) await panel.settle();
-  assert.deepEqual(f.calls[0], ["tab.new", { space: "s", mod: "erik-conversations", props: { emptyWorkspace: true }, focus: false }]);
+  terminalLaunch("s", f.calls[0]);
   assert.deepEqual(f.calls.slice(1).map(([cmd]) => cmd), ["terminal.kill", "terminal.kill", "terminal.kill"]);
+});
+
+test("every workspace gets one Terminal tab, shown above its chats rather than as one", async () => {
+  const calls = [], store = new Map();
+  const space = { id: "s", machine: null, active: true, tabs: [{ id: "chat", name: "Real chat", named: true, active: true }] };
+  const open = () => mount(null, [space], calls, store, { workspaceTerminals: true });
+  open(); open();
+  assert.equal(calls.filter(c => c[0] === "tab.new").length, 1, "one Terminal across renders");
+  terminalLaunch("s", calls[0]);
+  space.tabs.push({ id: "term", named: true, name: calls[0][1].name });
+  let ui = open();
+  assert.deepEqual(calls.at(-1), ["tab.rename", { id: "term", name: "Terminal" }]);
+  space.tabs[1].name = "Terminal";
+  ui = open();
+  assert.ok(ui.has("chat-chat") && !ui.has("chat-term"));
+  assert.ok(ui.has("workspace-terminal"));
+  ui.click("workspace-terminal");
+  assert.deepEqual(calls.at(-1), ["tab.select", { id: "term" }]);
+  const rail = mount({ part: "rail" }, [space], calls, store, { workspaceTerminals: true });
+  assert.ok(!rail.text.some(text => /unknown/i.test(text)));
+  const before = calls.length;
+  open();
+  assert.equal(calls.length, before, "a bound Terminal is left alone");
+});
+
+test("the Terminal tab is never a chat command target", async () => {
+  const calls = [], queue = ["close-chat"], store = new Map();
+  const space = { id: "s", machine: null, active: true, tabs: [{ id: "term", name: "Terminal", named: true, active: true }] };
+  store.set(`erik-conversations.workspace-terminal.${JSON.stringify([null, "s"])}`, { tab: "term" });
+  const ui = mount(null, [space], calls, store,
+    { nextCommand: () => queue.length ? Promise.resolve(queue.shift()) : new Promise(() => {}) });
+  await ui.settle(); await ui.settle(); await ui.settle();
+  assert.equal(queue.length, 0);
+  assert.deepEqual(calls, []);
 });
 
 test("Stop interrupts the chat and every subagent; Force stop ends them", async () => {
@@ -948,6 +962,9 @@ test("native setup rejects refreshed explicit-folder drift and dispatches matchi
   }
 });
 
+// Production also opens each workspace's Terminal tab; that is not a chat launch.
+const chatLaunch = call => Array.isArray(call) && call[0] === "tab.new" && !/^Terminal pending/.test(call[1]?.name ?? "");
+
 test("production startup connects New chat setup and Terminal preserves the source and newer focus", async () => {
   const f = canonicalProfileFixture(), calls = [], livePanes = [], liveTerminals = [];
   const space = { id: "s", active: true, machine: null, folder: "/fictional-transient", tabs: [] };
@@ -974,7 +991,7 @@ test("production startup connects New chat setup and Terminal preserves the sour
   assert.ok(ui.text.includes("Terminal"));
   space.active = false; other.active = true;
   await ui.click("chat-submit"); await ui.idle(); await ui.settle();
-  const launch = calls.find(call => Array.isArray(call) && call[0] === "tab.new")[1];
+  const launch = calls.find(call => chatLaunch(call))[1];
   assert.equal(launch.space, "s");
   assert.equal(launch.focus, false);
   assert.equal(launch.argv, undefined);
@@ -1008,7 +1025,7 @@ test("production setup cancellation starts nothing and discovery failure stays a
       assert.ok(ui.text.some(text => /Setup unavailable/.test(text)));
     }
     ui.click("chat-cancel");
-    assert.ok(!calls.some(call => Array.isArray(call) && call[0] === "tab.new"));
+    assert.ok(!calls.some(call => chatLaunch(call)));
     assert.equal(f.writes, 0);
   }
 });
@@ -2770,7 +2787,7 @@ test("offline and stale workspace menus never rename, edit or remove the wrong t
   assert.deepEqual(calls, []);
 });
 
-test("a new folderless workspace starts empty and binds its unassigned root after reload without another launch", async () => {
+test("a new folderless workspace starts with only its Terminal and binds its unassigned root after reload without another launch", async () => {
   const calls = [], store = new Map(), spaces = [];
   mount({ part: "rail" }, spaces, calls, store).click("add-space");
   const form = mount(calls.pop().props, spaces, calls, store);
@@ -2785,23 +2802,18 @@ test("a new folderless workspace starts empty and binds its unassigned root afte
   const space = { id: "new", name: "Notes", machine: null, active: true,
     tabs: [{ id: "initial", name: launch.tab, named: true, active: true }] };
   spaces.push(space);
-  const placeholders = [];
-  const host = { panes: () => placeholders };
-  mount({ part: "rail" }, spaces, calls, store, host);
-  mount({ part: "rail" }, spaces, calls, store, host);
+  mount({ part: "rail" }, spaces, calls, store);
+  mount({ part: "rail" }, spaces, calls, store);
   assert.equal(store.get(workspaceKey(space)).root, null);
-  assert.deepEqual(calls.filter(c => c[0] === "tab.new"),
-    [["tab.new", { space: "new", mod: "erik-conversations", props: { emptyWorkspace: true }, focus: false }]],
-    "a new workspace starts empty");
-  space.tabs.push({ id: "empty", name: "2", named: false });
-  placeholders.push({ pane: "e", tab: "empty", terminal: null, mod: "erik-conversations", title: "erik-conversations" });
-  mount({ part: "rail" }, spaces, calls, store, host);
-  assert.deepEqual(calls.at(-1), ["tab.close", { id: "initial", confirmed: true }]);
-  space.tabs.shift();
+  assert.deepEqual(calls.filter(c => c[0] === "tab.rename"), [["tab.rename", { id: "initial", name: "Terminal" }]],
+    "its first tab becomes the workspace's Terminal");
+  space.tabs[0].name = "Terminal";
+  assert.ok(!calls.some(c => c[0] === "tab.new" || c[0] === "tab.close"), "no extra chat, nothing swapped");
   assert.equal(calls.filter(c => c[0] === "space.new").length, 1);
   assert.equal(store.get("erik-conversations.workspace-launches").length, 0);
-  const chats = mount(null, spaces, calls, store, host);
-  assert.ok(!chats.has("chat-empty"));
+  const chats = mount(null, spaces, calls, store, { workspaceTerminals: true });
+  assert.ok(!chats.has("chat-initial") && chats.has("workspace-terminal"), "a new workspace starts with no chats");
+  assert.ok(!calls.some(c => c[0] === "tab.new"));
   chats.click("new-chat"); await chats.settle(); chats.click("shell");
   assert.equal(calls.at(-1)[0], "tab.new");
   assert.equal(calls.at(-1)[1].space, "new");
@@ -3046,14 +3058,6 @@ async function titleFixture(options = {}) {
   return { ui, open, space, all, tab, pane, terminal, agent, calls, store, host,
     title(value) { pane.title = terminal.title = agent.title = value; } };
 }
-
-test("starting a chat in an empty workspace keeps its hidden placeholder, so the chat ending never closes the workspace", async () => {
-  const placeholder = { pane: "e", tab: "empty", terminal: null, mod: "erik-conversations", title: "erik-conversations" };
-  const f = await titleFixture({ tabs: [{ id: "empty", name: "1", named: false, index: 1, panes: 1, active: true }],
-    host: { panes: () => [placeholder] } });
-  assert.deepEqual(f.calls.filter(([cmd]) => cmd === "tab.close"), []);
-  assert.ok(!f.ui.has("chat-empty"));
-});
 
 test("runtime title: generic, correlation and inconsistent observations retain fallback", async () => {
   const f = await titleFixture();
@@ -3432,7 +3436,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   };
   const moduleExports = overrides.moduleExports ?? {};
   if (mod === "erik-conversations" && !overrides.moduleExports) {
-    for (const file of ["ui.js", "empty-workspace.js", "profile-helpers.js", "workspace-actions.js", "chat-settings.js", "chat-launcher.js", "chat-titles.js",
+    for (const file of ["ui.js", "workspace-terminal.js", "profile-helpers.js", "workspace-actions.js", "chat-settings.js", "chat-launcher.js", "chat-titles.js",
       "unread.js", "tree-controls.js", "tree-panel.js", "chat-mcp.js", "chat-menu.js",
       ...(overrides.nativeProfiles ? ["native-chat-launch.js"] : [])]) {
       const module = read(`mods/erik-conversations/${file}`);
@@ -3448,6 +3452,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
       nativeDispatch: overrides.nativeDispatch,
     });
     if (overrides.chatTitles) host.configureChatTitles(true);
+    if (overrides.workspaceTerminals) host.configureWorkspaceTerminals(true);
   }
   Object.assign(host, moduleExports);
   const src = transform(read(`mods/${mod}/main.js`)).replace(/^import .*;$/gm, "").replace("export default class", "return class");

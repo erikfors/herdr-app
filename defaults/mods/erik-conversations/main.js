@@ -11,7 +11,7 @@ import { reconcileChatTitles, chatDisplayTitle } from "./chat-titles.js";
 import { ChatSettingsEditor } from "./chat-settings.js";
 import { initializeNativeChatLauncher } from "./native-chat-launch.js";
 import { uiWindow, uiButton, uiSection, uiFooter } from "./ui.js";
-import { chatTabs, isEmptyPlaceholder } from "./empty-workspace.js";
+import { chatTabs, isWorkspaceTerminal, workspaceTerminal, ensureWorkspaceTerminals } from "./workspace-terminal.js";
 
 const workspaceMod = { mod: "erik-conversations" };
 const colors = () => /** @type {Record<string, `#${string}`>} */ (theme());
@@ -355,7 +355,6 @@ export default class Conversations extends View {
     initializeNativeChatLauncher();
     this.expanded = new Set();
     const p = props();
-    if (p?.emptyWorkspace) { this.emptyWorkspace = true; return; }
     if (p?.newChat) {
       const entry = newChatEntry(p.newChat, p.overlay);
       // A window left from an earlier run has no captured context: close it.
@@ -407,7 +406,7 @@ export default class Conversations extends View {
     const space = spaces().find(s => s.active);
     if (command === "new-chat" && space) return this.newChat(space, cx);
     if (command === "advanced") return currentNewChat()?.openAdvanced(cx);
-    const tab = space?.tabs.find(t => t.active && !isEmptyPlaceholder(t));
+    const tab = space?.tabs.find(t => t.active && !isWorkspaceTerminal(space, t));
     if (!tab) return;
     if (command === "chat-menu") return openChatMenu(workspaceMod.mod, space, tab, "pointer");
     if (command === "mcp") return openChatMcp(workspaceMod.mod, chatTarget(space, tab));
@@ -654,11 +653,6 @@ export default class Conversations extends View {
   }
 
   render(cx) {
-    if (this.emptyWorkspace) {
-      const t = colors();
-      return v_flex().size_full().items_center().justify_center().bg(t.background).text_size(13)
-        .text_color(t.muted).child("No chats in this workspace");
-    }
     if (this.chatLauncher) {
       reconcileChatLaunches(cx);
       this.chatLauncher.reconcile();
@@ -672,6 +666,7 @@ export default class Conversations extends View {
     reconcileChatTitles();
     if (this.workspacePanel) return this.workspacePanel.render(cx);
     reconcileWorkspaceLaunches();
+    ensureWorkspaceTerminals();
     reconcileUnread();
     const t = colors(), all = spaces(), p = props();
     const space = all.find(s => p?.space ? s.id === p.space &&
@@ -741,6 +736,13 @@ export default class Conversations extends View {
         .child(button("new-chat", this.creating ? "Cancel" : "+ New chat", (_, cx) => this.newChat(space, cx))
           .h(38).flex_1().justify_center().bg(t.solid).text_color(t.solid_foreground).font_semibold())
         .child(button("new-group", "+ Tab", () => dialog(space, {})).h(38)))
+      .when(Boolean(workspaceTerminal(space)), el => {
+        const terminal = workspaceTerminal(space);
+        return el.child(button("workspace-terminal", ">_  Terminal", () => openUnreadChat(space, terminal))
+          .h(30).px(10).text_size(12).text_color(terminal.active ? t.foreground : t.muted)
+          .when(terminal.active, row => row.bg(t.selected))
+          .tooltip("This workspace's terminal. It stays open when every chat is closed."));
+      })
       .when(Boolean(this.creating), el => {
         const choice = (key, label) => button(key, label, (_, cx) => {
           if (!this.creating) return;

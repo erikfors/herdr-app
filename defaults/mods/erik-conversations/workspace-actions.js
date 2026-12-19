@@ -1,7 +1,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { spaces, panes, machines, shared, setShared, run, openOverlay, closeOverlay, pickFolder, exec, home, window, settings, theme } from "herdr";
-import { keepWorkspaceEmpty, isEmptyPlaceholder } from "./empty-workspace.js";
+import { bindWorkspaceTerminal } from "./workspace-terminal.js";
 
 const pendingKey = "erik-conversations.workspace-launches";
 const workspaceKey = space => `erik-conversations.workspace.${JSON.stringify([space.machine ?? null, space.id])}`;
@@ -38,35 +38,19 @@ export function setWorkspaceHidden(space, hidden) {
   }
 }
 
-// space.new is asynchronous and run() does not return its IDs. It also always opens a terminal
-// tab; a new workspace starts empty, so that tab is swapped for the empty placeholder.
-const EMPTY_ATTEMPTS = 3, EMPTY_WAIT = 5000;
+// space.new is asynchronous and run() does not return its IDs. Its first tab becomes the
+// workspace's Terminal tab, so a new workspace starts with no chats.
 export function reconcileWorkspaceLaunches() {
-  const launches = pending();
-  let changed = false;
-  const remaining = launches.flatMap(launch => {
+  const remaining = [];
+  for (const launch of pending()) {
     const matches = spaces().filter(s => ready(s) && (s.machine ?? null) === launch.machine &&
       s.tabs.some(t => t.named && t.name === launch.token));
-    if (matches.length !== 1) return [launch];
+    if (matches.length !== 1) { remaining.push(launch); continue; }
     const space = matches[0], tab = space.tabs.find(t => t.name === launch.token);
-    if (!launch.emptying) setShared(workspaceKey(space), { ...record(space), root: launch.root });
-    if (space.tabs.some(isEmptyPlaceholder)) {
-      run("tab.close", { id: tab.id, confirmed: true });
-      changed = true;
-      return [];
-    }
-    const attempts = launch.emptying?.attempts ?? 0;
-    if (launch.emptying && Date.now() < launch.emptying.until) return [launch];
-    changed = true;
-    if (attempts >= EMPTY_ATTEMPTS) {
-      // The placeholder never arrived: keep the terminal rather than lose the workspace.
-      run("tab.rename", { id: tab.id, name: "" });
-      return [];
-    }
-    keepWorkspaceEmpty(space);
-    return [{ ...launch, emptying: { attempts: attempts + 1, until: Date.now() + EMPTY_WAIT } }];
-  });
-  if (changed) setShared(pendingKey, remaining);
+    setShared(workspaceKey(space), { ...record(space), root: launch.root });
+    bindWorkspaceTerminal(space, tab);
+  }
+  if (remaining.length !== pending().length) setShared(pendingKey, remaining);
 }
 
 export function openWorkspacePanel(mod, action, space = null, tab = null, at = null) {
