@@ -10,7 +10,7 @@ import { ChatLauncher, reconcileChatLaunches, hasLaunchProfileAdapter, captureCh
 import { reconcileChatTitles, chatDisplayTitle } from "./chat-titles.js";
 import { ChatSettingsEditor } from "./chat-settings.js";
 import { initializeNativeChatLauncher } from "./native-chat-launch.js";
-import { uiWindow, uiButton, uiSection, uiFooter } from "./ui.js";
+import { uiWindow, uiButton, uiSection, uiFooter, uiError } from "./ui.js";
 import { closedOnPurpose, machineReady } from "./shared-state.js";
 import { DragDrop, zone } from "./chat-drag.js";
 import { chatTabs, isWorkspaceTerminal, workspaceTerminal, ensureWorkspaceTerminals } from "./workspace-terminal.js";
@@ -319,8 +319,10 @@ function chat(space, tab, report, connection, expanded, dnd = null, role = null)
   const t = colors(), helpers = report.helpers.get(tab.id) ?? [];
   const title = chatDisplayTitle(space, tab);
   const state = displayState(report.state(tab), connection);
-  const tone = { blocked: t.blocked, done: t.done, error: t.ansi1, working: t.working }[state];
-  const wash = tone ? mix(t.background, tone, state === "working" ? 0.18 : 0.4) : t.selected;
+  const unread = isUnread(space, tab);
+  // A chat marked unread reads like a finished one, so it gets the done blue.
+  const tone = { blocked: t.blocked, done: t.done, error: t.ansi1, working: t.working }[state] ?? (unread ? t.done : null);
+  const wash = tone ? mix(t.background, tone, state === "working" ? 0.12 : 0.4) : t.selected;
   const edit = () => dialog(space, { tab: tab.id });
   const row = h_flex().id(`chat-${tab.id}`).items_center().flex_none().min_w(0).h(64).gap(10).px(12)
     .rounded(9).bg(wash).border_color(tab.active ? t.accent : t.border)
@@ -333,7 +335,7 @@ function chat(space, tab, report, connection, expanded, dnd = null, role = null)
     })
     .when(Boolean(dnd), el => dnd.source(el, "chat", tab.id, e => ({ kind: "chat", id: tab.id, zone: zone(e) })))
     .when(state !== "idle", el => el.child(signal(state)))
-    .when(isUnread(space, tab), el => el.child(signal("unread")))
+    .when(unread, el => el.child(signal("unread")))
     .child(v_flex().flex_1().min_w(0).gap(4)
       .when(typeof role === "string", el => el.child(div().truncate().text_size(11).text_color(t.muted).child(role)))
       .child(div().truncate().text_size(14).font_semibold().child(title))
@@ -562,6 +564,16 @@ export default class Conversations extends View {
     return column.child(agents);
   }
 
+  // A window whose drawing fails still says why and can be closed: frameless
+  // windows draw their own close, so the host's error panel would trap the user.
+  failSafe(id, title, draw, close = () => closeOverlay(props()?.overlay)) {
+    try { return draw(); }
+    catch (error) {
+      return uiWindow(id, title).w(420).child(uiError(`Something went wrong: ${error?.message ?? error}`))
+        .child(uiFooter(null, uiButton(`${id}-close`, "Close", cx => close(cx))));
+    }
+  }
+
   save(target = null) {
     if (this.closed) return;
     const p = props(), space = spaces().find(s => s.id === p.space &&
@@ -604,12 +616,13 @@ export default class Conversations extends View {
     if (this.chatLauncher) {
       reconcileChatLaunches(cx);
       this.chatLauncher.reconcile();
-      return this.chatLauncher.render(cx);
+      return this.failSafe("chat-failed", "New chat", () => this.chatLauncher.render(cx), cx => this.chatLauncher.dismiss(cx));
     }
-    if (this.mcpPanel) return this.mcpPanel.render(cx);
-    if (this.treePanel) return this.treePanel.render(cx);
+    if (this.mcpPanel) return this.failSafe("mcp-failed", "MCP servers", () => this.mcpPanel.render(cx));
+    if (this.treePanel) return this.failSafe("tree-failed", "Chat", () => this.treePanel.render(cx));
     if (this.chatMenu) return this.chatMenu.render(cx);
-    if (this.chatSettingsEditor) return this.chatSettingsEditor.render(cx);
+    if (this.chatSettingsEditor)
+      return this.failSafe("settings-failed", "Advanced settings", () => this.chatSettingsEditor.render(cx));
     reconcileChatLaunches(cx);
     reconcileChatTitles();
     if (this.workspacePanel) return this.workspacePanel.render(cx);
@@ -669,7 +682,7 @@ export default class Conversations extends View {
     const column = v_flex().size_full().min_h(0).p(10).gap(10).bg(t.surface).text_size(13).text_color(t.foreground);
     const connections = new Map(machines().map(m => [m.name, m.layout]));
     const report = reports();
-    if (p?.part === "rail") return this.rail(column, all, space, connections, report);
+    if (p?.part === "rail") return this.dnd.frame("drag-rail", this.rail(column, all, space, connections, report), () => this.ghost(all, space));
     if (!space) return column.child(button("open", "Create workspace", newSpace));
     const groups = groupsFor(space);
     const grouped = new Set(groups.flatMap(g => g.members));
@@ -711,8 +724,10 @@ export default class Conversations extends View {
     if (terminal || roles.size) {
       // The key keeps its first name so folds already saved still apply.
       const foldKey = `erik-conversations.fold.${space.id}.terminal`;
+      // Agents follow the window's tab order, so dragging one beside another moves it.
+      const order = id => space.tabs.findIndex(tab => tab.id === id);
       wrappers.unshift({ id: "base", name: "Base", tint: 3, folded: shared(foldKey) === true, foldKey,
-        members: [...(terminal ? [terminal.id] : []), ...roles.keys()] });
+        members: [...(terminal ? [terminal.id] : []), ...[...roles.keys()].sort((a, b) => order(a) - order(b))] });
     }
     const terminalRow = tab => button("workspace-terminal", ">_  Terminal", () => openUnreadChat(space, tab))
       .h(36).px(12).text_size(13).text_color(tab.active ? t.foreground : t.muted)
@@ -721,32 +736,57 @@ export default class Conversations extends View {
     for (const g of wrappers) {
       const tabs = g.id === "base" ? g.members.map(id => space.tabs.find(tab => tab.id === id)).filter(Boolean)
         : space.tabs.filter(tab => g.members.includes(tab.id));
+      // Base's Terminal is not a chat: it is never counted or shown in the folded stack.
+      const chats = tabs.filter(tab => tab !== terminal);
       const edge = palette[g.tint], tint = mix(t.background, edge, 0.21);
       const target = this.dnd.over("group", g.id);
       const over = e => ({ kind: "group", id: g.id, zone: this.dnd.current?.kind === "group" ? zone(e, false) : "onto" });
       const wrapper = v_flex().id(`group-${g.id}`).flex_none().border_l(4).border_b(3).rounded_l(10).border_color(edge)
         .when(!g.foldKey, el => el.on_mouse_move(this.dnd.hover(over)));
+      const fold = () => {
+        g.folded = !g.folded;
+        if (g.foldKey) setShared(g.foldKey, g.folded);
+        else setShared(groupKey(space), groups);
+      };
       wrapper.child(dropMark(h_flex().id(`group-head-${g.id}`).flex_none().items_center().rounded_t(7).bg(tint).h(42).px(4), target)
         .when(!g.foldKey, el => this.dnd.source(el, "group", g.id, over))
-        .child(button(`fold-${g.id}`, g.folded ? ">" : "v", () => {
-          g.folded = !g.folded;
-          if (g.foldKey) setShared(g.foldKey, g.folded);
-          else setShared(groupKey(space), groups);
-        }).flex_1().min_w(0).text_color(mix(t.foreground, edge, 0.54)).child(div().flex_1().truncate().font_semibold().child(g.name))
-          .when(tabs.length > 0, el => el.child(String(tabs.length))))
+        .child(button(`fold-${g.id}`, g.folded ? ">" : "v", fold)
+          .flex_1().min_w(0).text_color(mix(t.foreground, edge, 0.54)).child(div().flex_1().truncate().font_semibold().child(g.name))
+          .when(chats.length > 0, el => el.child(div().px(6).rounded(5).text_size(12).bg(mix(tint, "#000000", 0.2))
+            .child(String(chats.length)))))
         .when(!g.foldKey, el => el.child(button(`rename-${g.id}`, "Edit", () => dialog(space, { group: g.id, name: g.name })))));
-      const items = v_flex().flex_none().gap(7).p(8);
-      if (tabs.length) {
-        const focus = tabs.find(tab => tab.active) ?? tabs[0];
-        if (g.folded) items.child(div().truncate().text_size(12).text_color(t.muted)
-          .child(chatDisplayTitle(space, focus)));
-        items.child(attention(space, tabs, connection, report));
+      if (g.folded) {
+        // Folded: one line with the lead chat and the Tab's counts; a press unfolds it.
+        const focus = chats.find(tab => tab.active) ?? chats[0];
+        if (focus || g.id !== "base") wrapper.child(h_flex().id(`stack-${g.id}`).w_full().px(11).pt(7).pb(9).gap(8).items_center().cursor_pointer()
+          .text_size(12).text_color(mix(t.foreground, t.background, 0.15)).on_click(fold)
+          .child(div().flex_1().min_w(0).truncate().child(focus ? chatDisplayTitle(space, focus) : "Empty Tab"))
+          .child(attention(space, chats, connection, report).flex_none().flex_nowrap()));
+        // Two thinner edges peek out below, like chats stacked under it.
+        list.child(v_flex().flex_none().child(wrapper)
+          .child(div().mx(5).mt(2).h(2).rounded(2).bg(mix(t.background, edge, 0.72)))
+          .child(div().mx(11).mt(2).h(2).rounded(2).bg(mix(t.background, edge, 0.45))));
+        continue;
       }
-      if (!g.folded) items.children(tabs.map(tab => tab === terminal ? terminalRow(tab) : row(tab, roles.get(tab.id))));
+      const items = v_flex().flex_none().gap(7).p(8);
+      if (tabs.length) items.child(attention(space, tabs, connection, report));
+      items.children(tabs.map(tab => tab === terminal ? terminalRow(tab) : row(tab, roles.get(tab.id))));
       wrapper.child(items);
       list.child(wrapper);
-      if (g.folded) list.child(div().mx(9).h(3).flex_none().rounded(2).bg(edge).opacity(0.5));
     }
-    return list.children(chatTabs(space).filter(tab => !grouped.has(tab.id)).map(tab => row(tab)));
+    return this.dnd.frame(`drag-chats-${space.id}`, list.children(chatTabs(space).filter(tab => !grouped.has(tab.id)).map(tab => row(tab))),
+      () => this.ghost(all, space));
+  }
+
+  // The dragged chat, Tab or workspace's name, drawn beside the pointer.
+  ghost(all, space) {
+    const t = colors(), { kind, id } = this.dnd.current;
+    const tab = kind === "chat" ? space?.tabs.find(tab => tab.id === id) : null;
+    const label = kind === "space" ? all.find(s => s.id === id)?.name
+      : kind === "group" ? space && groupsFor(space).find(g => g.id === id)?.name
+      : tab && chatDisplayTitle(space, tab);
+    return h_flex().h(34).max_w(260).px(12).items_center().rounded(8).border_1().border_color(t.accent)
+      .bg(mix(t.background, t.accent, 0.35)).text_color(t.foreground).text_size(13).font_semibold().opacity(0.95)
+      .accessibility_label(`Moving ${label ?? ""}`).child(div().truncate().child(label ?? ""));
   }
 }

@@ -660,6 +660,21 @@ test("a renamed, collapsed group survives reload without changing terminal ident
   assert.deepEqual(calls, []);
 });
 
+test("a New chat window that fails to draw still says why and closes", async () => {
+  const calls = [], space = { id: "s", machine: null, active: true, folder: "/project", tabs: [] };
+  const ui = mount(null, [space], calls, new Map(), {
+    launchProfiles: profileFixture(),
+    knownAgents: async () => [{ key: "copilot", name: "Copilot", installed: true, run: ["copilot"] }],
+  });
+  ui.click("new-chat");
+  await ui.settle();
+  ui.newChat.view.chatLauncher.render = () => { throw new Error("element `v_flex` was already added to a parent"); };
+  await ui.newChat.settle();
+  assert.ok(ui.text.some(text => /already added to a parent/.test(text)));
+  ui.click("chat-failed-close");
+  assert.equal(ui.newChat, null);
+});
+
 test("draft setup puts title first and agent then project in a read-only row without working-folder controls", async () => {
   const calls = [], remembered = [], space = { id: "s", machine: null, active: true, folder: "/project", tabs: [] };
   const ui = mount(null, [space], calls, new Map(), {
@@ -1038,10 +1053,13 @@ test("production startup connects New chat setup and Terminal preserves the sour
   assert.ok(f.writes > 0, "native verification permits confirmed Terminal remembrance");
   assert.equal(await verifier(f.prepared[0].snapshot, { source: "native-reconciliation",
     status: "created", attemptId: f.prepared[0].snapshot.attemptId, machine: null, workspace: "s", tabId: "other" }), false);
-  assert.equal(calls.filter(call => Array.isArray(call) && call[0] === "tab.rename").length, 0);
+  const renames = calls.filter(call => Array.isArray(call) && call[0] === "tab.rename");
+  assert.ok(renames.length > 0 && renames.every(([, args]) => args.id === "terminal" && args.name === ""),
+    "once settled, the placeholder gives way to the chat's (empty) title");
   space.tabs[0].name = "Manual name";
+  const before = calls.length;
   await ui.settle();
-  assert.ok(!calls.some(call => Array.isArray(call) && call[0] === "tab.rename"));
+  assert.ok(!calls.slice(before).some(call => Array.isArray(call) && call[0] === "tab.rename"), "a manual name is kept");
 });
 
 test("production setup cancellation starts nothing and discovery failure stays actionable", async () => {
@@ -1084,6 +1102,20 @@ test("canonical controller preserves saved and staged Remember false while nativ
   assert.ok(ui.text.includes("Starting chats isn't connected in this build."));
   assert.equal(f.writes, writes);
   assert.deepEqual(calls, []);
+});
+
+test("a New chat setup error can be closed", async () => {
+  const f = canonicalProfileFixture();
+  const bridge = createChatProfileBinding(f.service);
+  const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], [], f.store, {
+    launchProfiles: bridge, settingsBinding: bridge,
+    knownAgents: async () => [{ key: "copilot", installed: true }],
+  });
+  f.failTarget(true);
+  ui.click("new-chat"); await ui.flush();
+  assert.ok(ui.text.some(text => /Setup unavailable/.test(text)));
+  ui.click("chat-error-dismiss"); await ui.settle();
+  assert.ok(!ui.text.some(text => /Setup unavailable/.test(text)));
 });
 
 test("canonical Retry recovers the saved preference and clears only discovery errors without losing staged false", async () => {
@@ -2620,6 +2652,41 @@ test("dragging group headers reorders groups and a released drag outside the win
   assert.deepEqual(calls, []);
 });
 
+test("agent chats in Base keep the window's tab order, so dragging one moves it", () => {
+  const calls = [], store = new Map();
+  const space = { id: "s", machine: null, active: true, tabs: [{ id: "h", name: "Direct", named: true }, { id: "c", name: "Direct", named: true }] };
+  store.set('erik-conversations.direct.["s","copilot"]', { id: "c" });
+  store.set('erik-conversations.direct.["s","hermes"]', { id: "h" });
+  const roles = ui => ui.text.filter(t => /^(Bob|Clanker)/.test(t));
+  assert.deepEqual(roles(mount(null, [space], calls, store)), ["Clanker (saved)", "Bob (saved)"]);
+  mount(null, [space], calls, store).drag("chat-c", ["chat-h", "chats-s"], 0.1);
+  assert.deepEqual(calls.pop(), ["tab.move", { id: "c", index: 1 }]);
+  space.tabs.reverse();
+  assert.deepEqual(roles(mount(null, [space], calls, store)), ["Bob (saved)", "Clanker (saved)"]);
+});
+
+test("a dragged chat or workspace shows its name beside the pointer until it is dropped", async () => {
+  const calls = [], store = new Map();
+  const space = { id: "s", name: "Home", machine: null, active: true, tabs: [{ id: "a", name: "Alpha", named: true }, { id: "b", name: "Beta", named: true }] };
+  const ui = mount(null, [space], calls, store);
+  const at = (x, y) => ({ pressed_button: "left", position: { x, y }, local_position: { x: x - 10, y: y - 20 }, bounds: { x: 10, y: 20, width: 300, height: 600 } });
+  ui.click("down:chat-a", { button: "left", position: { x: 50, y: 100 } });
+  ui.click("move:drag-chats-s", at(51, 101));
+  await ui.flush();
+  assert.ok(!ui.labels.includes("Moving Alpha"), "a press that barely moves is still a click");
+  ui.click("move:drag-chats-s", at(60, 160));
+  await ui.flush();
+  assert.ok(ui.labels.includes("Moving Alpha"));
+  ui.click("winup:chats-s", { button: "left" });
+  await ui.flush();
+  assert.ok(!ui.labels.includes("Moving Alpha"));
+  const rail = mount({ part: "rail" }, [space], calls, store);
+  rail.click("down:space-s", { button: "left", position: { x: 50, y: 100 } });
+  rail.click("move:drag-rail", at(50, 140));
+  await rail.flush();
+  assert.ok(rail.labels.includes("Moving Home"));
+});
+
 test("dragging workspaces in the rail moves them within their machine", () => {
   const calls = [], store = new Map();
   const all = [{ id: "w1", name: "One", machine: null, active: true, tabs: [] },
@@ -2632,6 +2699,114 @@ test("dragging workspaces in the rail moves them within their machine", () => {
   assert.deepEqual(calls.pop(), ["space.move", { id: "w1", index: 3 }]);
   rail().drag("space-w1", ["space-r1", "workspaces"], 0.8);
   assert.deepEqual(calls, [], "workspaces stay on their own machine");
+});
+
+test("a folded Tab is a stack: its lead chat and counts, and a press unfolds it", () => {
+  const calls = [], store = new Map();
+  const space = { id: "s", machine: null, active: true,
+    tabs: [{ id: "a", name: "Alpha", named: true, status: "working" }, { id: "b", status: "blocked" }] };
+  store.set("erik-conversations.v1.s", [{ id: 0, name: "Work", members: ["a", "b"], folded: true, tint: 1 }]);
+  const ui = mount(null, [space], calls, store);
+  assert.ok(ui.text.includes("Alpha") && ui.tips.includes("Awaiting input: 1") && !ui.has("chat-a"));
+  ui.click("stack-0");
+  assert.equal(store.get("erik-conversations.v1.s")[0].folded, false);
+  assert.ok(mount(null, [space], calls, store).has("chat-a"));
+});
+
+test("a folded Base never shows its Terminal: it leads with an agent chat and counts only agents", () => {
+  const calls = [], store = new Map();
+  const space = { id: "s", machine: null, active: true,
+    tabs: [{ id: "term", name: "Terminal", named: true }, { id: "c", name: "Direct", named: true }] };
+  store.set(`erik-conversations.workspace-terminal.${JSON.stringify([null, "s"])}`, { tab: "term" });
+  store.set("erik-conversations.fold.s.terminal", true);
+  store.set('erik-conversations.direct.["s","copilot"]', { id: "c" });
+  const ui = mount(null, [space], calls, store);
+  assert.ok(!ui.text.some(t => /Terminal/.test(t)), ui.text.join("|"));
+  assert.ok(ui.text.includes("1") && !ui.text.includes("2"), "the pill counts the agent only");
+  space.tabs.pop(); store.delete('erik-conversations.direct.["s","copilot"]');
+  const empty = mount(null, [space], calls, store);
+  assert.ok(!empty.text.some(t => /Terminal|Empty/.test(t)) && !empty.has("stack-base"));
+});
+
+test("a workspace keeps one Terminal: it adopts a plain shell tab and closes idle duplicates", () => {
+  const calls = [], store = new Map();
+  const shell = tab => ({ pane: `p-${tab}`, tab, terminal: `t-${tab}`, program: { key: "shell" } });
+  const native = { id: "n", machine: null, active: true, tabs: [{ id: "first", named: false, name: "1" }] };
+  const old = { id: "o", machine: null, tabs: [{ id: "legacy", name: "Terminal", named: true }, { id: "chat", name: "Work", named: true }] };
+  const dup = { id: "d", machine: null, tabs: [{ id: "extra", name: "Terminal", named: true }, { id: "busy", name: "Terminal", named: true },
+    { id: "bound", name: "Terminal", named: true }] };
+  store.set(`erik-conversations.workspace-terminal.${JSON.stringify([null, "d"])}`, { tab: "bound" });
+  const host = { workspaceTerminals: true,
+    panes: () => [shell("first"), shell("legacy"), { pane: "w", tab: "chat", terminal: "w", program: { key: "copilot" } },
+      shell("extra"), { ...shell("busy"), program: { key: "nvim" } }, shell("bound")] };
+  mount(null, [native, old, dup], calls, store, host);
+  mount(null, [native, old, dup], calls, store, host);
+  assert.ok(!calls.some(c => c[0] === "tab.new"), "no second Terminal, so no stray Chat 1");
+  assert.deepEqual(store.get(`erik-conversations.workspace-terminal.${JSON.stringify([null, "n"])}`), { tab: "first" });
+  assert.deepEqual(store.get(`erik-conversations.workspace-terminal.${JSON.stringify([null, "o"])}`), { tab: "legacy" });
+  assert.deepEqual([...new Set(calls.filter(c => c[0] === "tab.close").map(c => JSON.stringify(c)))],
+    [JSON.stringify(["tab.close", { id: "extra", confirmed: true }])], "only the idle duplicate closes");
+});
+
+test("a spare Terminal is closed and a placeholder renamed once, however often the list redraws before Herdr catches up", async () => {
+  const calls = [], store = new Map();
+  const space = { id: "d", machine: null, active: true, tabs: [{ id: "extra", name: "Terminal", named: true },
+    { id: "bound", name: "Terminal", named: true }, { id: "chat", name: "Chat pending one", named: true }] };
+  store.set(`erik-conversations.workspace-terminal.${JSON.stringify([null, "d"])}`, { tab: "bound" });
+  store.set(`erik-conversations.chat-name.v1.${JSON.stringify([null, "d", "chat"])}`,
+    { schemaVersion: 1, token: "Chat pending one", title: "Some nice to haves" });
+  const shell = tab => ({ pane: `p-${tab}`, tab, terminal: `t-${tab}`, program: { key: "shell" } });
+  const ui = mount(null, [space], calls, store, { workspaceTerminals: true, launchProfiles: profileFixture(),
+    panes: () => [shell("extra"), shell("bound"), { pane: "w", tab: "chat", terminal: "w", program: { key: "copilot" } }] });
+  await ui.settle();
+  await ui.settle();
+  assert.deepEqual(calls.filter(c => c[0] === "tab.close"), [["tab.close", { id: "extra", confirmed: true }]]);
+  assert.deepEqual(calls.filter(c => c[0] === "tab.rename"), [["tab.rename", { id: "chat", name: "Some nice to haves" }]]);
+});
+
+test("a native workspace's first tab waits for its shell before a Terminal is opened beside it", () => {
+  const calls = [], store = new Map();
+  const space = { id: "n", machine: null, active: true, tabs: [{ id: "first", named: false, name: "1" }] };
+  let panes = [];
+  const host = { workspaceTerminals: true, panes: () => panes };
+  mount(null, [space], calls, store, host);
+  assert.deepEqual(calls, []);
+  panes = [{ pane: "p", tab: "first", terminal: "t", program: { key: "shell" } }];
+  mount(null, [space], calls, store, host);
+  assert.deepEqual(calls, [["tab.rename", { id: "first", name: "Terminal" }]]);
+});
+
+test("a chat placeholder name is replaced by its title once its launch settles", () => {
+  const calls = [], store = new Map();
+  const space = { id: "s", machine: null, active: true, tabs: [
+    { id: "a", name: "Chat pending one", named: true }, { id: "b", name: "Chat pending two", named: true },
+    { id: "c", name: "Chat pending three", named: true }] };
+  const name = (tab, token, title) => store.set(`erik-conversations.chat-name.v1.${JSON.stringify([null, "s", tab])}`, { schemaVersion: 1, token, title });
+  name("a", "Chat pending one", "Some nice to haves");
+  name("b", "Chat pending two", "");
+  name("c", "Chat pending three", "Still starting");
+  store.set(`erik-conversations.chat-launch.v1.${JSON.stringify([null, "s"])}`, { schemaVersion: 1, status: "created",
+    token: "Chat pending three", title: "Still starting", before: [], requiresProof: false, tab: "c", canonical: true });
+  const host = { launchProfiles: profileFixture() };
+  mount(null, [space], calls, store, host);
+  mount(null, [space], calls, store, host);
+  const renames = [...new Set(calls.filter(c => c[0] === "tab.rename").map(c => JSON.stringify(c)))].map(c => JSON.parse(c));
+  assert.deepEqual(renames.filter(c => c[1].id !== "c"),
+    [["tab.rename", { id: "a", name: "Some nice to haves" }], ["tab.rename", { id: "b", name: "" }]]);
+});
+
+test("a chat marked unread is washed the same blue as a finished one", () => {
+  const calls = [], store = new Map();
+  const space = { id: "s", machine: null, active: true,
+    tabs: [{ id: "t", status: "idle" }, { id: "d", status: "done" }, { id: "i", status: "idle" }] };
+  const theme = () => ({ background: "#10111e", done: "#4aa8ff", working: "#a8f0c6", selected: "#222433",
+    accent: "#9dbaff", border: "#333333", foreground: "#ffffff", muted: "#888888" });
+  const open = options => mount(options, [space], calls, store, { theme });
+  open({ chatMenu: { machine: null, space: "s", tab: "t", terminals: [] } }).click("chat-action-unread");
+  const ui = open();
+  assert.ok(ui.bg("chat-d"));
+  assert.equal(ui.bg("chat-t"), ui.bg("chat-d"));
+  assert.notEqual(ui.bg("chat-i"), ui.bg("chat-d"));
 });
 
 test("folded Tabs and inactive spaces count each non-idle report, unless offline", () => {
@@ -3408,13 +3583,24 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   const overlayViews = overrides.overlayViews ?? new Map();
   const runtimeHost = overrides.runtimeHost ?? {};
   const nativeNodes = new WeakMap();
-  const text = [], tips = [], labels = [], inputs = [];
+  const text = [], tips = [], labels = [], inputs = [], backgrounds = new Map();
   let view, stopped = 0, dirty = false, snapshot, renderCount = 0;
   function element() {
     let id, checked = false;
-    const node = { children: [], height: null, clips: false, focusHeight: undefined, handle: null };
+    const node = { children: [], height: null, clips: false, focusHeight: undefined, handle: null, parented: false };
+    // Like the runtime: an element given to a parent is consumed and can't be changed again.
+    const adopt = child => {
+      const owned = child && nativeNodes.get(child);
+      if (!owned) return;
+      if (owned.parented) throw new Error("element was already added to a parent; elements are single-use values");
+      owned.parented = true;
+    };
     const el = new Proxy({}, { get: (_, key) => (...args) => {
+      if (node.parented) throw new Error("element was already added to a parent; elements are single-use values");
+      if (key === "child") adopt(args[0]);
+      if (key === "children") args[0].forEach(adopt);
       if (key === "id") id = args[0];
+      if (key === "bg" && id) backgrounds.set(id, args[0]);
       if (key === "on_click") events.set(id, args[0]);
       if (key === "checked") checked = args[0];
       if (key === "on_change") events.set(id, (_event, cx) => args[0](!checked, cx));
@@ -3564,11 +3750,13 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     labels.length = 0;
     text.length = 0;
     events.clear();
+    backgrounds.clear();
     runtimeHost.element = element;
     snapshot = withContext(cx => view.render(cx)); ++renderCount;
   }
   const own = { text, tips, labels, get visibleText() { return materialized(snapshot).text; }, get renderCount() { return renderCount; },
   get inputCount() { return inputs.length; }, get view() { return view; }, get stopped() { return stopped; }, has: id => events.has(id),
+  bg: id => backgrounds.get(id),
   configureLaunchProfiles: adapter => host.configureChatLauncher(adapter),
   configureChatTitles: value => host.configureChatTitles(value),
   settle: () => flush(true), flush: () => flush(),
