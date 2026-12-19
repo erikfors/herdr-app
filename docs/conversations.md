@@ -331,7 +331,9 @@ original pane/address/PID; uncertain or unknown/newer records remain untouched.
 An observed different origin/process retires that receipt; a missing origin (the
 process exited or metadata is temporarily absent) keeps the last title. Process
 identity is not an authenticated conversation ID: PID reuse cannot be proved away
-by these snapshots.
+by these snapshots. Under the PowerShell wrapper the PID is the shell's (the core
+reports that shell as the foreground while Copilot runs), so a Copilot restarted by
+hand in the same tab counts as the same origin and its title is shown.
 
 Verified against Copilot CLI 1.0.129 in an isolated herdr core: the terminal title
 went `GitHub Copilot` → `<prompt> - GitHub Copilot` → `Plan Cat Birthday Party -
