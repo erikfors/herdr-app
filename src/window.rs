@@ -158,6 +158,7 @@ const LAYOUTS: &[(&str, &str)] = &[
     ("main", include_str!("../defaults/layouts/main.json")),
     ("terminals", include_str!("../defaults/layouts/terminals.json")),
     ("erik-conversations", include_str!("../defaults/layouts/erik-conversations.json")),
+    ("erik-workspaces", include_str!("../defaults/layouts/erik-workspaces.json")),
 ];
 
 /// Pictures shipped layouts name as their `preview`, written beside them.

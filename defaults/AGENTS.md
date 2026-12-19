@@ -185,7 +185,8 @@ Each file is one whole window. `layout.switch` (`ctrl-shift-l`) cycles
 through them, `layout.switch {name}` picks one; `shared("layout")` is the
 shown one's name. Fresh homes in this fork start on `erik-conversations`
 ("Conversations"). Pick a folder with + Create workspace, select spaces on the rail and
-tabs in Chats. Right-click a space to rename it. Switch to `main`
+tabs in Chats. Right-click a space to rename it. `erik-workspaces` is a variant of
+Conversations with workspace actions. Switch to `main`
 ("Herdr") for the upstream layout and reset fallback. In Conversations,
 use + Tab for a named group and Edit chat or Shift-click to rename or move a chat. Groups only
 store tab IDs, names and folds on this screen; they never merge histories.
