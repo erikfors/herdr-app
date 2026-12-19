@@ -272,12 +272,11 @@ An unresolved launch or missing saved tab never triggers an automatic retry.
 Saved chat means no matching live program is confirmed. Start fresh requires
 confirmation and opens a separate session without closing the old tab.
 Add agent shortcut pins an installed preset, not a new profile.
-Right-click any chat to open a pointer-anchored menu without selecting it.
-Rename uses the captured chat's native rename dialog; Edit chat keeps the
-existing group and path actions. Keyboard arrows skip unavailable actions;
-Enter or Space activates, Escape or clicking outside cancels. Deleted chats
-and disconnected machines show why an action is unavailable, never redirect
-it to the selected chat.
+Right-click any chat for a Windows-style menu (it doesn't select the chat):
+Rename, Edit chat…, New group…, Mark unread | MCP servers… | Stop…, Force
+stop… | Close…. Unavailable items are greyed; hover shows why. Arrow keys skip
+them; Enter or Space picks, Escape or clicking outside cancels. Actions act on
+the clicked chat, never the selected one.
 New group names and wraps the clicked existing chat, including Bob/Clanker
 shortcut chats, without launching or replacing its session. Each chat belongs
 to one user group; native tab order, history and shortcut binding stay intact.
@@ -285,43 +284,25 @@ Grouped shortcut chats have no second automatic agent Tab. Names, membership
 and folds survive reload; Edit chat can move any chat to another group or
 Standalone. Cancelled, stale or disconnected grouping leaves sessions and
 groups unchanged.
-MCP controls use the clicked chat's captured native preset or exact shortcut
-binding, never its title or current focus. Configured MCP/plugin metadata is
-not current-session effective state or connectivity: both remain unknown.
-Live changes and plugin actions are unavailable. Future-launch drafts are
-transient validation only: not saved, applied, or retained for the next launch.
-The inactive setup/editor binding is not a captured-chat launch handoff;
-combining its source with the menu does not connect or consume these drafts.
-Select an available request, then Validate; click it again to inherit. Closing
-discards the draft, including validated requests, without scheduling a launch.
-Missing identity or disconnected/stale targets require reopening the menu.
+MCP servers… lists the clicked agent chat's MCP servers and plugins with
+On/Off, read-only; change them for new chats in Advanced settings. It works
+only for chats whose agent is known (its native preset or shortcut binding).
 Mark unread is available only for a connected, authoritatively idle chat.
 Its screen-local reminder survives reload, output, runtime changes, folding,
 right-click and automatic focus/restoration. Only clicking that chat's body
 or explicitly opening its bound agent shortcut clears it. Offline chats keep
 the reminder; confirmed deletion removes it. Unread dots and folded totals
 are separate from runtime attention, including urgent reports.
-Stop and Force stop capture the clicked chat, not focus. Choose an explicit
-agent root when the tab has independent roots. Both cover every recursive
-core-reported descendant, including visible, hidden and outliving children;
-the displayed child count is not the destructive scope. Stop requests
-status-aware graceful interruption and never silently forces a survivor.
-Captured creation identities, when reported, reject reused root addresses
-between opening the menu and confirming an action and before each lifecycle
-dispatch. A replacement record stays untouched and the result incomplete.
-Force stop confirms destructive consequences: programs end, panes or the chat
-may disappear, and no retained visible transcript is guaranteed.
-Close confirms the whole clicked tab, all its captured independent roots and their
-descendants before ending active work. Native terminal-exit cleanup removes
-descendant panes while unrelated terminal/mod panes in mixed tabs stay.
-Only the confirmed root tab may receive an explicit tab close if still present.
-Cancellation before execution sends no lifecycle command. Results name stopped
-members, survivors, failures, unknowns and remaining panes/tabs; offline,
-unsupported, timed-out or unverified cleanup stays incomplete, not “closed.”
-New unproven terminal membership during cleanup also stays incomplete; no
-additional root is guessed into the destructive scope.
-An independent root appearing after confirmation is preserved and reported as
-a membership change; only proven descendants extend the confirmed tree.
+Close, Stop and Force stop act on the chat and its subagents (every live
+descendant through core parent links, wherever their panes are). Each asks
+once in a small dialog; Esc cancels, Enter confirms. Stop interrupts each
+member; Force stop ends them, so the chat may close. Close ends the subagents,
+then closes the tab; closing a workspace's last chat opens a fresh tab first
+so the workspace stays. A chat that is gone or on an offline machine is left
+alone with one short line; other offline machines never block it.
+The sidebar also takes mod commands, which act on the selected chat and can be
+bound to keys: `erik-conversations.new-chat`, `.advanced`, `.chat-menu`,
+`.close-chat`, `.stop-chat`, `.force-stop-chat` and `.mcp`.
 Click the disclosure arrow to the left of the live child count, or the count
 itself, to expand or fold children without selecting the parent. Chats with
 no children have no disclosure control.

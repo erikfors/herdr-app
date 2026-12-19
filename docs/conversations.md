@@ -86,7 +86,22 @@ If the native inherited context has changed or cannot be verified (for example,
 an inactive split with different pane folders), creation is safely gated: reopen
 New chat from the intended context. It never silently pins a different path.
 
-The **New chat setup pane** uses the canonical profile adapter and follows the
+**+ New chat** opens a small window beside the chat list (never on top of it):
+Title, Agent and project, Model, Reasoning, Remember model, one line of
+connection counts (names on hover), then Advanced settings, Cancel and Start
+chat. **Advanced settings** opens as its own small window beside it, on the
+first click. Esc or clicking + New chat again closes them.
+
+Right-click a chat for a Windows-style menu: Rename, Edit chat…, New group…,
+Mark unread | MCP servers… | Stop…, Force stop… | Close…. Greyed items explain
+why on hover. **Close**, **Stop** and **Force stop** ask once in a small dialog
+and act on the chat and its subagents; see `docs/chat-tree-controls.md`.
+**MCP servers…** lists the chat's MCP servers and plugins with On/Off.
+The sidebar also takes the mod commands `erik-conversations.new-chat`,
+`.advanced`, `.chat-menu`, `.close-chat`, `.stop-chat`, `.force-stop-chat`
+and `.mcp`, acting on the selected chat (bindable to keys, and used for tests).
+
+The setup window uses the canonical profile adapter and follows the
 [current owner requirements](https://github.com/erikfors/herdr-app/issues/15#issuecomment-7826068480):
 optional title first, then a read-only agent/project row with the existing project
 on the right. Setup has **no working-folder fields or controls**; captured workspace
@@ -118,11 +133,8 @@ display labels, with native manual names taking precedence. This avoids a queued
 cleanup rename racing a manual rename. Remembrance requires the original prepared
 snapshot plus positively correlated new tab and live terminal identities.
 No resolver, core API or permission bypass is added.
-The combined menu/setup source retains this gate: the setup binding's
-owner-scoped preparation is not a public captured-chat intent handoff.
-The menu's MCP draft therefore remains validation-only and is discarded on
-close, even after successful validation. It is never queued for the chat's
-next launch or copied into the setup editor or another store.
+The menu's MCP servers… list is read-only; changes for new chats go through
+Advanced settings.
 The conditional native-input proposal is on
 [#15](https://github.com/erikfors/herdr-app/issues/15#issuecomment-7828718984);
 it has no maintainer approval yet and is separate from the shared validation freeze.
@@ -244,7 +256,7 @@ and exact prepared snapshot remain in RAM for that attempt's success operation.
 Recognized older draft records drop raw snapshots without treating them as proof.
 After a proof-losing reload, only adequate native correlation can confirm creation:
 both model and connection remembrance are skipped, staged preferences are not applied,
-and Chats shows a warning. Reload never reprepares or automatically retries a launch.
+and one short toast says so. Reload never reprepares or automatically retries a launch.
 Feature persistence and order validation belong to #33; no snapshot is manufactured.
 Unknown records are preserved and block new attempts rather than being overwritten.
 A temporary native name is correlation,

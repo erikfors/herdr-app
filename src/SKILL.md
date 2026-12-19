@@ -11,8 +11,13 @@ The sidebar's colored Tabs are local groups, not native tabs. Use Edit chat
 to move or rename a chat. Right-click a child count to reveal live descendants.
 Agents selects or launches a direct tab. A saved chat does not confirm a
 running agent. Start fresh and New chat open separate tabs, not resumed sessions.
-New chat opens title, model and reasoning setup. Advanced settings selects the
-agent/project, Autopilot and supported next-launch MCP intent.
+New chat opens a small setup window beside the chat list (title, model,
+reasoning). Advanced settings opens beside it for agent/project, Autopilot and
+supported next-launch MCP intent. Right-click a chat for Rename, Edit chat,
+New group, Mark unread, MCP servers (read-only On/Off), Stop, Force stop and
+Close; the last three confirm once and cover the chat's subagents. Mod commands
+`erik-conversations.new-chat`, `.advanced`, `.chat-menu`, `.close-chat`,
+`.stop-chat`, `.force-stop-chat` and `.mcp` act on the selected chat.
 It captures source context and keeps native inherited
 folder fallback; changed/ambiguous inheritance requires reopening New chat.
 Setup is title-first with read-only agent/project and no working-folder
