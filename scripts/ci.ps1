@@ -23,6 +23,7 @@ foreach ($name in (& git rev-parse --local-env-vars)) { Remove-Item "env:$name" 
 
 function Fail($message) {
     Write-Host "ci: $message" -ForegroundColor Red
+    if ($script:scratch) { Remove-Item -Recurse -Force $script:scratch -ErrorAction SilentlyContinue }
     exit 1
 }
 
@@ -49,6 +50,10 @@ Get-ChildItem $logs -Filter '*.log' | Remove-Item -Force
 # which may itself be a deep scratch folder.
 $tempRoot = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Temp' } else { [IO.Path]::GetTempPath() }
 $scratch = Join-Path $tempRoot "hci\$PID"
+# Folders a killed run left behind.
+Get-ChildItem (Join-Path $tempRoot 'hci') -Directory -ErrorAction SilentlyContinue |
+    Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-1) } |
+    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $scratch | Out-Null
 $gitConfigs = [int]$env:GIT_CONFIG_COUNT
 Set-Item "env:GIT_CONFIG_KEY_$gitConfigs" 'core.longpaths'
@@ -118,7 +123,7 @@ $afterwards = @(
     foreach ($test in $tests) {
         if ($alone[$test.Name]) {
             @{ Name = "$($test.Name -replace ' \(unit\)', '') timing"; File = $test.Exe; Dir = $test.Dir
-               Args = @($alone[$test.Name]) + @('--exact', '--test-threads=1') }
+               Args = @($alone[$test.Name]) + @('--exact', '--test-threads=1'); Expected = @($alone[$test.Name]).Count }
         }
     }
 )
@@ -142,23 +147,29 @@ function Start-Groups($groups) {
     }
 }
 
+# Each phase gets the whole limit: a slow parallel phase must not starve
+# the groups that run alone after it.
 function Wait-Groups($runs) {
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     foreach ($run in $runs) {
         $left = [math]::Max(0, ($deadline - (Get-Date)).TotalMilliseconds)
         if (-not $run.Process.WaitForExit([int]$left)) {
+            # taskkill complains on stderr if the process exits meanwhile.
+            $ErrorActionPreference = 'Continue'
             & taskkill.exe /T /F /PID $run.Process.Id 2>&1 | Out-Null
+            $ErrorActionPreference = 'Stop'
             $run.Result = "stuck, stopped after ${TimeoutSeconds}s"
         }
     }
 }
 
-$deadline = (Get-Date).AddSeconds($TimeoutSeconds)
 Write-Host "ci: running $($groups.Count) groups in parallel, then $($afterwards.Count) alone"
 $running = @(Start-Groups $groups)
 Wait-Groups $running
 foreach ($group in $afterwards) {
     $run = @(Start-Groups @($group))
     Wait-Groups $run
+    $run[0] | Add-Member Expected $group.Expected
     $running += $run
 }
 
@@ -171,18 +182,23 @@ foreach ($run in $running) {
     Remove-Item "$($run.Log).err" -ErrorAction SilentlyContinue
     $text = Get-Content $run.Log -Raw
     $counts = ''
+    $sum = 0, 0, 0
     $rust = [regex]::Matches($text, 'test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored')
     if ($rust.Count) {
         $sum = 0, 0, 0
         foreach ($m in $rust) { for ($i = 0; $i -lt 3; $i++) { $sum[$i] += [int]$m.Groups[$i + 1].Value } }
         $counts = "$($sum[0]) passed, $($sum[1]) failed, $($sum[2]) ignored"
     } else {
-        $pass = [regex]::Matches($text, '(?m)^\s*(\d+) pass$') | ForEach-Object { [int]$_.Groups[1].Value } | Measure-Object -Sum
-        $fail = [regex]::Matches($text, '(?m)^\s*(\d+) fail$') | ForEach-Object { [int]$_.Groups[1].Value } | Measure-Object -Sum
-        $skip = [regex]::Matches($text, '(?m)^\s*(\d+) skip$') | ForEach-Object { [int]$_.Groups[1].Value } | Measure-Object -Sum
+        $pass = [regex]::Matches($text, '(?m)^\s*(\d+) pass\r?$') | ForEach-Object { [int]$_.Groups[1].Value } | Measure-Object -Sum
+        $fail = [regex]::Matches($text, '(?m)^\s*(\d+) fail\r?$') | ForEach-Object { [int]$_.Groups[1].Value } | Measure-Object -Sum
+        $skip = [regex]::Matches($text, '(?m)^\s*(\d+) skip\r?$') | ForEach-Object { [int]$_.Groups[1].Value } | Measure-Object -Sum
         if ($pass.Count) { $counts = "$($pass.Sum) passed, $($fail.Sum) failed, $($skip.Sum) skipped" }
     }
     if (-not $run.Result) { $run.Result = if ($run.Process.ExitCode -eq 0) { 'ok' } else { "failed (exit $($run.Process.ExitCode))" } }
+    # A renamed test would otherwise drop out of the alone phase unnoticed.
+    if ($run.Result -eq 'ok' -and $run.PSObject.Properties['Expected'] -and $sum[0] -ne $run.Expected) {
+        $run.Result = "ran $($sum[0]) of $($run.Expected)"
+    }
     if ($run.Result -ne 'ok') { $failed++ }
     $color = if ($run.Result -eq 'ok') { 'Green' } else { 'Red' }
     Write-Host ("  {0,-30} {1,-26} {2,6:n0}s  {3}" -f $run.Name, $run.Result, $run.Seconds, $counts) -ForegroundColor $color
@@ -193,6 +209,6 @@ $total = ((Get-Date) - $started).TotalSeconds
 Write-Host ("ci: {0} on {1}{2}, build {3:n0}s, total {4:n0}s, logs in target\ci" -f `
     $(if ($failed) { "$failed of $($running.Count) groups failed" } else { "all $($running.Count) groups passed" }),
     $commit, $(if ($dirty) { ' with uncommitted changes' } else { '' }), $buildSeconds, $total)
-if ($failed) { exit 1 }
 Remove-Item -Recurse -Force $scratch -ErrorAction SilentlyContinue
+if ($failed) { exit 1 }
 exit 0

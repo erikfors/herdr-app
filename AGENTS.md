@@ -64,7 +64,8 @@ Windows; it adds Git's `sh` to PATH itself and fails if a tool is missing
 rather than skipping tests. A test that measures real time goes in `$alone`
 in `scripts/ci.ps1`. `tests/shot_pixels.rs` opens a real window, so it never
 runs there.
-`just hooks` makes every `git push` from the clone run `just test` first.
+`just hooks` makes every `git push` from the clone run `just test` first; it
+refuses uncommitted changes or pushing a commit that isn't checked out.
 A failure is a bug to fix or track, never a baseline.
 `just install` builds and installs the desktop app into
 `%LOCALAPPDATA%\Programs\herdr-app` and the Start menu; quit and reopen
