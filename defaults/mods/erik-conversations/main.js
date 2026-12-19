@@ -736,6 +736,8 @@ export default class Conversations extends View {
     for (const g of wrappers) {
       const tabs = g.id === "base" ? g.members.map(id => space.tabs.find(tab => tab.id === id)).filter(Boolean)
         : space.tabs.filter(tab => g.members.includes(tab.id));
+      // Base's Terminal is not a chat: it is never counted or shown in the folded stack.
+      const chats = tabs.filter(tab => tab !== terminal);
       const edge = palette[g.tint], tint = mix(t.background, edge, 0.21);
       const target = this.dnd.over("group", g.id);
       const over = e => ({ kind: "group", id: g.id, zone: this.dnd.current?.kind === "group" ? zone(e, false) : "onto" });
@@ -750,16 +752,16 @@ export default class Conversations extends View {
         .when(!g.foldKey, el => this.dnd.source(el, "group", g.id, over))
         .child(button(`fold-${g.id}`, g.folded ? ">" : "v", fold)
           .flex_1().min_w(0).text_color(mix(t.foreground, edge, 0.54)).child(div().flex_1().truncate().font_semibold().child(g.name))
-          .when(tabs.length > 0, el => el.child(div().px(6).rounded(5).text_size(12).bg(mix(tint, "#000000", 0.2))
-            .child(String(tabs.length)))))
+          .when(chats.length > 0, el => el.child(div().px(6).rounded(5).text_size(12).bg(mix(tint, "#000000", 0.2))
+            .child(String(chats.length)))))
         .when(!g.foldKey, el => el.child(button(`rename-${g.id}`, "Edit", () => dialog(space, { group: g.id, name: g.name })))));
       if (g.folded) {
         // Folded: one line with the lead chat and the Tab's counts; a press unfolds it.
-        const focus = tabs.find(tab => tab.active) ?? tabs[0];
-        wrapper.child(h_flex().id(`stack-${g.id}`).w_full().px(11).pt(7).pb(9).gap(8).items_center().cursor_pointer()
+        const focus = chats.find(tab => tab.active) ?? chats[0];
+        if (focus || g.id !== "base") wrapper.child(h_flex().id(`stack-${g.id}`).w_full().px(11).pt(7).pb(9).gap(8).items_center().cursor_pointer()
           .text_size(12).text_color(mix(t.foreground, t.background, 0.15)).on_click(fold)
           .child(div().flex_1().min_w(0).truncate().child(focus ? chatDisplayTitle(space, focus) : "Empty Tab"))
-          .child(attention(space, tabs, connection, report).flex_none().flex_nowrap()));
+          .child(attention(space, chats, connection, report).flex_none().flex_nowrap()));
         // Two thinner edges peek out below, like chats stacked under it.
         list.child(v_flex().flex_none().child(wrapper)
           .child(div().mx(5).mt(2).h(2).rounded(2).bg(mix(t.background, edge, 0.72)))

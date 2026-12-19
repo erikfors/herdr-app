@@ -1053,10 +1053,13 @@ test("production startup connects New chat setup and Terminal preserves the sour
   assert.ok(f.writes > 0, "native verification permits confirmed Terminal remembrance");
   assert.equal(await verifier(f.prepared[0].snapshot, { source: "native-reconciliation",
     status: "created", attemptId: f.prepared[0].snapshot.attemptId, machine: null, workspace: "s", tabId: "other" }), false);
-  assert.equal(calls.filter(call => Array.isArray(call) && call[0] === "tab.rename").length, 0);
+  const renames = calls.filter(call => Array.isArray(call) && call[0] === "tab.rename");
+  assert.ok(renames.length > 0 && renames.every(([, args]) => args.id === "terminal" && args.name === ""),
+    "once settled, the placeholder gives way to the chat's (empty) title");
   space.tabs[0].name = "Manual name";
+  const before = calls.length;
   await ui.settle();
-  assert.ok(!calls.some(call => Array.isArray(call) && call[0] === "tab.rename"));
+  assert.ok(!calls.slice(before).some(call => Array.isArray(call) && call[0] === "tab.rename"), "a manual name is kept");
 });
 
 test("production setup cancellation starts nothing and discovery failure stays actionable", async () => {
@@ -2708,6 +2711,72 @@ test("a folded Tab is a stack: its lead chat and counts, and a press unfolds it"
   ui.click("stack-0");
   assert.equal(store.get("erik-conversations.v1.s")[0].folded, false);
   assert.ok(mount(null, [space], calls, store).has("chat-a"));
+});
+
+test("a folded Base never shows its Terminal: it leads with an agent chat and counts only agents", () => {
+  const calls = [], store = new Map();
+  const space = { id: "s", machine: null, active: true,
+    tabs: [{ id: "term", name: "Terminal", named: true }, { id: "c", name: "Direct", named: true }] };
+  store.set(`erik-conversations.workspace-terminal.${JSON.stringify([null, "s"])}`, { tab: "term" });
+  store.set("erik-conversations.fold.s.terminal", true);
+  store.set('erik-conversations.direct.["s","copilot"]', { id: "c" });
+  const ui = mount(null, [space], calls, store);
+  assert.ok(!ui.text.some(t => /Terminal/.test(t)), ui.text.join("|"));
+  assert.ok(ui.text.includes("1") && !ui.text.includes("2"), "the pill counts the agent only");
+  space.tabs.pop(); store.delete('erik-conversations.direct.["s","copilot"]');
+  const empty = mount(null, [space], calls, store);
+  assert.ok(!empty.text.some(t => /Terminal|Empty/.test(t)) && !empty.has("stack-base"));
+});
+
+test("a workspace keeps one Terminal: it adopts a plain shell tab and closes idle duplicates", () => {
+  const calls = [], store = new Map();
+  const shell = tab => ({ pane: `p-${tab}`, tab, terminal: `t-${tab}`, program: { key: "shell" } });
+  const native = { id: "n", machine: null, active: true, tabs: [{ id: "first", named: false, name: "1" }] };
+  const old = { id: "o", machine: null, tabs: [{ id: "legacy", name: "Terminal", named: true }, { id: "chat", name: "Work", named: true }] };
+  const dup = { id: "d", machine: null, tabs: [{ id: "extra", name: "Terminal", named: true }, { id: "busy", name: "Terminal", named: true },
+    { id: "bound", name: "Terminal", named: true }] };
+  store.set(`erik-conversations.workspace-terminal.${JSON.stringify([null, "d"])}`, { tab: "bound" });
+  const host = { workspaceTerminals: true,
+    panes: () => [shell("first"), shell("legacy"), { pane: "w", tab: "chat", terminal: "w", program: { key: "copilot" } },
+      shell("extra"), { ...shell("busy"), program: { key: "nvim" } }, shell("bound")] };
+  mount(null, [native, old, dup], calls, store, host);
+  mount(null, [native, old, dup], calls, store, host);
+  assert.ok(!calls.some(c => c[0] === "tab.new"), "no second Terminal, so no stray Chat 1");
+  assert.deepEqual(store.get(`erik-conversations.workspace-terminal.${JSON.stringify([null, "n"])}`), { tab: "first" });
+  assert.deepEqual(store.get(`erik-conversations.workspace-terminal.${JSON.stringify([null, "o"])}`), { tab: "legacy" });
+  assert.deepEqual([...new Set(calls.filter(c => c[0] === "tab.close").map(c => JSON.stringify(c)))],
+    [JSON.stringify(["tab.close", { id: "extra", confirmed: true }])], "only the idle duplicate closes");
+});
+
+test("a native workspace's first tab waits for its shell before a Terminal is opened beside it", () => {
+  const calls = [], store = new Map();
+  const space = { id: "n", machine: null, active: true, tabs: [{ id: "first", named: false, name: "1" }] };
+  let panes = [];
+  const host = { workspaceTerminals: true, panes: () => panes };
+  mount(null, [space], calls, store, host);
+  assert.deepEqual(calls, []);
+  panes = [{ pane: "p", tab: "first", terminal: "t", program: { key: "shell" } }];
+  mount(null, [space], calls, store, host);
+  assert.deepEqual(calls, [["tab.rename", { id: "first", name: "Terminal" }]]);
+});
+
+test("a chat placeholder name is replaced by its title once its launch settles", () => {
+  const calls = [], store = new Map();
+  const space = { id: "s", machine: null, active: true, tabs: [
+    { id: "a", name: "Chat pending one", named: true }, { id: "b", name: "Chat pending two", named: true },
+    { id: "c", name: "Chat pending three", named: true }] };
+  const name = (tab, token, title) => store.set(`erik-conversations.chat-name.v1.${JSON.stringify([null, "s", tab])}`, { schemaVersion: 1, token, title });
+  name("a", "Chat pending one", "Some nice to haves");
+  name("b", "Chat pending two", "");
+  name("c", "Chat pending three", "Still starting");
+  store.set(`erik-conversations.chat-launch.v1.${JSON.stringify([null, "s"])}`, { schemaVersion: 1, status: "created",
+    token: "Chat pending three", title: "Still starting", before: [], requiresProof: false, tab: "c", canonical: true });
+  const host = { launchProfiles: profileFixture() };
+  mount(null, [space], calls, store, host);
+  mount(null, [space], calls, store, host);
+  const renames = [...new Set(calls.filter(c => c[0] === "tab.rename").map(c => JSON.stringify(c)))].map(c => JSON.parse(c));
+  assert.deepEqual(renames.filter(c => c[1].id !== "c"),
+    [["tab.rename", { id: "a", name: "Some nice to haves" }], ["tab.rename", { id: "b", name: "" }]]);
 });
 
 test("a chat marked unread is washed the same blue as a finished one", () => {

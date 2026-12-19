@@ -359,7 +359,12 @@ header to join it, or onto empty list space to take it out of its tab. Drag a ta
 header onto another to reorder tabs. While you drag, the item's name follows the
 pointer. Agents in Base keep the window's tab order, so dragging one beside another
 moves it. A folded tab is a stack: the lead chat and its counts on one line (press
-it to unfold) with two edges peeking below. Use **Menu** for native commands; Ctrl+Shift+B
+it to unfold) with two edges peeking below. Base's Terminal is never counted or shown
+in its stack; a folded Base with no agents is just its header. Each workspace keeps
+one Terminal: a workspace made with Ctrl+Shift+N adopts its first shell tab instead
+of opening another, an older unbound "Terminal" is adopted, and idle spare "Terminal"
+tabs close. Once a chat has started, its tab takes the chat's title in place of its
+"Chat pending" placeholder, so every view shows a real name. Use **Menu** for native commands; Ctrl+Shift+B
 toggles Chats. Drag the divider after opening **Documents**.
 
 The bottom strip belongs to the native terminal. The CLI positions its
