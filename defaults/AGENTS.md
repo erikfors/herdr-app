@@ -192,7 +192,10 @@ on the rail to reorder them within their machine. Drag a chat above or below ano
 (beside a chat in a tab joins that tab), onto a loose chat to name a new tab of both, onto a
 tab header to join it, or onto empty list space to take it out of its tab; drag tab headers to reorder
 tabs. The dragged item's name follows the pointer. Agents in Base follow the window's tab order. A
-folded tab shows its lead chat and counts on one line (press it to unfold).
+folded tab shows its lead chat and counts on one line (press it to unfold); a folded
+Base never shows or counts its Terminal. Each workspace keeps one Terminal (an
+existing plain shell tab is adopted; idle spare "Terminal" tabs close), and a started
+chat's tab takes its title in place of the "Chat pending" placeholder.
 These tabs only store chat IDs, names and folds on this screen; they never merge histories.
 Create workspace takes a name and optional local folder; blank creates an
 unassigned root with a home-directory shell. Right-click a workspace without

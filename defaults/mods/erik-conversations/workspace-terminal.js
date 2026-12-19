@@ -1,4 +1,4 @@
-import { shared, setShared, run, spaces } from "herdr";
+import { shared, setShared, run, spaces, panes, agents } from "herdr";
 import { spaceScope, machineReady } from "./shared-state.js";
 
 // Every workspace keeps one Terminal tab, shown above its chats and never counted as one.
@@ -33,13 +33,35 @@ export function bindWorkspaceTerminal(space, tab) {
   run("tab.rename", { id: tab.id, name: "Terminal" });
 }
 
+// A tab running nothing but its shell: safe to adopt as the Terminal, or to close as a spare one.
+function plainShell(tab) {
+  const own = panes().filter(p => p.tab === tab.id);
+  return own.length === 1 && own[0].program?.key === "shell" && !agents().some(a => a.tab === tab.id);
+}
+
 // Opens the Terminal tab when it is missing (new, or its shell exited). tab.new returns no ID,
 // so a unique temporary name binds it on a later render. After a few silent attempts it pauses
-// for a minute before trying again.
+// for a minute before trying again. A workspace made elsewhere (Ctrl+Shift+N) already has a
+// plain shell tab, and older workspaces may have an unbound "Terminal": those are adopted.
 export function ensureWorkspaceTerminal(space) {
-  if (!space || workspaceTerminal(space)) return;
-  if (!machineReady(space)) return;
+  if (!space || !machineReady(space)) return;
+  const bound = workspaceTerminal(space);
+  if (bound) {
+    // An idle spare "Terminal" left by an older version would show as a chat.
+    for (const tab of space.tabs)
+      if (tab !== bound && tab.named && tab.name === "Terminal" && plainShell(tab))
+        run("tab.close", { id: tab.id, confirmed: true });
+    return;
+  }
   const pending = record(space).pending;
+  if (!pending) {
+    const only = space.tabs.length === 1 && !space.tabs[0].named ? space.tabs[0] : null;
+    const adopt = space.tabs.find(tab => tab.named && tab.name === "Terminal" && plainShell(tab)) ??
+      (only && plainShell(only) ? only : null);
+    if (adopt) return bindWorkspaceTerminal(space, adopt);
+    // A brand-new workspace's first tab reports its shell a moment later.
+    if (only && !panes().some(p => p.tab === only.id)) return;
+  }
   if (pending && typeof pending.token === "string") {
     const tab = space.tabs.find(t => t.named && t.name === pending.token);
     if (tab) return bindWorkspaceTerminal(space, tab);

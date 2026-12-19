@@ -128,13 +128,27 @@ export function chatLaunchTitle(space, tab) {
   return null;
 }
 
+// A started chat's tab keeps its "Chat pending" placeholder only while the launch is in flight;
+// after that it takes the chat's title (or none), so every view of the tab shows a real name.
+function settleChatNames(space, context, launch) {
+  for (const tab of space.tabs) {
+    if (!tab.named || !tab.name.startsWith("Chat pending ")) continue;
+    if (launch?.tab === tab.id && ["pending", "created"].includes(launch.status)) continue;
+    const name = shared(nameKey(context, tab.id));
+    if (name?.schemaVersion === 1 && name.token === tab.name && typeof name.title === "string")
+      run("tab.rename", { id: tab.id, name: name.title });
+  }
+}
+
 export function reconcileChatLaunches(cx) {
   if (!profileAdapter && !launchProofs.size) return;
   for (const space of spaces()) {
     const context = { machine: space.machine ?? null, workspaceId: space.id };
     if (!ready(context)) continue;
     let launch;
-    try { launch = pendingLaunch(context); } catch { continue; }
+    try { launch = pendingLaunch(context); } catch { launch = undefined; }
+    settleChatNames(space, context, launch);
+    if (launch === undefined) continue;
     if (!launch || !["pending", "created"].includes(launch.status)) continue;
     if (launch.status === "pending") {
       const matches = space.tabs.filter(t => !launch.before.includes(t.id) && t.named && t.name === launch.token);
