@@ -33,7 +33,7 @@ ledger. Proof-losing reloads may confirm native creation, but warn that both
 remembrance categories were skipped and staged preferences were not applied;
 they never reprepare or redispatch.
 Use `space.select` and `tab.select` to show existing sessions; `layout.switch`
-with `name` set to `main` restores the stock view.
+with `name` set to `erik-conversations` restores the stock view.
 
 ## Inspect before acting
 
@@ -48,13 +48,6 @@ prints the built-in command list even without an open window. Do not launch bare
 `herdr-app` to inspect it: that opens or raises the window. Do not stop,
 signal or restart the person's app or core. A window closing does not kill
 its terminals.
-
-`app.check_updates` checks for newer releases on demand, even when automatic
-checks are off. When Settings → Updates finds a version available, use
-`app.download_update` to stage it and `app.update` to restart into it.
-Package-managed cores are checked but updated through their package manager.
-Dismiss a core update error with its × or `overlay.close {id:"core-update-error"}`;
-it stays dismissed until the error changes or the update recovers.
 
 ## Show something when asked
 
@@ -133,8 +126,7 @@ the program's current keyboard mode and the same connection as typing.
 
 `terminal.select_all {terminal?}` selects a terminal's whole screen and scrollback,
 ready for `terminal.copy`. Without a target it follows keyboard focus. In vim and
-other alternate-screen apps, it selects only that screen. Cmd+A runs it on macOS;
-Linux and Windows have no default, so Ctrl+A stays with the shell.
+other alternate-screen apps, it selects only that screen. It has no default key, so Ctrl+A stays with the shell.
 
 `terminal.select {terminal?, at?: {row, col} | "cursor", to?: {row, col}, mode?: "cell" | "word" | "line"}`
 replaces the selection, at the program cursor by default. Cells are zero-based and rows
@@ -172,8 +164,7 @@ then the current environment stays active. If the selected distribution lacks
 herdr-core, Setup offers to install it there. Herdr keeps WSL running after
 closing the window. Switching environments lets the old distro stop.
 `app.restart` saves layout
-documents before relaunching and keeps terminals running; `app.update` requires
-a downloaded update. Local folders, shells, and commands use that distribution,
+documents before relaunching and keeps terminals running. Local folders, shells, and commands use that distribution,
 while the app home stays on Windows.
 
 A terminal started with hc opts into the window with `herdr.space=<id>`.
@@ -210,12 +201,6 @@ those files or the generated guide. The app rewrites them on start.
   that same color to round each pane. The focus line and program fill follow
   the curve. A lone pane still rounds when its frame is hidden.
   An enclosing container cover takes precedence.
-- Herdr (`main`) offers Pane gaps, Sidebar button, Space marks and Helpers
-  in Settings > Look.
-  Pane gaps can be off or 4, 8 or 12 pixels. The sidebar button can fold
-  the sidebar to a narrow rail or hide it. Space marks use colors or letters.
-  Helpers start shown or folded in the agents list, and Herdr remembers your
-  own folds.
 - A layout can declare switches and short choices with root `options`.
   Settings > Look shows them for the active layout. Choices live in
   `settings.json` under `layouts.<layout name>`. Mods read the resolved
@@ -233,7 +218,7 @@ those files or the generated guide. The app rewrites them on start.
   space's machine. Read on dialog open; existing checkouts stay put. No clones
   needed, and the app does not read the TUI's config.toml.
 - Mods live in `mods/<name>/` with `main.js` for a view or `link.js` for
-  Ctrl/Cmd-clicked terminal links. They are trusted JavaScript with command
+  Ctrl-clicked terminal links. They are trusted JavaScript with command
   and network access. `mod.json` declares link rules. A personal layout's
   root `link_handlers` array selects the mods and their order. An optional
   `palette` list in `mod.json` adds named actions to the command palette.
@@ -293,10 +278,6 @@ capture or permissions. It needs a running window that has drawn a frame;
 
 ## Problems and safety
 
-If Herdr misbehaves, `herdr-app feedback "<what happened>"` drafts a report.
-The person reviews and sends it; it does not silently send feedback.
-
 Never experiment with pointer/key automation on the person's real display.
-When developing the app on Linux, its `scripts/sandbox` provides an isolated
-home, core and display: `up`, `do`, `status`, `shot`, then `down` when done.
+Test with an isolated app home (`HERDR_APP_HOME`) and core session.
 Never stop a server or session you didn't start.

@@ -16,5 +16,4 @@ $env:HC_SESSION = $Session
 foreach ($name in @('HC_SOCKET', 'HC_TERMINAL_ID', 'HC_TERMINAL_SOCKET', 'HC_SCOPE')) {
     Remove-Item "Env:$name" -ErrorAction SilentlyContinue
 }
-$env:HERDR_APP_NO_UPDATE = '1'
 Start-Process -FilePath (Join-Path $PSScriptRoot 'herdr-app.exe') -WorkingDirectory $env:USERPROFILE

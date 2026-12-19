@@ -164,11 +164,5 @@ mod tests {
         // Reject only the transfer: local and same-machine remote folder paths still paste.
         assert!(quote_paths(vec![root.0.to_string_lossy().into_owned()], "t1", cfg!(windows)).is_ok());
         assert!(quote_paths(vec!["/remote/a folder".into()], "remote/t1", true).is_ok());
-        #[cfg(unix)]
-        {
-            let link = root.0.join("folder-link");
-            std::os::unix::fs::symlink(&root.0, &link).unwrap();
-            assert_eq!(upload_refusal(&link), Some(error));
-        }
     }
 }

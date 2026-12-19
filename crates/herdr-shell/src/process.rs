@@ -192,14 +192,6 @@ fn resolve_executable(command: &str, path: Option<&OsStr>) -> Result<PathBuf, St
     ))
 }
 
-#[cfg(unix)]
-fn executable_file(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt as _;
-    path.metadata()
-        .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
-}
-
-#[cfg(not(unix))]
 fn executable_file(path: &Path) -> bool {
     path.is_file()
 }
@@ -250,12 +242,6 @@ fn receive_stream(
     Ok(())
 }
 
-#[cfg(unix)]
-fn configure_process_tree(command: &mut Command) {
-    use std::os::unix::process::CommandExt as _;
-    command.process_group(0);
-}
-
 #[cfg(windows)]
 fn configure_process_tree(command: &mut Command) {
     use std::os::windows::process::CommandExt as _;
@@ -265,32 +251,6 @@ fn configure_process_tree(command: &mut Command) {
     // the primary thread suspended so the process cannot create a descendant
     // in the interval between `spawn` and `AssignProcessToJobObject`.
     command.creation_flags(CREATE_SUSPENDED.0);
-}
-
-#[cfg(not(any(unix, windows)))]
-fn configure_process_tree(_: &mut Command) {}
-
-#[cfg(unix)]
-struct ProcessTree;
-
-#[cfg(unix)]
-impl ProcessTree {
-    fn new() -> Result<Self, String> {
-        Ok(Self)
-    }
-
-    fn attach(&mut self, _: &std::process::Child) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn terminate(&mut self, child: &mut std::process::Child) {
-        // The child is the leader of the process group configured above. A
-        // negative pid targets the whole group, including descendants that
-        // inherited stdout/stderr and would otherwise keep the readers alive.
-        unsafe {
-            libc::kill(-(child.id() as i32), libc::SIGKILL);
-        }
-    }
 }
 
 #[cfg(windows)]
@@ -413,22 +373,6 @@ impl Drop for ProcessTree {
     }
 }
 
-#[cfg(not(any(unix, windows)))]
-struct ProcessTree;
-
-#[cfg(not(any(unix, windows)))]
-impl ProcessTree {
-    fn new() -> Result<Self, String> {
-        Ok(Self)
-    }
-
-    fn attach(&mut self, _: &std::process::Child) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn terminate(&mut self, _: &mut std::process::Child) {}
-}
-
 fn kill_process_tree(tree: &mut ProcessTree, child: &mut std::process::Child) {
     tree.terminate(child);
     let _ = child.kill();
@@ -438,132 +382,6 @@ fn kill_process_tree(tree: &mut ProcessTree, child: &mut std::process::Child) {
 mod tests {
     use super::*;
     use std::time::Duration;
-
-    #[cfg(unix)]
-    use std::ffi::OsStr;
-
-    #[cfg(unix)]
-    #[test]
-    fn resolves_a_bare_command_from_the_host_path_before_clearing_the_environment() {
-        let directory =
-            std::env::temp_dir().join(format!("gpui-shell-command-path-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).expect("test directory");
-        let executable = directory.join("outside-default-path");
-        std::fs::write(&executable, "#!/bin/sh\nprintf resolved").expect("test executable");
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700))
-            .expect("executable permissions");
-
-        assert_eq!(
-            resolve_executable("outside-default-path", Some(directory.as_os_str()))
-                .expect("command on PATH"),
-            executable
-        );
-        assert!(resolve_executable("missing", Some(OsStr::new("/not/here"))).is_err());
-
-        let _ = std::fs::remove_dir_all(directory);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn captures_a_successful_command() {
-        let result = run_bounded(
-            "/bin/sh",
-            &["-c".into(), "printf out; printf err >&2".into()],
-            Limits::for_test(Duration::from_secs(2), 1024),
-            Cancellation::new(),
-        )
-        .expect("command");
-        assert_eq!(result.code, 0);
-        assert_eq!(result.stdout, "out");
-        assert_eq!(result.stderr, "err");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn child_does_not_inherit_the_host_environment() {
-        let result = run_bounded(
-            "/usr/bin/env",
-            &[],
-            Limits::for_test(Duration::from_secs(2), 1024),
-            Cancellation::new(),
-        )
-        .expect("environment probe");
-
-        assert_eq!(result.stdout, "");
-        assert_eq!(result.stderr, "");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn kills_a_command_that_times_out() {
-        let error = run_bounded(
-            "/bin/sh",
-            &["-c".into(), "sleep 5".into()],
-            Limits::for_test(Duration::from_millis(30), 1024),
-            Cancellation::new(),
-        )
-        .expect_err("timeout");
-        assert!(error.contains("timed out"), "{error}");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_descendant_inheriting_the_pipes_cannot_extend_the_timeout() {
-        let started = Instant::now();
-        let error = run_bounded(
-            "/bin/sh",
-            &["-c".into(), "(sleep 5) & exit 0".into()],
-            Limits::for_test(Duration::from_millis(50), 1024),
-            Cancellation::new(),
-        )
-        .expect_err("the inherited pipes must remain under the deadline");
-        assert!(error.contains("timed out"), "{error}");
-        assert!(started.elapsed() < Duration::from_secs(1));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn kills_a_command_whose_stdout_exceeds_the_limit() {
-        let error = run_bounded(
-            "/bin/sh",
-            &["-c".into(), "yes x | head -c 4096".into()],
-            Limits::for_test(Duration::from_secs(2), 128),
-            Cancellation::new(),
-        )
-        .expect_err("limit");
-        assert!(error.contains("stdout exceeded"), "{error}");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn kills_a_command_whose_stderr_exceeds_the_limit() {
-        let error = run_bounded(
-            "/bin/sh",
-            &["-c".into(), "yes x | head -c 4096 >&2".into()],
-            Limits::for_test(Duration::from_secs(2), 128),
-            Cancellation::new(),
-        )
-        .expect_err("limit");
-        assert!(error.contains("stderr exceeded"), "{error}");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn cancellation_kills_and_reaps_the_command() {
-        let cancellation = Cancellation::new();
-        cancellation.cancel();
-        let started = std::time::Instant::now();
-        let error = run_bounded(
-            "/bin/sh",
-            &["-c".into(), "sleep 5".into()],
-            Limits::for_test(Duration::from_secs(2), 1024),
-            cancellation,
-        )
-        .expect_err("cancelled");
-        assert!(error.contains("cancelled"), "{error}");
-        assert!(started.elapsed() < Duration::from_secs(1));
-    }
 
     #[cfg(windows)]
     #[test]

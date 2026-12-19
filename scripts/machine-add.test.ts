@@ -72,11 +72,14 @@ for (const message of ["Enter password", "Enter passphrase", "new host key", "Pe
   });
 }
 
+// These run a real POSIX sh (Git for Windows puts one on PATH in CI).
+const hasSh = Bun.which("sh") !== null;
+
 for (const [target, quoted] of [
   ["ssh://user@[::1]:2222", "'ssh://user@[::1]:2222'"],
   ["host';echo $HOME", "'host'\\'';echo $HOME'"],
 ]) {
-  test(`instructions quote ${target} as one shell argument`, async () => {
+  test.skipIf(!hasSh)(`instructions quote ${target} as one shell argument`, async () => {
     const s = setup({ code: 1, stdout: JSON.stringify({ error: { kind: "host_key" } }) });
     await s.add(target);
     expect(s.view.state[target]).toContain(`\`hc machine add ${quoted}\``);
@@ -155,11 +158,11 @@ async function hostsUnder(prefix: string) {
   }
 }
 
-test("every file a wildcard Include matches is listed", async () => {
+test.skipIf(!hasSh)("every file a wildcard Include matches is listed", async () => {
   expect(await hostsUnder("herdr-ssh-")).toEqual([["work", "10.0.0.1"], ["lab", null], ["direct", null]]);
 });
 
-test("a wildcard Include is listed under a home with a space", async () => {
+test.skipIf(!hasSh)("a wildcard Include is listed under a home with a space", async () => {
   expect(await hostsUnder("herdr ssh ")).toEqual([["work", "10.0.0.1"], ["lab", null], ["direct", null]]);
 });
 

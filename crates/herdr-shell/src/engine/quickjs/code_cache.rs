@@ -75,9 +75,6 @@ mod tests {
     }
     impl Tree {
         fn new() -> Self {
-            #[cfg(target_os = "linux")]
-            let scratch = std::path::PathBuf::from("/var/tmp");
-            #[cfg(not(target_os = "linux"))]
             let scratch = std::env::temp_dir();
             let directory = tempfile::Builder::new()
                 .prefix("shell-code-cache-")
@@ -209,24 +206,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn denied_source_is_cached_and_permission_changes_invalidate() {
-        use std::os::unix::fs::PermissionsExt;
-        let runtime = ShellRuntime::new_isolated().unwrap();
-        let tree = Tree::new();
-        tree.write("main.js", "import './part.js'; export default class { static value = 'ok'; }");
-        tree.write("part.js", "// valid source");
-        let path = tree.path.join("part.js");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0)).unwrap();
-        for _ in 0..20 {
-            assert!(runtime.load_app(&tree.path, "main.js").is_err());
-        }
-        assert_eq!(runtime.app_modules.next_generation.get(), 1);
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        assert_eq!(value(&runtime, &tree), "ok");
-    }
-
     #[test]
     fn source_io_caches_only_known_deterministic_kinds() {
         use std::io::{Error, ErrorKind};
@@ -236,11 +215,6 @@ mod tests {
         for kind in [ErrorKind::InvalidData, ErrorKind::PermissionDenied, ErrorKind::NotFound] {
             assert!(!transient_source_io(&Error::from(kind)), "{kind:?}");
         }
-        #[cfg(unix)]
-        for code in [libc::EMFILE, libc::ENFILE, libc::EIO] {
-            assert!(transient_source_io(&Error::from_raw_os_error(code)), "{code}");
-        }
-        #[cfg(windows)]
         for code in [32, 33] {
             assert!(transient_source_io(&Error::from_raw_os_error(code)));
         }
@@ -248,9 +222,7 @@ mod tests {
 
     #[test]
     fn source_io_failures_recover_without_source_or_revision_changes() {
-        let mut errors = vec![std::io::Error::from(std::io::ErrorKind::Other)];
-        #[cfg(unix)]
-        errors.extend([libc::EMFILE, libc::ENFILE, libc::EIO].map(std::io::Error::from_raw_os_error));
+        let errors = vec![std::io::Error::from(std::io::ErrorKind::Other)];
         for error in errors {
             let runtime = ShellRuntime::new_isolated().unwrap();
             runtime.set_source_revision_provider(|_| Some(0));

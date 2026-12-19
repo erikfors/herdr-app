@@ -525,21 +525,6 @@ Show the welcome again.
 
 No arguments.
 
-## `app.whats_new`
-
-Show what this release brought (it opens once by itself after an update).
-
-No arguments.
-
-## `app.feedback`
-
-Draft feedback for the person to review and send (from: person or agent).
-
-| Argument | Required |
-|---|---|
-| `message` | no |
-| `from` | no |
-
 ## `app.palette`
 
 Toggle the command palette: every command by name, with its key; calling again closes it.
@@ -548,39 +533,15 @@ No arguments.
 
 ## `app.settings`
 
-Open Settings. Sections are look, machines, alerts, updates, privacy, and keyboard (macOS only).
+Open Settings. Sections are look, machines and alerts.
 
 | Argument | Required |
 |---|---|
 | `section` | no |
 
-## `app.check_updates`
-
-Look for a newer Herdr and herdr-core now, even when automatic checks are off.
-
-No arguments.
-
-## `app.download_update`
-
-Download an available Herdr update and stage it for restart.
-
-No arguments.
-
 ## `app.test_notification`
 
-Send a test system notification now (macOS asks for permission the first time).
-
-No arguments.
-
-## `app.update_core`
-
-Update herdr-core to its latest release of this generation; terminals keep running.
-
-No arguments.
-
-## `app.reset`
-
-The escape hatch: set the shown layout and keys aside, back to the default screen.
+Send a test system notification now.
 
 No arguments.
 
@@ -610,45 +571,21 @@ Back to normal size.
 
 No arguments.
 
-## `app.update`
-
-Restart into the update Herdr downloaded (your terminals keep running).
-
-No arguments.
-
 ## `app.restart`
 
-Restart Herdr without requiring a downloaded update (your terminals keep running).
+Restart Herdr (your terminals keep running).
 
 No arguments.
 
 ## `app.quit`
 
-Quit (macOS).
-
-No arguments.
-
-## `app.hide`
-
-Hide the app (macOS).
-
-No arguments.
-
-## `app.hide_others`
-
-Hide other apps (macOS).
-
-No arguments.
-
-## `app.show_all`
-
-Show all apps (macOS).
+Quit.
 
 No arguments.
 
 ## `window.close`
 
-Close the window (on Linux, quits).
+Close the window.
 
 No arguments.
 

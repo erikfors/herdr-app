@@ -98,7 +98,7 @@ fn initial_pane_size(cx: &mut gpui::TestAppContext) {
             "header": {"height": 23, "content": {"mod": "size-probe"}}
         }}
     });
-    let main: serde_json::Value = serde_json::from_str(include_str!("../../defaults/layouts/main.json")).unwrap();
+    let shipped: serde_json::Value = serde_json::from_str(include_str!("../../defaults/layouts/erik-conversations.json")).unwrap();
     let (view, cx) = open_window(cx, "size-probe", "export default () => null;", plain.clone());
     for (label, layout, steps) in [
         ("lone", plain.clone(), vec![]),
@@ -111,9 +111,9 @@ fn initial_pane_size(cx: &mut gpui::TestAppContext) {
         ("thick-border", json!({"id": "context", "type": "block", "padding": [8, 10],
             "border": {"width": 20, "color": "border"}, "content": {"tab": "active"}}), vec![Row]),
         ("headers-padding", framed, vec![Row, Column]),
-        ("main-right", main.clone(), vec![Row]),
-        ("main-down", main.clone(), vec![Column]),
-        ("main-nested", main, vec![Row, Column, Row]),
+        ("shipped-right", shipped.clone(), vec![Row]),
+        ("shipped-down", shipped.clone(), vec![Column]),
+        ("shipped-nested", shipped, vec![Row, Column, Row]),
     ] {
         let mut root = crate::model::pane("a", "probe-a");
         let mut target = "a".to_owned();
@@ -171,7 +171,7 @@ fn hidden_tabs_follow_the_window() {
 fn hidden_tabs_follow(cx: &mut gpui::TestAppContext) {
     use gpui::{px, size};
     if !running_alone("hidden_tabs_follow") { return; }
-    let mut main: serde_json::Value = serde_json::from_str(include_str!("../../defaults/layouts/main.json")).unwrap();
+    let mut main: serde_json::Value = serde_json::from_str(include_str!("../../defaults/layouts/erik-conversations.json")).unwrap();
     main["options"] = serde_json::json!({"gap":{"kind":"switch","label":"Wide gap","default":false,
         "set":{"on":{"main":{"content":{"pane":{"gap":120}}}}}}});
     main["children"].as_array_mut().unwrap().push(serde_json::json!({

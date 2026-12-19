@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::task::Poll;
 use crate::links;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -696,11 +696,6 @@ impl TerminalView {
                         if let Some(text) = clipboard {
                             cx.write_to_clipboard(ClipboardItem::new_string(text));
                         }
-                        #[cfg(target_os = "linux")]
-                        if let Some(text) = primary {
-                            cx.write_to_primary(ClipboardItem::new_string(text));
-                        }
-                        #[cfg(not(target_os = "linux"))]
                         let _ = primary;
                         if let Some(ch) = g.channel {
                             g.core.credit(ch, bytes.len());
@@ -868,7 +863,7 @@ impl TerminalView {
 
     fn paste_paths(&self, paths: impl IntoIterator<Item = String>) {
         // Inside WSL the shell is a Unix one, whatever the window runs on.
-        let local_windows = cfg!(windows) && crate::wsl::active().is_none();
+        let local_windows = crate::wsl::active().is_none();
         match drag_paths::quote_paths(paths, &self.address, local_windows) {
             Ok(text) => {
                 let bytes = self.grid.borrow().vt.paste_bytes(&text);
@@ -897,7 +892,6 @@ impl TerminalView {
     /// gets each file copied there first (`hc put`), and its path there.
     fn dropped(&mut self, paths: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
         if !self.address.contains('/') {
-            let paths = stage_temporary_screenshot(&paths).unwrap_or(paths);
             if crate::wsl::active().is_none() {
                 return self.paste_paths(paths.iter().map(|p| p.to_string_lossy().into_owned()));
             }
@@ -1009,7 +1003,7 @@ impl TerminalView {
         if self.send_image(cx) {
             return;
         }
-        let text = if cfg!(windows) { cx.read_from_clipboard().and_then(|c| c.text()) } else { None };
+        let text = cx.read_from_clipboard().and_then(|c| c.text());
         let bytes = paste_image_fallback(&mut self.grid.borrow_mut().vt, text.as_deref());
         if let Some(bytes) = bytes {
             self.send(&bytes);
@@ -1028,24 +1022,15 @@ impl TerminalView {
         true
     }
 
-    /// Copies the selection to the clipboard (and the primary selection on Linux).
+    /// Copies the selection to the clipboard.
     /// Returns whether anything was copied. Does not clear the selection: mouse
     /// copy-on-select uses this and keeps the highlight.
     pub fn copy(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(text) = self.grid.borrow().vt.selection_text() else {
             return false;
         };
-        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-        #[cfg(target_os = "linux")]
-        cx.write_to_primary(ClipboardItem::new_string(text));
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
         true
-    }
-
-    fn copy_primary(&self, _cx: &mut Context<Self>) {
-        #[cfg(target_os = "linux")]
-        if let Some(text) = self.grid.borrow().vt.selection_text() {
-            _cx.write_to_primary(ClipboardItem::new_string(text));
-        }
     }
 
     pub fn selection(&self) -> Option<vt::SelectionPositions> {
@@ -1090,7 +1075,6 @@ impl TerminalView {
         drop(grid);
         self.selection_changed(cx);
         self.publish_scroll_if_changed(cx);
-        self.copy_primary(cx);
         cx.notify();
         Ok(())
     }
@@ -1098,7 +1082,6 @@ impl TerminalView {
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
         self.grid.borrow_mut().vt.select_all();
         self.selection_changed(cx);
-        self.copy_primary(cx);
         cx.notify();
     }
 
@@ -1595,13 +1578,9 @@ impl TerminalView {
         }
         drop(g);
         self.selection_changed(cx);
-        if matches!(step, Select::Release) {
-            if crate::settings::get().copy_on_select {
-                // Copy on select, as in Herdr.
-                self.copy(cx);
-            } else {
-                self.copy_primary(cx);
-            }
+        // Copy on select, as in Herdr.
+        if matches!(step, Select::Release) && crate::settings::get().copy_on_select {
+            self.copy(cx);
         }
         cx.notify();
     }
@@ -1726,60 +1705,6 @@ pub(crate) fn shown_title(title: &str) -> std::borrow::Cow<'_, str> {
 }
 
 
-/// A live macOS screenshot thumbnail, dropped before it saved.
-///
-/// macOS writes such an image into a private `NSIRD_*` directory under
-/// `TemporaryItems` and grants read access to it only to the app that received
-/// the drop, and only until the thumbnail saves.
-fn is_temporary_screenshot(path: &Path) -> bool {
-    if !path.is_absolute() {
-        return false;
-    }
-    path.ancestors().skip(1).any(|directory| {
-        directory
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.starts_with("NSIRD_"))
-            && directory
-                .parent()
-                .and_then(Path::file_name)
-                .is_some_and(|name| name == "TemporaryItems")
-    })
-}
-
-/// Whether these bytes are an image the pane can open.
-fn is_image_bytes(bytes: &[u8]) -> bool {
-    bytes.starts_with(b"\x89PNG\r\n\x1a\n") || bytes.starts_with(&[0xff, 0xd8, 0xff])
-}
-
-/// Copies a live screenshot thumbnail somewhere a pane can read, and pastes
-/// that path instead.
-///
-/// macOS gives read access to the thumbnail's temporary file only to the app
-/// that received the drop; a pane's processes are children of the Herdr
-/// daemon, not of this app, so they cannot open it, and the file is gone
-/// within seconds. This app can read it now, so it copies the bytes into the
-/// temp directory and the pane gets a path that stays readable.
-fn stage_temporary_screenshot(paths: &[PathBuf]) -> Option<Vec<PathBuf>> {
-    let [path] = paths else {
-        return None;
-    };
-    if !is_temporary_screenshot(path) {
-        return None;
-    }
-    let bytes = std::fs::read(path).ok()?;
-    if !is_image_bytes(&bytes) {
-        return None;
-    }
-    let directory = std::env::temp_dir().join("herdr-drops");
-    std::fs::create_dir_all(&directory).ok()?;
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
-    let name = path.file_name()?.to_str()?;
-    let staged = directory.join(format!("{stamp}-{name}"));
-    std::fs::write(&staged, &bytes).ok()?;
-    Some(vec![staged])
-}
-
 /// Files on the clipboard: their text is only the bare path, which an agent
 /// reads as words, not as an image to attach.
 fn copied_files(item: &ClipboardItem) -> Option<Vec<std::path::PathBuf>> {
@@ -1861,7 +1786,7 @@ fn mouse_mods(m: Modifiers) -> GhosttyMods {
 }
 
 fn link_mods(m: &Modifiers) -> bool {
-    let key = if cfg!(target_os = "macos") { m.platform && !m.control } else { m.control && !m.platform };
+    let key = m.control && !m.platform;
     key && !m.alt && !m.shift
 }
 
@@ -1871,14 +1796,6 @@ fn local(g: &Grid, p: Point<Pixels>) -> (f32, f32) {
 
 fn scroll_delta_steps(scrolled: &mut Point<f32>, delta: ScrollDelta, phase: TouchPhase, cell: Size<Pixels>, cols: u16, rows: u16, speed: f32) -> Point<i32> {
     let lines = match delta {
-        // As in Ghostty, a sideways notch moves one column; a vertical one, three lines.
-        ScrollDelta::Lines(p) if cfg!(target_os = "macos") => {
-            if speed == 1.0 {
-                return point(macos_wheel_steps(p.x) / 3, macos_wheel_steps(p.y));
-            }
-            let y = if p.y == 0.0 { 0.0 } else { p.y.signum() * p.y.abs().max(1.0) * 3.0 * speed };
-            return point(macos_wheel_steps(p.x) / 3, scroll_steps(&mut scrolled.y, phase, y, rows as f32));
-        },
         ScrollDelta::Lines(p) => p,
         ScrollDelta::Pixels(p) => point(p.x / cell.width, p.y / cell.height),
     };
@@ -1917,18 +1834,6 @@ fn scroll_steps(scrolled: &mut f32, phase: TouchPhase, lines: f32, rows: f32) ->
         }
         _ => 0,
     }
-}
-
-/// Lines for a macOS mouse wheel event, as Ghostty scrolls them. macOS reports
-/// wheel ticks, a slow notch as a fraction of one (often 0.1), so an event counts
-/// as at least one tick, times Ghostty's default wheel multiplier of 3, with the
-/// fraction dropped.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn macos_wheel_steps(ticks: f32) -> i32 {
-    if ticks == 0.0 {
-        return 0;
-    }
-    (ticks.signum() * ticks.abs().max(1.0) * 3.0).trunc() as i32
 }
 
 /// A pointer position and the grid for mouse reports, in device pixels
@@ -1982,7 +1887,7 @@ fn fallback_icon(text: &str, font: &Font, ts: &gpui::TextSystem) -> Option<IconG
 
 fn paste_image_fallback(vt: &mut vt::Vt, text: Option<&str>) -> Option<Vec<u8>> {
     // Windows console programs expect the terminal to paste clipboard text.
-    if cfg!(windows) && let Some(text) = text {
+    if let Some(text) = text {
         return Some(vt.paste_bytes(text));
     }
     let keystroke = Keystroke::parse("ctrl-v").ok()?;
@@ -1991,20 +1896,13 @@ fn paste_image_fallback(vt: &mut vt::Vt, text: Option<&str>) -> Option<Vec<u8>> 
 
 fn synthetic_key(keys: &str) -> Result<KeyDownEvent, String> {
     let invalid = || format!("unknown terminal key {keys:?}; use one key in keys.json syntax");
-    let os = if cfg!(target_os = "macos") {
-        gpui::OperatingSystem::Mac
-    } else if cfg!(target_os = "windows") {
-        gpui::OperatingSystem::Windows
-    } else {
-        gpui::OperatingSystem::Linux
-    };
-    let mut keystroke = Keystroke::parse_with_os(keys, os).map_err(|_| invalid())?;
+    let mut keystroke = Keystroke::parse_with_os(keys, gpui::OperatingSystem::Windows).map_err(|_| invalid())?;
     let (key, shifted, base) = map_key(&keystroke.key).ok_or_else(invalid)?;
     if key == GHOSTTY_KEY_UNIDENTIFIED || keystroke.key_char.is_some() {
         return Err(invalid());
     }
     let modifiers = keystroke.modifiers;
-    if !(modifiers.control || cfg!(target_os = "macos") && modifiers.platform) {
+    if !modifiers.control {
         keystroke.key_char = base.map(|base| {
             let text = if shifted || modifiers.shift {
                 SHIFTED_KEYS.iter().find(|(_, unshifted)| *unshifted == base)
@@ -2073,12 +1971,6 @@ fn key_bytes_with_alt_override(vt: &mut vt::Vt, ev: &KeyDownEvent, force_alt: bo
     }
     if m.alt {
         mods |= GHOSTTY_MODS_ALT as GhosttyMods;
-        #[cfg(target_os = "macos")]
-        if k.option_side == Some(gpui::OptionSide::Right)
-            || (k.option_side == Some(gpui::OptionSide::Both) && gpui_macos::option_as_alt() == gpui_macos::OptionAsAlt::Right)
-        {
-            mods |= GHOSTTY_MODS_ALT_SIDE as GhosttyMods;
-        }
     }
     if m.platform {
         mods |= GHOSTTY_MODS_SUPER as GhosttyMods;
@@ -2087,19 +1979,11 @@ fn key_bytes_with_alt_override(vt: &mut vt::Vt, ev: &KeyDownEvent, force_alt: bo
         "space" => Some(" ".to_owned()),
         _ => k.key_char.clone(),
     };
-    // macOS translates Option into text unless it is configured as Alt.
-    // That text can be ASCII too (Slovenian Shift-Option-2 -> "@").
-    // Other platforms keep Alt shortcuts unless they produced non-ASCII text.
+    // Alt shortcuts stay shortcuts unless they produced non-ASCII text.
     let mut consumed = mods & GHOSTTY_MODS_SHIFT as GhosttyMods;
-    // A named Alt stroke carries a modifier without native Option text.
+    // A named Alt stroke carries a modifier without native text.
     let force_alt = force_alt && m.alt;
-    let option_as_alt = force_alt || {
-        #[cfg(target_os = "macos")]
-        { gpui_macos::option_as_alt().uses_alt(k.option_side) }
-        #[cfg(not(target_os = "macos"))]
-        { false }
-    };
-    if m.alt && !option_as_alt && text.as_deref().is_some_and(|t| !t.is_empty() && (cfg!(target_os = "macos") || !t.is_ascii())) {
+    if m.alt && !force_alt && text.as_deref().is_some_and(|t| !t.is_empty() && !t.is_ascii()) {
         consumed |= GHOSTTY_MODS_ALT as GhosttyMods;
     }
     Some(vt.encode_key_with_alt_override(key, mods, consumed, text.as_deref(), unshifted, force_alt))
@@ -2141,7 +2025,7 @@ fn map_key(key: &str) -> Option<(GhosttyKey, bool, Option<char>)> {
     if named != GHOSTTY_KEY_UNIDENTIFIED {
         return Some((named, false, None));
     }
-    // C enums are int on Linux and unsigned on macOS, so offsets take the constants' own type.
+    // Offsets take the constants' own type.
     if let Some(n) = key.strip_prefix('f').and_then(|n| n.parse::<u8>().ok())
         && (1..=12).contains(&n)
     {
@@ -2227,8 +2111,8 @@ fn cell_metrics(window: &Window) -> CellMetrics {
 }
 
 fn font_cell_metrics(ts: &WindowTextSystem, id: FontId, fs: f32, scale: f32, line_height: f32, cell_width: f32) -> CellMetrics {
-    // FreeType uses integer y_ppem for metrics; CoreText uses the requested size.
-    let em = if cfg!(target_os = "macos") { fs * scale } else { (fs * scale).round().max(1.0) };
+    // FreeType uses integer y_ppem for metrics.
+    let em = (fs * scale).round().max(1.0);
     let metrics = ts.font_metrics(id);
     let unit = em / metrics.units_per_em.max(1) as f32;
     let hhea_data = ts.font_table(id, *b"hhea");
@@ -2312,15 +2196,11 @@ pub fn cell_size(window: &Window) -> Size<Pixels> {
 
 /// Ghostty's re-centring of glyphs in their cells (`renderGlyph`), in device
 /// pixels: half the cell's difference from the face's unrounded advance.
-/// CoreText (`font/face/coretext.zig`) keeps, when the cell is the narrower,
-/// only the part under a whole pixel, so glyphs keep their subpixel phase
-/// without sliding a pixel left; FreeType (`font/face/freetype.zig`) moves
-/// only into a wider cell, by whole pixels, to keep hinting.
+/// FreeType (`font/face/freetype.zig`) moves only into a wider cell, by whole
+/// pixels, to keep hinting.
 fn glyph_x(cell_width: f32, face_width: f32) -> f32 {
     let dx = (cell_width - face_width) / 2.0;
-    if cfg!(target_os = "macos") {
-        if dx < 0.0 { dx - dx.trunc() } else { dx }
-    } else if dx > 0.0 {
+    if dx > 0.0 {
         dx.round()
     } else {
         0.0
@@ -2597,7 +2477,6 @@ fn keep_rows(
 /// text in runs of one style (wide characters, sprites and icons on their own),
 /// then its underlines and strikethroughs.
 fn row_ops(row: &[vt::Cell], cell: Size<Pixels>, cursor: Option<usize>, window: &mut Window) -> Vec<RowOp> {
-    crate::bench::count(&crate::bench::ROWS);
     // Right-to-left text is drawn in visual order; the cursor follows its cell.
     let settings = crate::settings::get();
     let visual = if settings.terminal_rtl { bidi_row(row) } else { None };
@@ -2900,7 +2779,6 @@ fn paint_grid(bounds: Bounds<Pixels>, grid: &Rc<RefCell<Grid>>, focused: bool, f
         AboveText,
     }
 
-    crate::bench::count(&crate::bench::GRID);
     let mut g = grid.borrow_mut();
     let cell = g.cell;
     let metrics = cell_metrics(window);
@@ -3284,7 +3162,6 @@ impl EntityInputHandler for TerminalView {
 impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.publish_scroll_if_changed(cx);
-        crate::bench::count(&crate::bench::TERMINAL);
         let terminal_focused = self.focus.is_focused(window);
         if terminal_focused {
             self.search_keys = false;
@@ -3425,13 +3302,6 @@ impl Render for TerminalView {
             }))
             .on_mouse_down(MouseButton::Middle, cx.listener(|this, ev: &MouseDownEvent, _, _cx| {
                 if !this.mouse(GHOSTTY_MOUSE_ACTION_PRESS, Some(ev.button), ev.position, ev.modifiers) {
-                    // macOS has no PRIMARY selection, so an unclaimed middle-click does nothing.
-                    #[cfg(target_os = "linux")]
-                    if let Some(text) = _cx.read_from_primary().and_then(|item| item.text()).filter(|text| !text.is_empty()) {
-                        let bytes = this.grid.borrow().vt.paste_bytes(&text);
-                        this.send(&bytes);
-                    }
-                    #[cfg(target_os = "windows")]
                     this.paste(_cx);
                 }
             }))
@@ -4204,8 +4074,6 @@ mod tests {
             cx.write_to_clipboard(ClipboardItem::new_string("untouched".into()));
             terminal.selection_command("terminal.select", &serde_json::json!({"at": {"row": 0, "col": 1}, "mode": "line"}), cx).unwrap();
             assert_eq!(cx.read_from_clipboard().unwrap().text().as_deref(), Some("untouched"));
-            #[cfg(target_os = "linux")]
-            assert_eq!(cx.read_from_primary().unwrap().text().as_deref(), Some("hello world"));
             assert!(terminal.copy(cx));
             assert_eq!(cx.read_from_clipboard().unwrap().text().as_deref(), Some("hello world"));
             terminal.selection_command("terminal.clear_selection", &serde_json::json!({}), cx).unwrap();
@@ -4264,142 +4132,6 @@ mod tests {
     }
 
     #[gpui::test]
-    fn macos_edit_menu_follows_keyboard_focus(cx: &mut gpui::TestAppContext) {
-        use gpui::*;
-        use gpui_base::input::{Input, InputState};
-        use herdr_shell::action::ShellAction;
-
-        struct Root {
-            terminal: Entity<super::TerminalView>,
-            input: Entity<InputState>,
-            plain: FocusHandle,
-        }
-        impl Render for Root {
-            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-                div().size_full()
-                    .on_action(cx.listener(|this, action: &ShellAction, window, cx| {
-                        if crate::macos::dispatch_edit(action, this.terminal.read(cx).owns_keyboard_focus(window, cx), window, cx) {
-                            return;
-                        }
-                        this.terminal.update(cx, |terminal, cx| match action.id() {
-                            "terminal.copy" => { terminal.copy(cx); }
-                            "terminal.paste" => terminal.paste(cx),
-                            _ => cx.propagate(),
-                        });
-                    }))
-                    .child(Input::new(&self.input))
-                    .child(div().track_focus(&self.plain).h(px(30.)).child("sidebar"))
-                    .child(div().h(px(150.)).child(self.terminal.clone()))
-            }
-        }
-
-        let menu_action = |title: &str| {
-            crate::macos::menus(&[], None).into_iter()
-                .find(|menu| menu.name == "Edit").unwrap().items.into_iter()
-                .find_map(|item| match item {
-                    MenuItem::Action { name, action, .. } if name == title => Some(action.as_any().downcast_ref::<ShellAction>().unwrap().clone()),
-                    _ => None,
-                }).unwrap()
-        };
-        cx.update(gpui_base::init);
-        cx.update(|app| app.bind_keys([
-            KeyBinding::new("cmd-v", ShellAction::new("terminal.paste"), None),
-            KeyBinding::new("cmd-c", ShellAction::new("terminal.copy"), None),
-        ]));
-        let (root, cx) = cx.add_window_view(|window, cx| Root {
-            terminal: cx.new(|cx| {
-                let terminal = super::TerminalView::attach(crate::hc::offline(), "t1".into(), (40, 6), cx);
-                terminal.grid.borrow_mut().vt.write(b"terminal selection");
-                terminal
-            }),
-            input: cx.new(|cx| InputState::new(window, cx).default_value("field selection")),
-            plain: cx.focus_handle(),
-        });
-        cx.run_until_parked();
-        cx.update(|window, app| root.update(app, |root, app| {
-            root.terminal.update(app, |terminal, cx| {
-                terminal.selection_command("terminal.select", &serde_json::json!({"at": {"row": 0, "col": 0}, "mode": "line"}), cx).unwrap();
-            });
-            root.input.update(app, |input, cx| {
-                input.focus(window, cx);
-                input.select_all(window, cx);
-            });
-        }));
-        cx.run_until_parked();
-
-        cx.dispatch_action(menu_action("Copy"));
-        cx.run_until_parked();
-        cx.update(|_, app| assert_eq!(app.read_from_clipboard().unwrap().text().as_deref(), Some("field selection")));
-        cx.update(|_, app| app.write_to_clipboard(ClipboardItem::new_string("pasted\ntext".into())));
-        cx.dispatch_action(menu_action("Paste"));
-        cx.run_until_parked();
-        root.read_with(cx, |root, app| {
-            assert_eq!(root.input.read(app).value().as_str(), "pastedtext");
-            assert!(root.terminal.read(app).typed_at.get().is_none(), "paste reached the terminal behind the field");
-        });
-
-        for from_menu in [true, false] {
-            cx.update(|window, app| root.update(app, |root, app| {
-                root.plain.focus(window, app);
-                root.terminal.update(app, |terminal, _| terminal.typed_at.set(None));
-                app.write_to_clipboard(ClipboardItem::new_string("plain focus paste".into()));
-            }));
-            cx.run_until_parked();
-            if from_menu {
-                cx.dispatch_action(menu_action("Paste"));
-            } else {
-                cx.simulate_keystrokes("cmd-v");
-            }
-            cx.run_until_parked();
-            root.read_with(cx, |root, app| {
-                assert!(root.terminal.read(app).typed_at.get().is_some(), "plain focus swallowed paste (menu={from_menu})");
-                assert_eq!(root.input.read(app).value().as_str(), "pastedtext");
-            });
-            if from_menu {
-                cx.dispatch_action(menu_action("Copy"));
-            } else {
-                cx.simulate_keystrokes("cmd-c");
-            }
-            cx.run_until_parked();
-            cx.update(|_, app| assert_eq!(app.read_from_clipboard().unwrap().text().as_deref(), Some("terminal selection")));
-        }
-
-        cx.update(|window, app| root.read_with(app, |root, _| root.terminal.clone()).update(app, |terminal, cx| {
-            terminal.focus_handle().focus(window, cx);
-        }));
-        cx.run_until_parked();
-        cx.dispatch_action(menu_action("Copy"));
-        cx.run_until_parked();
-        cx.update(|_, app| assert_eq!(app.read_from_clipboard().unwrap().text().as_deref(), Some("terminal selection")));
-        cx.dispatch_action(menu_action("Paste"));
-        cx.run_until_parked();
-        root.read_with(cx, |root, app| {
-            assert!(root.terminal.read(app).typed_at.get().is_some(), "focused terminal did not receive paste");
-            assert_eq!(root.input.read(app).value().as_str(), "pastedtext");
-        });
-
-        cx.update(|window, app| root.read_with(app, |root, _| root.terminal.clone()).update(app, |terminal, cx| {
-            terminal.typed_at.set(None);
-            terminal.open_search(window, cx);
-        }));
-        cx.run_until_parked();
-        cx.update(|_, app| app.write_to_clipboard(ClipboardItem::new_string("find needle".into())));
-        cx.dispatch_action(menu_action("Paste"));
-        cx.run_until_parked();
-        root.read_with(cx, |root, app| {
-            let terminal = root.terminal.read(app);
-            assert_eq!(terminal.search_query, "find needle");
-            assert!(terminal.typed_at.get().is_none(), "Find paste reached the terminal");
-        });
-        cx.update(|window, app| root.read_with(app, |root, _| root.terminal.clone()).update(app, |terminal, cx| {
-            terminal.search_input.as_ref().unwrap().update(cx, |input, cx| input.select_all(window, cx));
-        }));
-        cx.dispatch_action(menu_action("Copy"));
-        cx.run_until_parked();
-        cx.update(|_, app| assert_eq!(app.read_from_clipboard().unwrap().text().as_deref(), Some("find needle")));
-    }
-
-    #[gpui::test]
     fn shipped_clipboard_aliases_edit_find_without_terminal_input(cx: &mut gpui::TestAppContext) {
         use gpui::*;
 
@@ -4425,11 +4157,7 @@ mod tests {
             Root(cx.new(|cx| super::TerminalView::attach(crate::hc::offline(), "t1".into(), (40, 6), cx)))
         });
         cx.run_until_parked();
-        let aliases: &[(&str, &str)] = if cfg!(target_os = "macos") {
-            &[("cmd-v", "cmd-c")]
-        } else {
-            &[("ctrl-shift-v", "ctrl-shift-c"), ("shift-insert", "ctrl-insert")]
-        };
+        let aliases: &[(&str, &str)] = &[("ctrl-shift-v", "ctrl-shift-c"), ("shift-insert", "ctrl-insert")];
         for &(paste, copy) in aliases {
             cx.update(|window, app| {
                 root.update(app, |root, app| {
@@ -4445,7 +4173,7 @@ mod tests {
                 assert_eq!(terminal.search_query, "needle", "{paste}");
                 assert!(terminal.typed_at.get().is_none(), "{paste} sent terminal input");
             });
-            cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" });
+            cx.simulate_keystrokes("ctrl-a");
             cx.update(|_, app| app.write_to_clipboard(ClipboardItem::new_string("unchanged".into())));
             cx.simulate_keystrokes(copy);
             cx.run_until_parked();
@@ -4708,7 +4436,7 @@ mod tests {
             assert!(!terminal.search_open);
             assert!(terminal.typed_at.get().is_some(), "Ctrl+F must reach the program");
         });
-        cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-f" } else { "ctrl-shift-f" });
+        cx.simulate_keystrokes("ctrl-shift-f");
         cx.run_until_parked();
         root.read_with(cx, |root, cx| assert!(root.0.read(cx).search_open));
         assert!(cx.debug_bounds("find-bar").is_some());
@@ -4815,144 +4543,31 @@ mod tests {
         assert_eq!(lines(10_000.0, 20.0, 40), 5);
     }
 
-    // The native macOS text system is private to GPUI; creating MacPlatform here
-    // requires the main thread. Exercise real shaping directly on Linux instead.
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn ligatures_change_glyphs_without_moving_terminal_cells() {
-        use super::*;
-        use std::borrow::Cow;
-
-        let system = Arc::new(TextSystem::new(Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(crate::settings::DEFAULT_FONT))));
-        system.add_fonts(vec![Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Variable.ttf"))]).unwrap();
-        let text_system = WindowTextSystem::new(system);
-        let original = crate::settings::get();
-        let mut settings = (*original).clone();
-        settings.font_family = crate::settings::DEFAULT_FONT.into();
-        for font_size in [px(10.0), px(14.0), px(24.0), px(36.0)] {
-            for text in ["a=>b", "a!=b", "a===b", "a->b", "a<=b", "a>=b", "a|>b"] {
-                let mut variants = Vec::new();
-                for enabled in [false, true] {
-                    settings.font_ligatures = enabled;
-                    crate::settings::set(settings.clone());
-                    let mut font = cell_font(false, false);
-                    font.features = ligature_features(enabled);
-                    let font_id = text_system.resolve_font(&font);
-                    let width = text_system.advance(font_id, font_size, 'M').unwrap().width;
-                    let run = TextRun { len: text.len(), font, ..Default::default() };
-                    let line = text_system.shape_line(text.into(), font_size, std::slice::from_ref(&run), Some(width));
-
-                    assert!(f32::from(line.width() - width * text.len() as f32).abs() < 0.1, "{text}: width drift");
-                    let glyphs: Vec<_> = line.runs.iter().flat_map(|run| &run.glyphs).collect();
-                    for glyph in &glyphs {
-                        assert!(f32::from(glyph.position.x - width * glyph.index as f32).abs() < 0.1, "{text}: glyph drift");
-                    }
-                    variants.push(glyphs.iter().map(|glyph| glyph.id).collect::<Vec<_>>());
-                    let cell = px(f32::from(width).round());
-                    let positions: Vec<_> = (0..text.len()).map(|i| (i, cell * i as f32)).collect();
-                    let aligned = text_system.shape_line(text.into(), font_size, &[run], None).with_cell_positions(&positions, cell * text.len() as f32);
-                    for glyph in aligned.runs.iter().flat_map(|run| &run.glyphs) {
-                        assert!((f32::from(glyph.position.x - cell * glyph.index as f32)).abs() < 0.1, "{text}: rounded grid drift");
-                    }
-                }
-                assert_ne!(variants[0], variants[1], "{text}: ligatures must change the glyphs");
-            }
-        }
-        crate::settings::set((*original).clone());
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn ghostty_cells_and_clusters_at_fractional_scales() {
-        use super::*;
-        use std::borrow::Cow;
-        let system = Arc::new(TextSystem::new(Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(crate::settings::DEFAULT_FONT))));
-        system.add_fonts(vec![Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Variable.ttf"))]).unwrap();
-        let ts = WindowTextSystem::new(system);
-        let font = font(crate::settings::DEFAULT_FONT);
-        let id = ts.resolve_font(&font);
-        // Ghostty's font tables at 14/16px; zoom and display scaling use physical cells.
-        for (fs, scale, width, height, baseline) in [
-            (14., 1., 8., 18., 14.), (16., 1., 10., 21., 16.),
-            (14., 1.25, 11., 24., 19.), (14., 1.5, 13., 28., 22.),
-            (14., 2., 17., 37., 29.),
-            (16., 0.9, 9., 18., 14.), (16., 1.1, 11., 24., 19.),
-            (13.5, 1., 8., 18., 14.),
-        ] {
-            let metrics = font_cell_metrics(&ts, id, fs, scale, 1.0, 1.0);
-            assert_eq!(metrics.size.map(|v| v * scale), size(px(width), px(height)));
-            assert_eq!(metrics.baseline * scale, px(baseline));
-            for multiplier in [0.8, 1.3, 2.0] {
-                let adjusted = font_cell_metrics(&ts, id, fs, scale, multiplier, 1.0);
-                assert_eq!(adjusted.size.width, metrics.size.width);
-                assert_eq!(adjusted.size.height * scale, px((height * multiplier).round()));
-                let shift = adjusted.baseline - metrics.baseline;
-                let half = (f32::from(adjusted.size.height - metrics.size.height) * scale) / 2.0;
-                let physical_shift = f32::from(shift) * scale;
-                assert!((physical_shift - half.floor()).abs() < 1e-4 || (physical_shift - half.ceil()).abs() < 1e-4);
-                assert!((f32::from(adjusted.underline - metrics.underline - shift)).abs() < 1e-4);
-                assert!((f32::from(adjusted.strike - metrics.strike - shift)).abs() < 1e-4);
-                assert_eq!(adjusted.underline_thickness, metrics.underline_thickness);
-            }
-            for multiplier in [0.8, 0.95, 1.3, 2.0] {
-                let adjusted = font_cell_metrics(&ts, id, fs, scale, 1.0, multiplier);
-                assert_eq!(adjusted.size.height, metrics.size.height);
-                assert_eq!(adjusted.size.width * scale, px(adjusted_cell_width(width, multiplier)));
-                assert_eq!((adjusted.baseline, adjusted.underline, adjusted.strike), (metrics.baseline, metrics.underline, metrics.strike));
-            }
-            let text = "H".repeat(60);
-            let run = TextRun { len: text.len(), font: font.clone(), ..Default::default() };
-            let positions: Vec<_> = (0..60).map(|i| (i, metrics.size.width * i as f32)).collect();
-            let line = ts.shape_line(text.into(), px(fs), &[run], None).with_cell_positions(&positions, metrics.size.width * 60.);
-            for glyph in line.runs.iter().flat_map(|r| &r.glyphs) {
-                assert_eq!(glyph.position.x, metrics.size.width * glyph.index as f32);
-            }
-        }
-        // Two code points in one terminal cell retain their shaped relative offset.
-        let text = "x\u{301}b";
-        let run = TextRun { len: text.len(), font, ..Default::default() };
-        let line = ts.shape_line(text.into(), px(14.), &[run], None);
-        let original: Vec<_> = line.runs.iter().flat_map(|r| &r.glyphs).map(|g| (g.index, g.position.x)).collect();
-        assert!(original.iter().filter(|(index, _)| *index < 3).count() >= 2, "fixture must shape a separate combining mark");
-        let aligned = line.with_cell_positions(&[(0, px(0.)), (3, px(8.))], px(16.));
-        let glyphs: Vec<_> = aligned.runs.iter().flat_map(|r| &r.glyphs).collect();
-        for ((index, x), glyph) in original.iter().zip(&glyphs) {
-            if *index < 3 { assert_eq!(glyph.position.x - glyphs[0].position.x, *x - original[0].1); }
-            else { assert_eq!(glyph.position.x, px(8.)); }
-        }
-    }
-
     /// Ghostty's `renderGlyph` move, in device pixels: half the cell's difference
-    /// from the face; CoreText keeps only the part under a whole pixel when the cell
-    /// is narrower, FreeType moves only into a wider cell, by whole pixels.
+    /// from the face; FreeType moves only into a wider cell, by whole pixels.
     #[test]
     fn glyph_x_recentres_glyphs_as_ghostty() {
-        // (cell, face, CoreText, FreeType), device px
-        for (cell, face, core_text, free_type) in [
-            (7.0, 7.2, -0.1, 0.0),   // JetBrains Mono 12 pt at 1x
-            (14.0, 14.4, -0.2, 0.0), // and at 2x
-            (8.0, 8.0, 0.0, 0.0),
-            (7.0, 9.6, -0.3, 0.0),   // -1.3: the whole pixel is dropped
-            (8.0, 7.6, 0.2, 0.0),    // a wider cell: all the way, or the nearest whole pixel
-            (9.0, 7.2, 0.9, 1.0),
+        // (cell, face, FreeType), device px
+        for (cell, face, want) in [
+            (7.0, 7.2, 0.0),   // JetBrains Mono 12 pt at 1x
+            (14.0, 14.4, 0.0), // and at 2x
+            (8.0, 8.0, 0.0),
+            (7.0, 9.6, 0.0),
+            (8.0, 7.6, 0.0),   // a wider cell: the nearest whole pixel
+            (9.0, 7.2, 1.0),
         ] {
-            let want = if cfg!(target_os = "macos") { core_text } else { free_type };
             let got = super::glyph_x(cell, face);
             assert!((got - want).abs() < 1e-5, "cell {cell}, face {face}: {got}, want {want}");
         }
     }
 
     /// Text painted on a cell starts `glyph_x` across from it, every glyph of the line
-    /// with it (their cell positions come from `with_cell_positions`). gpui places a
-    /// glyph on the nearest quarter device pixel, ties toward zero (`Window::paint_glyph`),
-    /// so JetBrains Mono 12 pt's -0.1 px CoreText move disappears at 1x and is -0.25
-    /// device px at 2x, as in Ghostty.
+    /// with it (their cell positions come from `with_cell_positions`).
     #[test]
     fn cell_text_paints_glyph_x_across_from_its_cell() {
         use super::*;
-        let quarter = |v: f32| (v.abs() * 4.0 - 0.5).ceil().copysign(v) / 4.0;
         let line = ShapedLine::default();
-        for (scale, device) in [(1.0, 0.0), (2.0, -0.25)] {
+        for scale in [1.0, 2.0] {
             let metrics = CellMetrics {
                 size: size(px(7.0), px(17.0)),
                 glyph_x: px(glyph_x(7.0 * scale, 7.2 * scale) / scale),
@@ -4966,171 +4581,9 @@ mod tests {
                 let cell = point(px(7.0 * column), px(34.0));
                 let at = text_origin(&line, cell, metrics);
                 assert!(f32::from(at.x - cell.x - metrics.glyph_x).abs() < 1e-4, "column {column} at {scale}x: {:?}", at.x);
-                if cfg!(target_os = "macos") {
-                    let placed = quarter(f32::from(at.x) * scale) - quarter(f32::from(cell.x) * scale);
-                    assert_eq!(placed, device, "column {column} at {scale}x");
-                } else {
-                    assert_eq!(at.x, cell.x, "FreeType keeps glyphs on a cell narrower than the face");
-                }
+                assert_eq!(at.x, cell.x, "FreeType keeps glyphs on a cell narrower than the face");
             }
         }
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn kitty_images_stack_with_cell_backgrounds_and_glyphs_by_z() {
-        use super::*;
-        use base64::Engine as _;
-
-        struct KittyGrid(Rc<RefCell<Grid>>);
-        impl Render for KittyGrid {
-            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-                let grid = self.0.clone();
-                canvas(|_, _, _| {}, move |bounds, _, window, cx| {
-                    paint_grid(bounds, &grid, false, None, window, cx);
-                }).size_full()
-            }
-        }
-
-        let platform = Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(crate::settings::DEFAULT_FONT));
-        TextSystem::new(platform.clone()).add_fonts(vec![
-            std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Variable.ttf")),
-        ]).unwrap();
-        let mut cx = HeadlessAppContext::with_platform(platform, Arc::new(()), gpui_platform::current_headless_renderer);
-        let window = cx.open_window(size(px(160.), px(100.)), |window, cx| {
-            let view = cx.new(|cx| TerminalView::attach(crate::hc::offline(), "t1".into(), (6, 3), cx));
-            let grid = view.read(cx).grid.clone();
-            {
-                let mut grid = grid.borrow_mut();
-                grid.fit(6, 3, size(px(9.), px(18.)), window.scale_factor());
-                let solid = |rgb: [u8; 3]| base64::engine::general_purpose::STANDARD.encode(rgb.repeat(16));
-                let blue = solid([0, 0, 255]);
-                let green = solid([0, 255, 0]);
-                for (id, col, rows, z, payload) in [
-                    (1, 1, 3, -1073741825, &blue),
-                    (2, 2, 2, i32::MIN / 2, &blue),
-                    (3, 3, 3, -1, &blue),
-                    (4, 3, 2, -2, &green),
-                    (5, 4, 2, 0, &blue),
-                ] {
-                    grid.vt.write(format!("\x1b[1;{col}H\x1b_Ga=T,f=24,i={id},s=4,v=4,c=1,r={rows},C=1,z={z},q=2;{payload}\x1b\\").as_bytes());
-                }
-                grid.vt.write("\x1b[?25l\x1b[H\x1b[48;2;255;0;0m    \x1b[2;1H\x1b[38;2;255;255;255m████\x1b[0m\x1b[3;3H\x1b[38;2;255;255;255m▀".as_bytes());
-                let mut theme = vt::theme();
-                theme.selection_bg = vt::Rgb(255, 255, 0);
-                grid.vt.set_theme(theme);
-                grid.vt.select_at(Some(vt::CellPosition { row: 2, col: 2 }), None, "cell").unwrap();
-            }
-            cx.new(|_| KittyGrid(grid))
-        }).unwrap();
-        cx.update_window(window.into(), |view, window, cx| {
-            let _ = window.draw(cx);
-            let image = window.render_to_image().unwrap();
-            let view = view.downcast::<KittyGrid>().unwrap();
-            let grid = view.read(cx).0.borrow();
-            let scale = window.scale_factor();
-            let pixel = |col: f32, row: f32| {
-                let x = f32::from(grid.origin.x + grid.cell.width * (col + 0.5)) * scale;
-                let y = f32::from(grid.origin.y + grid.cell.height * (row + 0.5)) * scale;
-                image.get_pixel(x as u32, y as u32).0
-            };
-            let blue = [0, 0, 255, 255];
-            let white = [255, 255, 255, 255];
-            assert_eq!(pixel(0., 0.), [255, 0, 0, 255], "deep negative image stays below the cell background");
-            assert_eq!(pixel(0., 2.), blue, "deep negative image remains visible on the default background");
-            assert_eq!(pixel(2., 2.25), [255, 255, 0, 255], "selection stays visible above the image at z=-1");
-            assert_eq!(pixel(2., 1.75), white, "selected glyph stays above the selection background");
-            assert_eq!(pixel(1., 0.), blue, "the cutoff itself is above the cell background");
-            assert_eq!(pixel(2., 0.), blue, "the higher negative z wins over the overlapping image");
-            assert_eq!(pixel(1., 1.), white, "glyph stays above the image at the cutoff");
-            assert_eq!(pixel(2., 1.), white, "glyph stays above the image at z=-1");
-            assert_eq!(pixel(3., 0.), blue, "image at z=0 covers the cell background");
-            assert_eq!(pixel(3., 1.), blue, "image at z=0 covers the glyph");
-        }).unwrap();
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn fallback_symbols_fit_their_terminal_cells_pixels() {
-        use super::*;
-        use std::borrow::Cow;
-
-        struct Symbols;
-        impl Render for Symbols {
-            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-                div().size_full().bg(rgb(0x000000)).child(canvas(
-                    |_, _, _| {},
-                    |_, _, window, cx| {
-                        let cell = cell_size(window);
-                        for (y, text) in ["🕹", "🖥", "🌡", "🕹\u{fe0f}", "🖥\u{fe0f}", "🌡\u{fe0f}", "M"].iter().enumerate() {
-                            let wide = text.contains('\u{fe0f}');
-                            let mut row = vec![vt::Cell { text: text.to_string(), wide, fg: vt::Rgb(255, 0, 0), ..Default::default() }];
-                            if wide { row.push(vt::Cell::default()); }
-                            row.push(vt::Cell { text: "a".into(), fg: vt::Rgb(255, 255, 255), ..Default::default() });
-                            for op in row_ops(&row, cell, None, window) {
-                                if let RowOp::Text { x, line } = op {
-                                    line.paint(point(px(4.) + cell.width * x as f32, cell.height * y as f32), cell.height, TextAlign::Left, None, window, cx).unwrap();
-                                }
-                            }
-                        }
-                    },
-                ).size_full())
-            }
-        }
-
-        let platform = Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(crate::settings::DEFAULT_FONT));
-        let system = TextSystem::new(platform.clone());
-        system.add_fonts(vec![
-            Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Variable.ttf")),
-            Cow::Borrowed(include_bytes!("../vendor/ghostty/src/font/res/NotoEmoji-Regular.ttf")),
-        ]).unwrap();
-        let mut cx = HeadlessAppContext::with_platform(platform, Arc::new(()), gpui_platform::current_headless_renderer);
-        let original = crate::settings::get();
-        let mut settings = (*original).clone();
-        settings.font_family = crate::settings::DEFAULT_FONT.into();
-        settings.font_size = 24.;
-        crate::settings::set(settings);
-        let window = cx.open_window(size(px(120.), px(280.)), |_, cx| cx.new(|_| Symbols)).unwrap();
-        cx.update_window(window.into(), |_, window, cx| {
-            let _ = window.draw(cx);
-            let image = window.render_to_image().unwrap();
-            let row: Vec<_> = ["a", "🕹", "a", "🖥", "a", "🌡", "a"].into_iter()
-                .map(|text| vt::Cell { text: text.into(), ..Default::default() }).collect();
-            let ops = row_ops(&row, cell_size(window), None, window);
-            let text: Vec<_> = ops.iter().filter_map(|op| match op {
-                RowOp::Text { x, line } => Some((*x, line.font_size)),
-                _ => None,
-            }).collect();
-            assert_eq!(text.len(), 7, "oversized fallback must break a same-style run");
-            for (x, size) in text {
-                if x % 2 == 0 { assert_eq!(size, px(24.)); }
-                else { assert!(size < px(24.)); }
-            }
-            for text in ["🕹\u{fe0f}", "🖥\u{fe0f}", "🌡\u{fe0f}"] {
-                let row = [vt::Cell { text: text.into(), wide: true, ..Default::default() }];
-                for op in row_ops(&row, cell_size(window), None, window) {
-                    if let RowOp::Text { line, .. } = op { assert_eq!(line.font_size, px(24.)); }
-                }
-            }
-            if let Ok(path) = std::env::var("HERDR_SYMBOL_PIXELS") { image.save(path).unwrap(); }
-            let scale = window.scale_factor();
-            let cell = cell_size(window);
-            for (y, slots) in [1, 1, 1, 2, 2, 2, 1].into_iter().enumerate() {
-                let mut inside = 0;
-                let mut outside = 0;
-                for (x, py, pixel) in image.enumerate_pixels() {
-                    let logical_y = py as f32 / scale;
-                    if logical_y < f32::from(cell.height) * y as f32 || logical_y >= f32::from(cell.height) * (y + 1) as f32 { continue; }
-                    if pixel[0] > 80 && pixel[1] < 20 && pixel[2] < 20 {
-                        if x as f32 / scale < 4. + f32::from(cell.width) * slots as f32 { inside += 1; } else { outside += 1; }
-                    }
-                }
-                println!("symbol row {y}: inside={inside}, overflow={outside}");
-                assert!(inside > 10, "fixture must draw row {y}");
-                assert_eq!(outside, 0, "row {y} glyph must fit its {slots} cell(s)");
-            }
-        }).unwrap();
-        crate::settings::set((*original).clone());
     }
 
     #[test]
@@ -5274,12 +4727,8 @@ mod tests {
         let drag = |root: &Entity<Root>, cx: &mut VisualTestContext| {
             root.update(cx, |root, cx| {
                 root.0.update(cx, |terminal, cx| {
-                    #[cfg(target_os = "linux")]
-                    let primary = cx.read_from_primary().and_then(|item| item.text());
                     terminal.select(super::Select::Press, point(px(1.), px(1.)), cx);
                     terminal.select(super::Select::Drag, point(px(16.), px(1.)), cx);
-                    #[cfg(target_os = "linux")]
-                    assert_eq!(cx.read_from_primary().and_then(|item| item.text()), primary);
                     terminal.select(super::Select::Release, point(px(31.), px(1.)), cx);
                 });
             });
@@ -5294,16 +4743,10 @@ mod tests {
         crate::settings::set(settings);
         cx.update(|_, app| {
             app.write_to_clipboard(ClipboardItem::new_string("unchanged".into()));
-            #[cfg(target_os = "linux")]
-            app.write_to_primary(ClipboardItem::new_string("primary unchanged".into()));
         });
         drag(&root, cx);
-        #[cfg(target_os = "linux")]
-        let selected = root.read_with(cx, |root, cx| root.0.read_with(cx, |terminal, _| terminal.grid.borrow().vt.selection_text().unwrap()));
         cx.update(|_, app| {
             assert_eq!(app.read_from_clipboard().unwrap().text().as_deref(), Some("unchanged"));
-            #[cfg(target_os = "linux")]
-            assert_eq!(app.read_from_primary().unwrap().text().as_deref(), Some(selected.as_str()));
         });
         let selected = root.update(cx, |root, cx| {
             root.0.update(cx, |terminal, cx| {
@@ -5315,8 +4758,6 @@ mod tests {
         });
         cx.update(|_, app| {
             assert_eq!(app.read_from_clipboard().unwrap().text().as_deref(), Some(selected.as_str()));
-            #[cfg(target_os = "linux")]
-            assert_eq!(app.read_from_primary().unwrap().text().as_deref(), Some(selected.as_str()));
             app.write_to_clipboard(ClipboardItem::new_string("unchanged".into()));
         });
 
@@ -5629,7 +5070,7 @@ mod tests {
         use gpui::{point, px, size, ScrollDelta, TouchPhase};
         let cell = size(px(10.0), px(20.0));
         for (delta, expected) in [
-            (ScrollDelta::Lines(point(0.0, 1.0)), if cfg!(target_os = "macos") { vec![1, 2, 1, 2] } else { vec![0, 1, 0, 1] }),
+            (ScrollDelta::Lines(point(0.0, 1.0)), vec![0, 1, 0, 1]),
             (ScrollDelta::Pixels(point(px(0.0), px(10.0))), vec![0, 0, 0, 1]),
         ] {
             let mut scrolled = point(0.0, 0.0);
@@ -5696,9 +5137,8 @@ mod tests {
             assert_eq!(super::scroll_mouse_bytes(&mut vt, steps, Modifiers::default(), 15.0, 25.0, (80, 24, 10.0, 20.0)), expected);
         }
         let steps = super::scroll_delta_steps(&mut scrolled, ScrollDelta::Lines(point(1.0, -1.0)), TouchPhase::Moved, cell, 80, 24, 1.0);
-        let count = if cfg!(target_os = "macos") { 3 } else { 1 };
-        assert_eq!(steps, point(1, -count));
-        assert_eq!(super::scroll_mouse_bytes(&mut vt, steps, Modifiers::default(), 15.0, 25.0, (80, 24, 10.0, 20.0)), [b"\x1b[<65;2;2M".repeat(count as usize), b"\x1b[<66;2;2M".to_vec()].concat());
+        assert_eq!(steps, point(1, -1));
+        assert_eq!(super::scroll_mouse_bytes(&mut vt, steps, Modifiers::default(), 15.0, 25.0, (80, 24, 10.0, 20.0)), [b"\x1b[<65;2;2M".to_vec(), b"\x1b[<66;2;2M".to_vec()].concat());
     }
 
     #[test]
@@ -5713,15 +5153,6 @@ mod tests {
         assert_eq!(steps(Moved, -9.0, -19.0), point(0, 0));
         assert_eq!(steps(Moved, -2.0, -2.0), point(-1, -1));
         assert_eq!(steps(Ended, 100.0, 100.0), point(0, 0));
-    }
-
-    #[test]
-    fn macos_wheel_events_scroll_as_in_ghostty() {
-        use super::macos_wheel_steps as steps;
-        assert_eq!(steps(0.1), 3, "a slow notch");
-        assert_eq!(steps(-0.1), -3);
-        assert_eq!(steps(1.5), 4, "a fast spin's tick, its half line dropped");
-        assert_eq!(steps(0.0), 0);
     }
 
     #[test]
@@ -5947,45 +5378,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(windows))]
-    fn a_screenshot_thumbnail_is_staged_where_a_pane_can_read_it() {
-        use super::{is_temporary_screenshot, stage_temporary_screenshot};
-        let root = std::env::temp_dir().join(format!("herdr-drop-test-{}", std::process::id()));
-        let thumbnail = root.join("T/TemporaryItems/NSIRD_screencaptureui_vKTdfp/Screenshot 2026-10-16 at 2.09.54 PM.png");
-        std::fs::create_dir_all(thumbnail.parent().unwrap()).unwrap();
-        std::fs::write(&thumbnail, b"\x89PNG\r\n\x1a\nrest").unwrap();
-        assert!(is_temporary_screenshot(&thumbnail));
-        let staged = stage_temporary_screenshot(std::slice::from_ref(&thumbnail)).expect("staged");
-        assert_eq!(staged.len(), 1);
-        assert!(staged[0].starts_with(std::env::temp_dir().join("herdr-drops")));
-        assert_ne!(staged[0], thumbnail);
-        assert_eq!(std::fs::read(&staged[0]).unwrap(), b"\x89PNG\r\n\x1a\nrest");
-        std::fs::remove_dir_all(&root).ok();
-        std::fs::remove_file(&staged[0]).ok();
-    }
-
-    #[test]
-    #[cfg(not(windows))]
-    fn other_drops_are_left_alone() {
-        use super::{is_temporary_screenshot, stage_temporary_screenshot};
-        // A saved screenshot is readable by the pane's processes.
-        assert!(!is_temporary_screenshot(&std::path::PathBuf::from("/Users/me/Desktop/Screenshot.png")));
-        // A look-alike directory, the wrong parent, and a relative path.
-        assert!(!is_temporary_screenshot(&std::path::PathBuf::from("/T/TemporaryItems/NSIRDx/a.png")));
-        assert!(!is_temporary_screenshot(&std::path::PathBuf::from("/T/Items/NSIRD_screencaptureui_x/a.png")));
-        assert!(!is_temporary_screenshot(&std::path::PathBuf::from("TemporaryItems/NSIRD_x/a.png")));
-        // One file at a time: a multi-file drop keeps its paths.
-        let many = vec![std::path::PathBuf::from("/a.png"), std::path::PathBuf::from("/b.png")];
-        assert!(stage_temporary_screenshot(&many).is_none());
-        // A file that is not an image is not staged either.
-        let notes = std::env::temp_dir().join("T/TemporaryItems/NSIRD_x/notes.txt");
-        std::fs::create_dir_all(notes.parent().unwrap()).unwrap();
-        std::fs::write(&notes, b"hello").unwrap();
-        assert!(stage_temporary_screenshot(std::slice::from_ref(&notes)).is_none());
-        std::fs::remove_dir_all(notes.parent().unwrap().parent().unwrap()).ok();
-    }
-
-    #[test]
     fn copied_files_paste_as_files_not_their_bare_path_text() {
         use gpui::{ClipboardEntry, ClipboardItem, ExternalPaths};
         let shot = std::path::PathBuf::from("/Users/me/Library/Application Support/clip/file-1.png");
@@ -5999,8 +5391,7 @@ mod tests {
         assert_eq!(super::copied_files(&ClipboardItem::new_string("hello".into())), None);
     }
 
-    /// A key as the OS hands it over: "shift-;" with what it typed (":"), as
-    /// GPUI reports it on Linux and macOS.
+    /// A key as the OS hands it over: "shift-;" with what it typed (":").
     fn press(spec: &str, typed: Option<&str>) -> KeyDownEvent {
         let mut parts: Vec<&str> = spec.split('-').collect();
         let key = parts.pop().unwrap_or_default();
@@ -6011,10 +5402,6 @@ mod tests {
                 modifiers: Modifiers { control: has("ctrl"), alt: has("alt"), shift: has("shift"), platform: has("cmd"), function: false },
                 key: key.into(),
                 key_char: typed.map(str::to_owned),
-                #[cfg(target_os = "macos")]
-                unshifted_key: None,
-                #[cfg(target_os = "macos")]
-                option_side: None,
             },
             is_held: false,
             prefer_character_input: false,
@@ -6042,25 +5429,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_os = "macos")]
-    fn synthetic_alt_keys_stay_alt_regardless_of_option_setting() {
-        use gpui_macos::OptionAsAlt;
-        use super::key_bytes_with_alt_override;
-        let _guard = OPTION_AS_ALT_TEST_LOCK.lock().unwrap();
-        let event = super::synthetic_key("alt-b").unwrap();
-        for option in [OptionAsAlt::Left, OptionAsAlt::Right, OptionAsAlt::Both, OptionAsAlt::None] {
-            gpui_macos::set_option_as_alt(Some(option));
-            let mut vt = Vt::new(20, 3);
-            assert_eq!(key_bytes_with_alt_override(&mut vt, &event, true).unwrap(), b"\x1bb", "{option:?}");
-            vt.write(b"\x1b[>1u");
-            assert_eq!(key_bytes_with_alt_override(&mut vt, &event, true).unwrap(), b"\x1b[98;3u", "{option:?}");
-            if option == OptionAsAlt::None {
-                assert_eq!(key_bytes(&mut vt, &press("alt-b", Some("∫"))).unwrap(), "∫".as_bytes());
-            }
-        }
-    }
-
-    #[test]
     fn synthetic_keys_follow_win32_input_mode() {
         let mut vt = Vt::new(20, 3);
         vt.write(b"\x1b[?9001h");
@@ -6077,74 +5445,8 @@ mod tests {
         for bracketed in [false, true] {
             vt.write(if bracketed { b"\x1b[?2004h" } else { b"\x1b[?2004l" });
             let bytes = super::paste_image_fallback(&mut vt, Some("paste-probe")).unwrap();
-            let expected = if cfg!(windows) { vt.paste_bytes("paste-probe") } else { vec![0x16] };
-            assert_eq!(bytes, expected);
+            assert_eq!(bytes, vt.paste_bytes("paste-probe"));
         }
-    }
-
-    #[cfg(target_os = "macos")]
-    static OPTION_AS_ALT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    #[test]
-    #[cfg(target_os = "macos")]
-    fn option_as_alt_encodes_legacy_and_kitty_shortcuts() {
-        let _guard = OPTION_AS_ALT_TEST_LOCK.lock().unwrap();
-        gpui_macos::set_option_as_alt(Some(gpui_macos::OptionAsAlt::Both));
-        let mut vt = Vt::new(20, 3);
-        for (key, text, bytes) in [("alt-p", "p", b"\x1bp"), ("alt-e", "e", b"\x1be"), ("alt-b", "b", b"\x1bb")] {
-            assert_eq!(key_bytes(&mut vt, &press(key, Some(text))).unwrap(), bytes);
-        }
-        vt.write(b"\x1b[>1u");
-        assert_eq!(key_bytes(&mut vt, &press("alt-e", Some("e"))).unwrap(), b"\x1b[101;3u");
-        vt.write(b"\x1b[<u");
-        gpui_macos::set_option_as_alt(Some(gpui_macos::OptionAsAlt::None));
-        assert_eq!(key_bytes(&mut vt, &press("alt-p", Some("π"))).unwrap(), "π".as_bytes());
-        for setup in [b"".as_slice(), b"\x1b[>1u"] {
-            let mut vt = Vt::new(20, 3);
-            vt.write(setup);
-            for (key, text) in [
-                ("alt-shift-2", "@"), ("alt-l", "@"), ("alt-5", "["),
-                ("alt-6", "]"), ("alt-7", "|"), ("alt-8", "{"),
-                ("alt-9", "}"), ("alt-shift-7", "\\"), ("alt-n", "~"),
-            ] {
-                assert_eq!(key_bytes(&mut vt, &press(key, Some(text))).unwrap(), text.as_bytes(), "{key}, mode={setup:?}");
-            }
-            assert_eq!(key_bytes(&mut vt, &press("alt-left", None)).unwrap(), b"\x1b[1;3D");
-        }
-    }
-
-    #[test]
-    #[cfg(target_os = "macos")]
-    fn option_sides_encode_shortcuts_and_native_text() {
-        use gpui::OptionSide;
-        use gpui_macos::OptionAsAlt;
-        let _guard = OPTION_AS_ALT_TEST_LOCK.lock().unwrap();
-        for setting in [OptionAsAlt::Left, OptionAsAlt::Right] {
-            gpui_macos::set_option_as_alt(Some(setting));
-            for side in [OptionSide::Left, OptionSide::Right, OptionSide::Both] {
-                let as_alt = side == OptionSide::Both || matches!((setting, side), (OptionAsAlt::Left, OptionSide::Left) | (OptionAsAlt::Right, OptionSide::Right));
-                for kitty in [false, true] {
-                    let mut vt = Vt::new(20, 3);
-                    if kitty { vt.write(b"\x1b[>1u"); }
-                    for native in ["π", "@"] {
-                        let mut event = press("alt-p", Some(if as_alt { "p" } else { native }));
-                        event.keystroke.option_side = Some(side);
-                        let expected = if as_alt {
-                            if kitty { b"\x1b[112;3u".as_slice() } else { b"\x1bp".as_slice() }
-                        } else { native.as_bytes() };
-                        assert_eq!(key_bytes(&mut vt, &event).unwrap(), expected);
-                        // Shortcut-prefix replay must retain the original Option side.
-                        let mut replay = event.clone();
-                        replay.prefer_character_input = true;
-                        assert_eq!(key_bytes(&mut vt, &replay).unwrap(), expected);
-                    }
-                    let mut arrow = press("alt-left", None);
-                    arrow.keystroke.option_side = Some(side);
-                    assert_eq!(key_bytes(&mut vt, &arrow).unwrap(), b"\x1b[1;3D");
-                }
-            }
-        }
-        gpui_macos::set_option_as_alt(Some(OptionAsAlt::None));
     }
 
     #[test]
@@ -6179,14 +5481,9 @@ mod tests {
     /// editor.
     #[test]
     fn keys_send_what_ghostty_sends() {
-        #[cfg(target_os = "macos")]
-        let _guard = OPTION_AS_ALT_TEST_LOCK.lock().unwrap();
-        #[cfg(target_os = "macos")]
-        gpui_macos::set_option_as_alt(Some(gpui_macos::OptionAsAlt::None));
-        // Herdr keeps native Option text on macOS (libghostty's default
-        // option-as-alt=false); other platforms prefix an unconsumed Alt.
-        const ALT_B: &[u8] = if cfg!(target_os = "macos") { b"b" } else { b"\x1bb" };
-        const KITTY_ALT_B: &[u8] = if cfg!(target_os = "macos") { b"b" } else { b"\x1b[98;3u" };
+        // An unconsumed Alt is prefixed.
+        const ALT_B: &[u8] = b"\x1bb";
+        const KITTY_ALT_B: &[u8] = b"\x1b[98;3u";
         const KEYS: &[(&str, Option<&str>, &[u8], &[u8], &[u8])] = &[
             // key, typed, plain, kitty disambiguate (>1u, Neovim), kitty report-all (>9u)
             ("a", Some("a"), b"a", b"a", b"\x1b[97u"),

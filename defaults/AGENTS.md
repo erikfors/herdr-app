@@ -22,7 +22,7 @@ from the same parts you have.
 
 - **`herdr-app`**, the window: spaces, tabs, layouts, panels.
 - **herdr-core (`hc`)**, which runs every terminal and agent. They keep
-  running when the window closes or updates. You can use `hc` yourself:
+  running when the window closes or restarts. You can use `hc` yourself:
   start a terminal, read its screen, send it text, wait for an agent
   (`hc --help`). The Herdr app is one client of it.
 
@@ -54,15 +54,15 @@ commands. They're rewritten on every start to match this version.
 
 - Edits apply at once. If a file is invalid, the app keeps the last good
   version and writes why to `<name>.error` (`layout.error`, `keys.error`,
-  `settings.error`, `programs.error`). Check after every edit.
+  `settings.error`, `programs.error`). Check after every edit. A layout that
+  is missing or invalid when it is opened (at start or by `layout.switch`)
+  shows only `layout not found: <name>` or why it failed; no other layout
+  stands in. Fix or restore the file and it shows at once.
 - `herdr-app check <mod folder>` loads a mod once and checks its initial
   description and eager native elements, including virtual lists and motion.
   It does not lay out the mod or run deferred rows, nested renders, or later
   async states. Never call a mod done without a passing check; also try it
   in the app.
-- **Escape hatch:** `ctrl-alt-shift-escape` always works: it sets the shown
-  layout and `keys.json` aside (`*.reset-<time>`) and goes back to the
-  default `main` layout. Nothing can rebind it.
 
 ## Seeing the window
 
@@ -79,7 +79,7 @@ first frame or during GPU recovery it reports an error instead of a PNG.
 
 | File | What it decides | Applied |
 |---|---|---|
-| `layouts/<name>.json` | the window and its whole look: blocks, theme, fonts, backgrounds, pane frames; one file per layout (`main`, `terminals`, `win98`, any you add) | live |
+| `layouts/<name>.json` | the window and its whole look: blocks, theme, fonts, backgrounds, pane frames; one file per layout (`erik-conversations`, `terminals`, any you add) | live |
 | `keys.json` | what every key does | live |
 | `settings.json` | the person: zoom, sounds, fonts, layout options, worktree directory | live |
 | `mods/<name>/` | panels: small JavaScript programs | live (hot reload) |
@@ -170,7 +170,7 @@ the highlighted line shows where it will land.
   When the shown space is on another machine, the peek's Keep button uses the
   nearest ancestor's space on the terminal's machine, or the first space there
   if no ancestor has a pane there. Keep is hidden if that machine has no space.
-  Ctrl-click (Cmd-click on macOS) a live terminal address in terminal text to
+  Ctrl-click a live terminal address in terminal text to
   peek at it. Bare addresses refer to the machine of the terminal showing them;
   use `machine/address` for another machine. Names and non-live addresses aren't links.
 - **Agent navigation order** belongs to the mods. A mod displaying agents calls
@@ -185,8 +185,8 @@ Each file is one whole window. `layout.switch` (`ctrl-shift-l`) cycles
 through them, `layout.switch {name}` picks one; `shared("layout")` is the
 shown one's name. Fresh homes in this fork start on `erik-conversations`
 ("Conversations"). Pick a folder with + Create workspace, select spaces on the rail and
-tabs in Chats. Right-click a space to rename it. Switch to `main`
-("Herdr") for the upstream layout and reset fallback. In Conversations,
+tabs in Chats. Right-click a space to rename it. `erik-workspaces` is a variant of
+Conversations with workspace actions. In Conversations,
 use + Tab for a named group and Edit chat or Shift-click to rename or move a chat. Groups only
 store tab IDs, names and folds on this screen; they never merge histories.
 Create workspace takes a name and optional local folder; blank creates an
@@ -318,8 +318,6 @@ Offline and Connecting override last reports, which are not heartbeats.
 Documents toggles a resizable, read-only Files panel beside the active tab.
 Files with `rememberPreview: true` remembers only the relative filename
 per machine, space and folder. The back arrow clears that choice.
-In `main`, the active tab joins
-the terminal surface, with Files and Changes beside the panes when open.
 `sheet-side` groups spaces by machine and shows agents and their helpers.
 `sheet-tabs` shows tabs, opens the new-tab menu and remembers the Files or
 Changes panel per space. The welcome sets which panels are available in
@@ -328,20 +326,8 @@ status row; the agent count sits in the Agents heading (with how many need
 you when agents are grouped by space), and pane headers
 show their folder's git branch.
 
-Under Settings > Look, Pane gaps sets the space between split panes
-(off, 4, 8 or 12), and Sidebar button chooses whether the button folds
-the sidebar to a rail or hides it. Space marks shows each space as a
-color dot or as a colored square with its first letter or leading emoji,
-also on the rail. Helpers sets whether an agent's helpers start shown or
-folded; a person's own fold per agent is kept across restarts, and a
-helper that needs you always shows. These choices are saved under
-`settings.json`'s `layouts.main` as `pane_gaps`, `sidebar_button`,
-`space_marks` and `helpers`. The sidebar remembers its size, and machine
-groups remember their folds. The Idle section remembers whether it is
-open. Other agent groups fold for the current session.
-
 Herdr also ships `terminals` ("Terminals", with tabs in the title bar and
-a space picker) and `win98` ("Herdr 98", a desktop in the `win98` mod).
+a space picker).
 Add a layout by writing a new file. The Files panel supports Windows folder paths with spaces,
 parentheses and apostrophes, and preserves Unicode file and folder names
 (including Chinese). Directory links expand as folders; their contents load
@@ -356,13 +342,12 @@ Personal layouts can also use the shipped `spaces`, `agents`, `tabs`,
 
 **Herdr's own layouts and mods are read-only.** They are replaced whole
 on every start. Use settings.json for look (fonts, sizes, theme, colors,
-sounds), where the layout leaves them unset. Herdr (main) has no look of
-its own, so your settings decide it; Herdr 98 and Terminals bring their own
+sounds), where the layout leaves them unset. Terminals brings its own
 look. The theme picker overrides any layout. To change a shipped layout's
 look beyond that, or its structure/code, clone it and edit the clone:
 
 ```sh
-herdr-app do layout.clone '{"name":"main","as":"my-layout"}'
+herdr-app do layout.clone '{"name":"erik-conversations","as":"my-layout"}'
 herdr-app do mod.clone '{"name":"files","as":"my-files"}'
 ```
 
@@ -452,14 +437,12 @@ Properties any node can have:
   maximizes it. A mod's own control inside opts out by stopping the press:
   `.on_mouse_down("left", (_e, cx) => cx.stop_propagation())`.
 - Root only: `"titlebar": "none"` hides the system title bar so the layout
-  draws its own (a bar mod in a `window_drag` block). macOS keeps its window
-  buttons over the layout at `"traffic_lights": [x, y]` (px); leave them
-  room. Where the system draws no buttons (`window().buttons`, Linux and
-  Windows), the bar draws them with `window.minimize`, `window.maximize`, `window.close`.
+  draws its own (a bar mod in a `window_drag` block). Where the system draws
+  no buttons (`window().buttons`), the bar draws them with `window.minimize`, `window.maximize`, `window.close`.
   Windows' shipped tab bar and system strip use vector window icons, with a
   restore icon when maximized, rather than font glyphs.
 - Root only: `"window_blur": true` blurs what's behind the window where the
-  system can (macOS, Windows, some Wayland compositors). Colors with alpha
+  system can (Windows). Colors with alpha
   then show the desktop through frosted glass: make `background` and
   `canvas` transparent and give the sidebar a translucent `chrome`
   (`"#0b102466"`). Nodes with solid colors stay solid.
@@ -473,7 +456,7 @@ Properties any node can have:
   an unknown mod logs a warning and falls back to `menu`. Clone a shipped
   layout before changing this field. Other menus are unchanged.
 - Root only: `"link_handlers": ["my-browser", "my-viewer"]` chooses which mods
-  handle Ctrl-clicks (Cmd-clicks on macOS) in terminals, in order. Clone a
+  handle Ctrl-clicks in terminals, in order. Clone a
   shipped layout before adding link handlers.
 - Root only: `"toast": "my-toast"` chooses the mod that shows notifications
   in In-app mode, including Herdr's own alerts and every `notify()` call.
@@ -617,9 +600,9 @@ layout's look and a block can differ:
 - `themes/<name>.json`: `{ "background", "foreground", "selection",
   "cursor"?, "ansi": [16 colors], "colors"?: {...} }`, all `#rrggbb`; panel
   colors are derived from these, `colors` overrides them. Herdr ships
-  `atom-one-dark`. The original unedited Atom One Dark and Win98 theme files
-  are upgraded to readable terminal colors; edited theme files are kept.
-  A theme named like a layout (`themes/win98.json`) is
+  `atom-one-dark`. The original unedited Atom One Dark theme file
+  is upgraded to readable terminal colors; edited theme files are kept.
+  A theme named like a layout (`themes/<layout>.json`) is
   that layout's own: Settings offers it only there.
 - `terminal_line_height`: row height multiplier (default 1, clamped to 0.8..2).
   Text stays centred; joining characters, cursors and images follow the rows.
@@ -641,14 +624,12 @@ layout's look and a block can differ:
   diff's (px at zoom 1); `ui_font`: the mods' (their text sizes are their own,
   in px, and follow zoom). Optional: without them a layout uses settings.json's,
   else Herdr's (JetBrains Mono 14, Geist).
-  Herdr (main) leaves these unset; Terminals sets text size 15, and Herdr 98
-  brings its own fonts.
+  Terminals sets text size 15.
   JetBrains Mono, Geist Mono and Geist ship with Herdr; any installed font
   works (a terminal font the machine lacks falls back to JetBrains Mono).
   A layout brings its own fonts: `.ttf`/`.otf` files in a mod's `fonts/`
   folder (or the home's `fonts/`) load at start and on the next look change,
-  so a layout and its mod folder travel together (Herdr 98's do: its pixel
-  fonts are in `mods/win98/fonts/`).
+  so a layout and its mod folder travel together.
 - `font_weight` (100..900): the terminals' text weight. Default 500
   (Medium); 400 is Regular, 300 Light, using the family's nearest face.
 - `font_weight_bold` (100..900): bold terminal weight (default 700), using the nearest face.
@@ -784,8 +765,7 @@ A small layout using the retained sidebar and tab mods:
 Sidebar on the right: swap the two children of `root`. No sidebar: set
 `"hidden": true` on `sidebar` (the user can toggle it: `ctrl-shift-b`).
 Narrower than 160px, the sidebar mods draw a compact rail; folding resizes
-`sidebar` to 44 (76 on macOS, room for the traffic lights). On macOS,
-the tabs also leave room for the window buttons when the sidebar is narrower.
+`sidebar` to 44.
 
 ### Layouts and mods other people made
 
@@ -875,21 +855,13 @@ shortcuts must then be added by hand.
   the key does not go to the terminal program.
 - Plain ctrl+letters go to the program unless bound. Programs rely on
   ctrl+c, ctrl+d, ctrl+l, ctrl+r, ctrl+w, ctrl+a, ctrl+e, ctrl+u, ctrl+k,
-  ctrl+z and ctrl+[ (Escape); ctrl+alt is AltGr on Windows; option+digits
-  and letters type characters on many Mac keyboards (`[`, `@`). Don't pick
+  ctrl+z and ctrl+[ (Escape); ctrl+alt is AltGr on Windows. Don't pick
   these on your own. If the person asks for one, bind it and tell them what
   it takes from typing.
-- Windows AltGr and dead-key compositions type text in terminals. macOS
-  dead keys compose accents through native text input; Option keeps its
-  keyboard-layout characters rather than acting as Alt.
-- On macOS, shifted punctuation shortcuts accept both spellings from the
-  current layout: `cmd-shift-]` and `cmd-}` match the same US-layout keypress.
-  Existing `keys.json` files don't need to change.
-- The macOS menu bar runs the same commands and shows the key that keys.json
-  binds to each (string actions only). Rebinding updates the menus live.
+- Windows AltGr and dead-key compositions type text in terminals.
 - Terminal keys honor the program's negotiated Kitty mode, including on Windows.
 - Windows terminal Escape stays separate from the following key.
-- Search: `ctrl-shift-f` (Cmd-F on macOS) opens a find bar inside the focused terminal;
+- Search: `ctrl-shift-f` opens a find bar inside the focused terminal;
   Enter/Shift-Enter moves through matches and Escape closes it while the find field
   has focus. Clicking the terminal puts typing, including Escape, back in the program;
   the bar and its matches stay.
@@ -971,12 +943,11 @@ The main ones:
   `terminal.show {terminal?, pane?}`, `terminal.search` (screen and scrollback;
   find bar state stays with that terminal), `terminal.select_all {terminal?}` (selects the whole
   screen and scrollback for copying; only the alternate screen in vim and similar apps;
-  Cmd+A on macOS, no default on Linux/Windows), `terminal.copy`, `terminal.paste` (copied
-  files, such as Finder's or a clipboard manager's image, as if dropped; an image
+  no default), `terminal.copy`, `terminal.paste` (copied
+  files, such as Explorer's or a clipboard manager's image, as if dropped; an image
   alone as `terminal.paste_image` pastes it), `terminal.paste_image` (Ctrl+V: an
-  image, into a terminal on another machine: copied there, its path pasted; on
-  Windows, clipboard text is pasted; otherwise Ctrl+V goes to the program, which
-  reads the clipboard itself). TIFF and BMP clipboard
+  image, into a terminal on another machine: copied there, its path pasted;
+  otherwise clipboard text is pasted). TIFF and BMP clipboard
   images are converted to PNG before sending,
   `terminal.send_key {keys, terminal?}` (one key in keys.json syntax, defaulting to
   the focused terminal; requires an attached view and uses the terminal's current
@@ -1023,13 +994,10 @@ The main ones:
   `layout.reset {name?}` (reset a shipped layout and its clicks),
   `layout.clone {name, as?}` (duplicate, then switch; default `<name>-copy`).
 - App: `mod.clone {name, as?}` (duplicate; default `<name>-copy`), `mod.open {name}` (again: closes it), `overlay.close {id?}`, `app.help` (again: closes it), `app.palette` (again: closes it), `app.settings {section?}` (open or raise the movable Settings window and optionally select a section)
-  (sections: `look`, `machines`, `alerts`, `updates`, `privacy`, and `keyboard` on macOS; Machines lists, updates, renames and removes ssh machines; settings edit the same files you do).
-  `app.check_updates` (check on demand, including when automatic checks are off), `app.download_update` (stage a release reported by `updates().app.available`), `app.update_core` (a newer herdr-core of this generation, terminals kept;
-  never one a package manager owns), `app.welcome`, `app.whats_new`, `app.feedback {message?, from?}` (from `"person"` or `"agent"`; opens a review window, where the person can paste up to 3 screenshots; never sends until the person clicks Send), `app.reset`,
+  (sections: `look`, `machines` and `alerts`; Machines lists, updates, renames and removes ssh machines; settings edit the same files you do).
+  `app.welcome`,
   `app.theme {name}`, `app.zoom_in`, `app.zoom_out`, `app.zoom_reset`,
-  `app.update` (restart into a downloaded update),
-  `app.restart` (save layout documents and restart without requiring an update;
-  terminals keep running).
+  `app.restart` (restart Herdr; terminals keep running).
   Add a machine opens Your herd by default. Sign in to start a herd, paste an
   invite to join one, or create a one-time QR and join command for another
   device. Closing an open invite cancels its code. The Over SSH tab lists all
@@ -1053,7 +1021,7 @@ The main ones:
   out of the sidebar and machine pickers. When an SSH entry shadows a herd
   member, Switch to herd removes only the SSH entry.
 - Window: `window.minimize`, `window.maximize` (or back), `window.close`.
-- macOS: `app.quit`, `app.hide`, `app.hide_others`, `app.show_all`.
+- App: `app.quit`.
 
 When the user runs a command without a required name (a key, a click), Herdr
 asks them. **You never get a dialog**: pass every required argument, or the
@@ -1096,8 +1064,7 @@ What's about the user, never a look:
 - `notifications`: `"in_app"` (default) shows app and agent notifications as
   toasts. `"system"` sends them to the OS. Change this live in Settings > Alerts.
 - `core`: the herdr-core binary to use, when it isn't where Herdr looks
-  (PATH, the login shell's PATH, `~/.local/bin`, Homebrew, mise, Nix,
-  cargo). Read at start.
+  (PATH, `%LOCALAPPDATA%\Programs\herdr-core`, cargo). Read at start.
 - `wsl`: Windows only. Choose the distro for **This computer** in Settings → Your herd,
   then Restart (or run `app.restart`). The app and `appHome()` stay on Windows.
   Setup can install `hc` in the distro or continue without WSL. Herdr keeps the
@@ -1116,7 +1083,7 @@ What's about the user, never a look:
   terminal row height, column width and wheel/trackpad speed, used where the
   layout leaves them unset.
 - `font`, `font_size`, `font_weight`, `font_weight_bold`, `ui_font`: used where
-  the layout doesn't set its own. Herdr (main) leaves these unset. Bigger panels: `zoom`.
+  the layout doesn't set its own. Bigger panels: `zoom`.
 - `font_ligatures`: programming ligatures are off by default; set `true` to
   enable them in terminal fonts such as JetBrains Mono and Fira Code. The cursor
   and background changes (including selections) break ligatures so individual cells stay clear.
@@ -1130,56 +1097,6 @@ What's about the user, never a look:
   precedence as fonts.
 - `appearance`: `"light"` or `"dark"` always; absent, the system's. A layout
   with a light and a dark theme shows the matching one.
-- `updates`: `"auto"` (default) checks hourly, downloads and stages app updates,
-  and installs them on quit, on Restart to update, or on the next launch after
-  a crash. The first launch after the swap updates herdr-core within the same
-  generation and keeps its terminals running. `"notify"` checks hourly and
-  offers Download when an app update is available. `"off"` checks only on
-  Check now or `app.check_updates`. In both modes, choose Download and then Restart
-  to update. Core updates are manual. A nonempty `HERDR_APP_NO_UPDATE` value
-  other than `0` or `false` overrides the setting and disables in-app updates.
-  On macOS, Finder and Dock launches don’t inherit shell environment variables.
-  Set `"updates": "off"` in `settings.json` for GUI installs, including Homebrew casks.
-  Package-managed cores stay with their package manager; Settings shows available releases.
-  A core update error can be dismissed with its × or `overlay.close {id:"core-update-error"}`
-  until the error changes or the update recovers.
-  Settings → Updates keeps app and core actions together;
-  its What's new button opens the waiting update's release range, or this
-  version's notes, in the What's new window. Reading never clears the waiting-update dot.
-  Rare spotlight releases open What’s new after restart, once; otherwise a
-  quiet Updated pill lasts for that launch. A build from source never updates.
-  Curated notes come from the bundled root `CHANGELOG.md`; remote notes and
-  media are optional. `update-notes.json` records the last successful app
-  version and presented spotlights; `update-notes-cache.md` caches remote
-  notes; `update-notes-media/` caches HTTPS images (including animated WebP clips),
-  referenced below its item in the changelog as `![label](https://...)`.
-  Each version uses `### New` with `- **Headline.** detail` highlights and
-  `### Fixed` with short bullet items. Unsectioned bullets are plain items.
-  Notes expose `items` with `headline`, `detail`, `fixed`, and cached `media`
-  objects (`path`, pixel `width`, pixel `height`). Highlights use matching cards:
-  edge-to-edge media at its original aspect ratio, then headline and detail.
-  For local release-media previews only, launch with
-  `HERDR_NOTES_MEDIA_DIR=/var/tmp/herdr-notes-media`: URLs under
-  `https://media.herdr.dev/<version>/<scene>.webp` use that directory's
-  `<version>/<scene>.webp` instead of downloading. Without the variable,
-  media uses the normal HTTPS cache.
-  Mods use `updates().notes` and `presentUpdateNotes([version])` only
-  for spotlight entries actually shown expanded, not collapsed headlines.
-  macOS releases require Apple Silicon; Intel Macs must build from source.
-  Keep signed macOS bundles unchanged: don't edit their Info.plist or
-  re-sign them. On launch, an installed macOS bundle creates or repairs its
-  own `~/.local/bin/herdr-app` symlink, leaving personal files and other
-  apps' links alone. Disk-image and translocated launches don't create it.
-  Finder launches load the login shell's PATH, with the usual install
-  folders as a fallback.
-- `option_as_alt`: macOS only, `"auto"` (default), `"on"`, `"off"`, `"left"`, or `"right"`.
-  Available in Settings → Keyboard.
-  `"auto"` sends Option as Alt on US, US International, ABC and ABC-India;
-  other layouts keep native Option text and dead keys. `"on"` enables terminal
-  Alt shortcuts (including Option+E without composition); `"off"` keeps native
-  Option input on every layout. `"left"` / `"right"` makes only that Option
-  key act as Alt; the other types characters. Changes apply immediately, including layout
-  switches. Linux and Windows are unchanged.
 - `minimum_contrast`: terminal text contrast ratio, `1` (default) leaves
   program colors unchanged. Set it to `1.6` to enable the previous readability
   adjustment, or another number from `1` to `21`. Text below that ratio is
@@ -1189,30 +1106,18 @@ What's about the user, never a look:
   Changes apply immediately, including text already on screen.
 - `clipboard_write`: `false` blocks terminal programs from writing the local
   clipboard (default `true`, including remote terminals attached in this window).
-  OSC 52 accepts base64 UTF-8 text up to 1 MiB: `c` writes the system clipboard,
-  `p` writes Linux primary selection. `s` is ignored; cut buffers `0`–`7`
-  are treated as the system clipboard.
+  OSC 52 accepts base64 UTF-8 text up to 1 MiB: `c` writes the system clipboard.
+  `p` and `s` are ignored; cut buffers `0`–`7` are treated as the system clipboard.
   Clipboard reads (`?`) are never allowed.
 - `copy_on_select`: copy a mouse selection to the clipboard on release (default
   `true`). Set `false` to leave the clipboard untouched while keeping the selection
-  visible; `terminal.copy` (Cmd+C/Ctrl+Shift+C) still copies it. Where Linux
-  supports PRIMARY, terminal selections set it independently of this setting
-  and middle-click pastes it. On Wayland without PRIMARY support, middle-click
-  pastes clipboard text. Middle-click pastes the clipboard on Windows and does
-  nothing on macOS. Programs that capture the mouse still receive middle-clicks.
+  visible; `terminal.copy` (Ctrl+Shift+C) still copies it.
+  Middle-click pastes the clipboard. Programs that capture the mouse still receive middle-clicks.
   Hold Shift while dragging in programs that capture the mouse.
 - `pane_scrollbars`: `false` hides the scroll position thumb at a terminal
   pane's right edge (default `true`). It shows only when the pane has
   scrollback — never on the alternate screen (editors, pagers) — and
   drags to move through it.
-- `telemetry`: `false` stops anonymous usage data and deletes what wasn't
-  sent (on when absent; Settings → Privacy shows each report word for
-  word, and `telemetry()` in mods). Once a day the app sends counts:
-  version, OS, which known agents ran, how many spaces, tabs and
-  terminals, which layouts, shipped mods and commands were used. Never
-  terminal content, names of files, folders, spaces or the person's own
-  mods; nothing from herdr-core. `DO_NOT_TRACK=1` or `HERDR_TELEMETRY=0`
-  turns it off for one run. A build from source never sends.
 
 ## Programs: `programs.json`
 
@@ -1242,8 +1147,7 @@ has 124 programs (agents, editors, runtimes, tools, databases, infra);
   `"claude": { "run": ["my-claude"] }` or add
   `"claude-alt": { "name": "Claude (alt)", "icon": "icons/claude.svg", "run": ["my-claude-alt"] }`
   inside `programs`. Use programs or shell functions, not aliases (the launcher
-  does not expand them). On macOS both checks and the menu launcher load login profiles before
-  running the agent and leaves an interactive login shell when it ends.
+  does not expand them).
   Codex starts as `codex --no-daemon`: a shared Codex daemon would make later
   sessions use the first terminal's identity and stop with it.
   An explicit key still wins over another entry's `match`, so a personal
@@ -1252,7 +1156,7 @@ has 124 programs (agents, editors, runtimes, tools, databases, infra);
   On remote Unix machines, both the installed-agent check and launcher load
   that user's login/interactive shell for sh, bash, zsh, dash, ksh and fish, so
   its PATH includes shell-configured tools. Other shells keep the sh launcher.
-  Local Linux launches keep interactive non-login shells. Local and remote checks
+  Local and remote checks
   include functions in bash and zsh; fish checks find executables only. Installation
   checks are cached for up to a minute; changing the commands checks again.
   Invalid JSON is reported in `programs.error` (a valid file has no error).
@@ -1489,8 +1393,7 @@ definite height from their container: a `flex_1()` chain with no explicit
 plain scroll area and the virtual-list pair; `list` and `uniform_list` keep
 their own position, so pair a `Scrollbar` of the same id instead.
 `.on_drop((event, cx) => …)` on a plain layout element receives external files as
-`event.paths` (absolute paths). The feedback form accepts dropped images with
-the same limits, previews and removal as picked images.
+`event.paths` (absolute paths).
 `.id("file-row").drag_paths([absolutePath], { on: machine })` makes a plain layout
 element a file/folder drag source for terminals. Omit `on` (or use null)
 for local paths; remote paths retain their source machine. Ordinary clicks
@@ -1613,9 +1516,7 @@ All of it is in `herdr.d.ts`. In short:
   `watchFolder(dir)` (here only; poll a remote space's folder): resolves with the changed paths the next time anything
   under `dir` changes. In WSL, use Linux paths for guest files and watch results.
   `appHome()` stays on Windows.
-  On Linux, Git-ignored directories and Git objects are skipped,
-  and trees above 4096 non-ignored directories reject the watch; use a timer fallback.
-  macOS and Windows watch recursively, including ignored directories.
+  Folders are watched recursively, including ignored directories.
   A returned root path means refresh everything (the pending paths are bounded).
   At most 64 folders can have pending watches at once; further folders reject.
   Idle watches can be reclaimed to make room, so reload when starting a watch.
@@ -1629,19 +1530,17 @@ All of it is in `herdr.d.ts`. In short:
 - Window title: `setWindowTitle(title)` sets the OS window's title, which window switchers,
   taskbars and time trackers read. The last call wins; `null` restores `Herdr`. Call it when the
   title changes, not on every render.
-- App icon badge: `setBadge(text)` puts `text` on the app's Dock icon (macOS; other platforms
-  ignore it), e.g. `setBadge(blocked ? String(blocked) : null)`. The last call wins; `null` or `""`
+- App icon badge: `setBadge(text)` is accepted and ignored on Windows, e.g. `setBadge(blocked ? String(blocked) : null)`. The last call wins; `null` or `""`
   clears it.
 - System notifications: `systemNotify({ tag, title, body })` posts a native notification
-  (Notification Center on macOS) as Herdr. A newer one from this mod with the same `tag`
+  as Herdr. A newer one from this mod with the same `tag`
   replaces the older one; other mods' tags never clash with yours. `withdrawSystemNotification(tag)`
   takes it down. `nextSystemNotificationClick()` resolves with `{ tag }` when the person clicks
   one this mod posted, after Herdr comes forward; the mod decides what a click does
   (e.g. `run("agent.focus", { terminal })`). If the OS launches Herdr from a notification,
   the click waits until a copy of the mod calls `nextSystemNotificationClick()`.
   Check `window().active` if a mod's notification should only show while the person is away.
-  On macOS, run Herdr from an app bundle and use Send a test notification in Settings > Alerts
-  (`app.test_notification`) to request permission the first time.
+  Send a test notification in Settings > Alerts (`app.test_notification`) checks that they arrive.
 - `notify({ ..., action: { name, args } })` runs the command when clicked. System
   notification actions for `notify()` are available in the session that posted them.
 - This copy: `props()`, `shared(key)` / `setShared(key, value)` (every mod

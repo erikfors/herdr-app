@@ -3,12 +3,12 @@
 
 mod alert;
 mod badge;
-mod bench;
 mod commands;
 mod control;
 mod core_bin;
 mod files;
 mod hc;
+mod install_folder;
 mod keys;
 mod layout;
 mod layout_sync;
@@ -18,26 +18,18 @@ mod mirror;
 mod mirror_sync;
 mod place;
 mod persist;
-#[cfg(any(target_os = "macos", test))]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-mod macos;
-#[cfg(target_os = "macos")]
-mod macos_check;
 mod mods;
 mod mod_files;
 mod process_cwd;
 mod programs;
 mod remote_shell;
+mod restart;
 mod settings;
 mod setup;
 mod sound;
 mod spawn;
 mod sprites;
-mod telemetry;
-mod feedback;
 mod terminal;
-mod update;
-mod update_notes;
 mod vt;
 mod win32_keys;
 mod window;
@@ -52,7 +44,6 @@ Usage:
   herdr-app                        open the window
   herdr-app ls                     spaces, their tabs and terminals, in the open window
   herdr-app do <command> [args]    run a command: --name api --argv '[\"pi\"]', or one JSON object
-  herdr-app feedback <text>        draft feedback for the person to review and send
   herdr-app commands               every command, its arguments, what it does
   herdr-app status                 what the window shows, and any errors
   herdr-app shot [file.png]        save the current window frame (default: herdr-shot.png)
@@ -67,10 +58,10 @@ agents. The app shows them and arranges them in spaces and tabs.
 Home: ~/.config/herdr-app (HERDR_APP_HOME picks another).
 ";
 
-/// The folder tests put their scratch data in: `HERDR_TEST_TMPDIR` if set, else /var/tmp.
+/// The folder tests put their scratch data in: `HERDR_TEST_TMPDIR` if set, else the system temp folder.
 #[cfg(test)]
 fn test_tmp() -> std::path::PathBuf {
-    std::env::var_os("HERDR_TEST_TMPDIR").map_or_else(|| "/var/tmp".into(), Into::into)
+    std::env::var_os("HERDR_TEST_TMPDIR").map_or_else(std::env::temp_dir, Into::into)
 }
 
 /// A Windows window app has no console: answers to `herdr-app ls` and the
@@ -106,8 +97,6 @@ fn prepare_wsl_check() -> Result<(), String> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    #[cfg(target_os = "macos")]
-    macos_check::startup(&args);
     #[cfg(windows)]
     if args.len() > 1 {
         attach_console();
@@ -136,7 +125,7 @@ fn main() {
         herdr_shell::host::main_with_components(herdr_shell::FrozenComponentRegistry::default());
         return;
     }
-    if matches!(args.get(1).map(String::as_str), Some("do" | "status" | "ls" | "commands" | "feedback" | "shot")) {
+    if matches!(args.get(1).map(String::as_str), Some("do" | "status" | "ls" | "commands" | "shot")) {
         std::process::exit(control::client(&args[1..]));
     }
     // Anything else from a shell answers in the shell; only a bare launch opens the window.
@@ -153,8 +142,6 @@ fn main() {
         }
     }
 
-    #[cfg(target_os = "macos")]
-    core_bin::fill_path();
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_env("HERDR_APP_LOG")
@@ -163,16 +150,10 @@ fn main() {
         )
         .init();
 
-    update::leave_install_folder();
+    install_folder::leave();
     // A first start sizes the app to the screen and the system's text size.
     let fresh = !settings::path().exists();
-    let person = settings::load_person();
-    update::set_mode(settings::updates_setting(&person).unwrap_or_default());
-    if update::apply_on_startup() {
-        return;
-    }
 
-    telemetry::clock();
     // The core people installed; without one, the setup screen installs it.
     let choices = settings::load_connection_choices().unwrap_or_default();
     wsl::init(choices.wsl);
@@ -191,14 +172,6 @@ fn main() {
             }
         }
     };
-    #[cfg(target_os = "macos")]
-    core_bin::install_cli_link();
-    if let Ok(core) = &core {
-        update::after_update(core.clone());
-    }
-    update::start();
-    telemetry::start(settings::telemetry_setting(&person));
-    bench::start();
     if let Err(e) = mods::write_workspace() {
         eprintln!("herdr-app: cannot write {}: {e}", mods::app_dir().display());
     }
@@ -215,7 +188,6 @@ fn main() {
             settings::note_fonts(cx.text_system().all_font_names());
             settings::load_home_fonts(cx);
             mods::init(cx);
-            // Not restarted for it: the update goes in when the app quits.
             cx.on_app_quit(|cx| {
                 if let Some(active) = wsl::active()
                     && settings::load_connection_choices().is_ok_and(|choices| choices.wsl.as_deref() != Some(active))
@@ -234,13 +206,9 @@ fn main() {
                     }
                 }
                 mods::finish_shared();
-                telemetry::quit();
-                let _ = update::apply(update::Apply::Automatic);
                 async {}
             })
             .detach();
-            #[cfg(target_os = "macos")]
-            macos::init(cx);
             window::follow_notification_clicks(cx);
             if fresh {
                 let width = cx.primary_display().map(|d| f32::from(d.bounds().size.width));
@@ -266,18 +234,13 @@ pub fn open_main(core: std::sync::Arc<hc::Core>, requests: async_channel::Receiv
             let options = WindowOptions {
                 window_bounds: Some(window_bounds),
                 display_id,
-                // macOS: always see-through, so a layout can draw its own title bar
-                // live; the app drags the window (window/titlebar.rs).
                 titlebar: Some(TitlebarOptions {
                     title: Some("Herdr".into()),
-                    // Windows: hidden for good (it can't change live); the app draws it.
-                    appears_transparent: cfg!(any(target_os = "macos", windows)),
-                    traffic_light_position: cfg!(target_os = "macos").then(|| point(px(12.0), px(7.0))),
+                    // Hidden for good (it can't change live); the app draws it.
+                    appears_transparent: true,
+                    traffic_light_position: None,
                 }),
-                app_owns_titlebar_drag: cfg!(target_os = "macos"),
-                // Linux: open with the title bar the shipped layouts draw. Turning the
-                // system's off on the first render, while KWin maps the window, shrinks
-                // it to 20x20; turning it on later (a "system" layout) is fine.
+                app_owns_titlebar_drag: false,
                 window_decorations: Some(WindowDecorations::Client),
                 // Herdr Dev and other side-by-side builds get their own dock icon.
                 app_id: Some(std::env::var("HERDR_APP_ID").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "herdr-app".into())),

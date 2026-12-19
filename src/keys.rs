@@ -21,30 +21,16 @@ use std::rc::Rc;
 use herdr_shell::action::ShellAction;
 use std::collections::BTreeMap;
 
-/// The reserved shortcut that restores the default layout and keys.
-pub const ESCAPE_HATCH: &str = "ctrl-alt-shift-escape";
-
 /// The shipped keys: prefix-free; plain ctrl+letter always stays with the
-/// program. Herdr uses ctrl+shift (defaults/keys.json), or cmd on macOS
-/// (defaults/keys.macos.json, with Mac terminal editing keys).
-#[cfg(not(target_os = "macos"))]
+/// program. Herdr uses ctrl+shift (defaults/keys.json).
 pub const DEFAULTS: &str = include_str!("../defaults/keys.json");
-#[cfg(target_os = "macos")]
-pub const DEFAULTS: &str = include_str!("../defaults/keys.macos.json");
 
 // Exact originals from release tags, deduplicated across v0.1.4–v0.1.15.
 // Keep these when defaults change: only untouched shipped files may migrate.
-#[cfg(any(not(target_os = "macos"), test))]
 const SHIPPED_KEYS: &[&str] = &[
     include_str!("keys/shipped/v0.1.4-keys.json"),
     include_str!("keys/shipped/v0.1.5-keys.json"),
     include_str!("keys/shipped/v0.1.12-keys.json"),
-];
-#[cfg(any(target_os = "macos", test))]
-const SHIPPED_MACOS_KEYS: &[&str] = &[
-    include_str!("keys/shipped/v0.1.4-keys.macos.json"),
-    include_str!("keys/shipped/v0.1.5-keys.macos.json"),
-    include_str!("keys/shipped/v0.1.15-keys.macos.json"),
 ];
 
 #[derive(serde::Deserialize)]
@@ -104,26 +90,14 @@ pub fn listing() -> Vec<(String, String, String)> {
             }
         }
     }
-    out.push(("global".into(), ESCAPE_HATCH.into(), "app.reset".into()));
     out
 }
 
 /// Display a binding using the native platform's modifier labels.
 pub fn shortcut_label(binding: &str) -> String {
-    let mac = cfg!(target_os = "macos");
-    let os = if mac {
-        gpui::OperatingSystem::Mac
-    } else if cfg!(target_os = "windows") {
-        gpui::OperatingSystem::Windows
-    } else {
-        gpui::OperatingSystem::Linux
-    };
-    let separator = if mac { "" } else { " " };
-    let [ctrl, alt, shift, platform, function] = if mac {
-        ["⌃", "⌥", "⇧", "⌘", "Fn"]
-    } else {
-        ["Ctrl", "Alt", "⇧", "Super", "Fn"]
-    };
+    let os = gpui::OperatingSystem::Windows;
+    let separator = " ";
+    let [ctrl, alt, shift, platform, function] = ["Ctrl", "Alt", "⇧", "Super", "Fn"];
     binding.split_whitespace().map(|stroke| {
         let Ok(gpui::Keystroke { modifiers, key, .. }) = gpui::Keystroke::parse_with_os(stroke, os) else {
             return stroke.to_owned();
@@ -211,11 +185,7 @@ fn valid_action(action: &str) -> bool {
 
 /// Reads keys.json, installing or updating untouched defaults, or says what's wrong.
 pub fn load(cx: &App) -> Result<Vec<KeyBinding>, String> {
-    #[cfg(not(target_os = "macos"))]
-    let originals = SHIPPED_KEYS;
-    #[cfg(target_os = "macos")]
-    let originals = SHIPPED_MACOS_KEYS;
-    parse(&load_text(&path(), DEFAULTS, originals)?, cx)
+    parse(&load_text(&path(), DEFAULTS, SHIPPED_KEYS)?, cx)
 }
 
 fn load_text(path: &std::path::Path, defaults: &str, originals: &[&str]) -> Result<String, String> {
@@ -260,10 +230,6 @@ pub fn parse(text: &str, cx: &App) -> Result<Vec<KeyBinding>, String> {
                     continue;
                 }
             }
-            if keys == ESCAPE_HATCH {
-                problems.push(format!("{ESCAPE_HATCH} is reserved for resetting Herdr"));
-                continue;
-            }
             let action: Box<dyn gpui::Action> = if let Binding::Object(value) = action {
                 Box::new(CommandBinding { value: value.clone() })
             } else if string.as_deref() == Some("terminal") {
@@ -274,11 +240,7 @@ pub fn parse(text: &str, cx: &App) -> Result<Vec<KeyBinding>, String> {
                 Box::new(NoAction)
             } else {
                 let action = string.as_ref().expect("string binding");
-                #[cfg(target_os = "macos")]
-                let native = crate::macos::action(action);
-                #[cfg(not(target_os = "macos"))]
-                let native: Option<Box<dyn gpui::Action>> = None;
-                native.unwrap_or_else(|| Box::new(ShellAction::new(action.clone())))
+                Box::new(ShellAction::new(action.clone()))
             };
             let binding = KeyBinding::load_with_dummy_mapper(keys, action, predicate.clone(), false, None, cx.platform_info().os);
             match binding {
@@ -306,12 +268,8 @@ pub fn install(bindings: Vec<KeyBinding>, cx: &mut App) {
     cx.bind_keys(kit);
     cx.bind_keys(bindings);
     cx.bind_keys([
-        KeyBinding::new(ESCAPE_HATCH, ShellAction::new("app.reset"), None),
         KeyBinding::new("escape", ShellAction::new("overlay.close"), Some("Overlay")),
     ]);
-    // The menu bar shows the keys it finds when it's built.
-    #[cfg(target_os = "macos")]
-    crate::macos::refresh_menus(cx);
 }
 
 #[cfg(test)]
@@ -319,26 +277,26 @@ mod tests {
     #[test]
     fn shortcut_labels_follow_the_key_grammar() {
         use super::shortcut_label;
-        for (keys, linux, mac) in [
-            ("ctrl-shift-t", "Ctrl ⇧ T", "⌃⇧T"),
-            ("sHiFt-cTrL->", "Ctrl ⇧ >", "⌃⇧>"),
-            ("ctrl->", "Ctrl >", "⌃>"),
-            ("ctrl-a->ä", "Ctrl A", "⌃A"),
-            ("ctrl--", "Ctrl -", "⌃-"),
-            ("-", "-", "-"),
-            ("f2", "F2", "F2"),
-            ("ctrl-shift", "Ctrl ⇧", "⌃⇧"),
-            ("shift-ctrl", "Ctrl ⇧", "⌃⇧"),
-            ("cmd-alt-shift-ctrl-fn", "Ctrl Alt Super Fn ⇧", "⌃⌥⌘Fn⇧"),
-            ("secondary-T f2 ctrl--", "Ctrl ⇧ T, F2, Ctrl -", "⇧⌘T, F2, ⌃-"),
-            ("ctrl-a", "Ctrl A", "⌃A"),
-            ("ctrl a", "Ctrl, A", "⌃, A"),
-            ("shift-a", "⇧ A", "⇧A"),
-            ("shift a", "⇧, A", "⇧, A"),
-            ("shift-pageup win-]", "⇧ Page Up, Super ]", "⇧Page Up, ⌘]"),
-            ("   ", "", ""),
+        for (keys, label) in [
+            ("ctrl-shift-t", "Ctrl ⇧ T"),
+            ("sHiFt-cTrL->", "Ctrl ⇧ >"),
+            ("ctrl->", "Ctrl >"),
+            ("ctrl-a->ä", "Ctrl A"),
+            ("ctrl--", "Ctrl -"),
+            ("-", "-"),
+            ("f2", "F2"),
+            ("ctrl-shift", "Ctrl ⇧"),
+            ("shift-ctrl", "Ctrl ⇧"),
+            ("cmd-alt-shift-ctrl-fn", "Ctrl Alt Super Fn ⇧"),
+            ("secondary-T f2 ctrl--", "Ctrl ⇧ T, F2, Ctrl -"),
+            ("ctrl-a", "Ctrl A"),
+            ("ctrl a", "Ctrl, A"),
+            ("shift-a", "⇧ A"),
+            ("shift a", "⇧, A"),
+            ("shift-pageup win-]", "⇧ Page Up, Super ]"),
+            ("   ", ""),
         ] {
-            assert_eq!(shortcut_label(keys), if cfg!(target_os = "macos") { mac } else { linux }, "{keys}");
+            assert_eq!(shortcut_label(keys), label, "{keys}");
         }
     }
 
@@ -347,10 +305,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("herdr-keys-migration-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("keys.json");
-        for (defaults, originals) in [
-            (include_str!("../defaults/keys.json"), super::SHIPPED_KEYS),
-            (include_str!("../defaults/keys.macos.json"), super::SHIPPED_MACOS_KEYS),
-        ] {
+        for (defaults, originals) in [(include_str!("../defaults/keys.json"), super::SHIPPED_KEYS)] {
             for original in originals {
                 std::fs::write(&path, original).unwrap();
                 assert_eq!(super::load_text(&path, defaults, originals).unwrap(), defaults);
@@ -380,47 +335,6 @@ mod tests {
         assert_eq!(super::current("pane.zoom"), "pane.zoom");
     }
 
-    #[cfg(target_os = "macos")]
-    #[gpui::test]
-    fn mac_shifted_punctuation_matches_existing_keys_files(cx: &mut gpui::TestAppContext) {
-        use gpui::{KeybindingKeystroke, Keystroke, OperatingSystem};
-        let bindings = cx.read(|cx| super::parse(include_str!("../defaults/keys.macos.json"), cx)).unwrap();
-        for (base, shifted) in [("]", "}"), ("[", "{")] {
-            let event = Keystroke {
-                unshifted_key: Some(base.into()),
-                ..Keystroke::parse_with_os(&format!("cmd-{shifted}"), OperatingSystem::Mac).unwrap()
-            };
-            assert!(bindings.iter().any(|binding| binding.match_keystrokes(&[event.clone()]) == Some(false)));
-        }
-        // Layout-derived aliases, not a US punctuation lookup table.
-        for (base, shifted) in [("=", "+"), ("-", "_"), ("ö", "Ö"), ("č", "Č"), ("7", "/")] {
-            let event = Keystroke {
-                unshifted_key: Some(base.into()),
-                ..Keystroke::parse_with_os(&format!("cmd-{shifted}"), OperatingSystem::Mac).unwrap()
-            };
-            for keys in [format!("cmd-shift-{base}"), format!("cmd-{shifted}")] {
-                let target = KeybindingKeystroke::from_keystroke(Keystroke::parse_with_os(&keys, OperatingSystem::Mac).unwrap());
-                assert!(event.should_match(&target), "{keys}");
-            }
-        }
-        assert!(Keystroke::parse("cmd-shift-]").unwrap().unshifted_key.is_none());
-        assert!(Keystroke::default().unshifted_key.is_none());
-    }
-
-    #[cfg(target_os = "linux")]
-    #[gpui::test]
-    fn linux_help_binding_matches_shifted_slash(cx: &mut gpui::TestAppContext) {
-        // Linux reports Ctrl+Shift+/ as Ctrl+? without the Shift modifier.
-        let event = gpui::Keystroke::parse("ctrl-?").unwrap();
-        let defaults: serde_json::Value = serde_json::from_str(super::DEFAULTS).unwrap();
-        let help = defaults["global"].as_object().unwrap().iter()
-            .filter(|(_, action)| action.as_str() == Some("app.help"))
-            .map(|(keys, action)| (keys.clone(), action.clone()))
-            .collect::<serde_json::Map<_, _>>();
-        let bindings = cx.read(|cx| super::parse(&serde_json::json!({ "global": help }).to_string(), cx)).unwrap();
-        assert!(bindings.iter().any(|binding| binding.match_keystrokes(&[event.clone()]) == Some(false)));
-    }
-
     #[gpui::test]
     fn object_bindings_pass_named_typed_arguments(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
@@ -437,23 +351,6 @@ mod tests {
         let bindings = cx.read(|cx| super::parse(r#"{"global":{"f6":{"command":"app.help"}}}"#, cx)).unwrap();
         let action = bindings[0].action().as_any().downcast_ref::<super::CommandBinding>().unwrap();
         assert_eq!(action.command().unwrap(), ("app.help".into(), json!({})));
-    }
-
-    #[cfg(target_os = "macos")]
-    #[gpui::test]
-    fn object_bindings_resolve_native_app_actions_after_validation(cx: &mut gpui::TestAppContext) {
-        use serde_json::json;
-        for name in ["app.quit", "app.hide", "app.hide_others", "app.show_all", "app.settings"] {
-            let bindings = cx.read(|cx| super::parse(&json!({"global":{"f6":{"command":name}}}).to_string(), cx)).unwrap();
-            let action = bindings[0].action().as_any().downcast_ref::<super::CommandBinding>().unwrap();
-            let (command, args) = action.command().unwrap();
-            assert_eq!(args, json!({}));
-            let native = crate::macos::action(&command).unwrap();
-            let expected = crate::macos::action(name).unwrap();
-            assert!(native.partial_eq(expected.as_ref()));
-            let bad = super::CommandBinding { value: json!({"command":name,"args":{"typo":true}}).as_object().unwrap().clone() };
-            assert!(bad.command().is_err());
-        }
     }
 
     #[gpui::test]
@@ -495,9 +392,7 @@ mod tests {
 
     #[gpui::test]
     fn shipped_keys_load(cx: &mut gpui::TestAppContext) {
-        for keys in [include_str!("../defaults/keys.json"), include_str!("../defaults/keys.macos.json")] {
-            assert_eq!(cx.read(|cx| super::parse(keys, cx)).err(), None);
-        }
+        assert_eq!(cx.read(|cx| super::parse(include_str!("../defaults/keys.json"), cx)).err(), None);
     }
 
     #[gpui::test]

@@ -134,23 +134,10 @@ struct Calls {
     shared: BTreeMap<String, Value>,
 }
 
-fn updates(app: &str, core: &str) -> Value {
-    json!({
-        "app": {
-            "version": "0.1.0",
-            "updates": app != "source",
-            "ready": (app == "ready").then_some("0.1.1"),
-            "available": matches!(app, "available" | "downloading" | "failed").then_some("0.1.1"),
-            "downloading": app == "downloading",
-            "error": (app == "failed").then_some("offline"),
-        },
-        "core": {"version":"0.1.5", "ready":(core == "ready").then_some("0.1.6"), "managed":(core == "managed").then_some("homebrew"), "error":(core == "error").then_some("offline"), "updating":core == "updating"},
-        "mode": "auto", "off_because": null, "check_failed": false,
-        "checked":1700000000, "checks":app != "source", "checking":false
-    })
-}
+/// A window built from the shipped sheet mods (sidebar first, tabs above the panes).
+const SHEET_LAYOUT: &str = r#"{"id":"root","type":"row","titlebar":"none","traffic_lights":[12,16],"background":"chrome","terminal_padding":[6,18],"children":[{"id":"sidebar","type":"column","size":{"px":268},"min":44,"max":480,"resizable":false,"children":[{"id":"sidebar-top","type":"block","size":{"px":46},"window_drag":true,"content":{"mod":"sheet-side","props":{"part":"top"}}},{"id":"sidebar-lists","type":"column","divider":{"width":1,"color":"border","hover":"accent","active":"accent"},"children":[{"id":"spaces","type":"block","size":{"weight":1},"min":90,"content":{"mod":"sheet-side","props":{"part":"spaces"}}},{"id":"agents","type":"block","size":{"weight":1},"min":90,"content":{"mod":"sheet-side","props":{"part":"agents"}}}]},{"id":"sidebar-footer","type":"block","size":{"px":32},"content":{"mod":"sheet-side","props":{"part":"foot"}}}]},{"id":"work","type":"column","resizable":false,"children":[{"id":"tabs","type":"block","size":{"px":46},"window_drag":true,"content":{"mod":"sheet-tabs"}},{"id":"work-body","type":"row","resizable":false,"children":[{"id":"sheet-left-margin","type":"row","size":{"px":8},"hidden":true,"children":[]},{"id":"sheet","type":"row","background":"background","corners":{"radii":[11,11,11,11],"outside":"chrome"},"children":[{"id":"main","type":"block","background":"border","content":{"tab":"active","pane":{"gap":1,"background":"background","border":{"width":1,"color":"background"},"focus":{"width":1,"color":"accent"},"focus_lone":false,"veil":0.15,"lone":true,"header":{"content":{"mod":"sheet-pane"},"program_background":true,"height":32}}}},{"id":"panel","type":"column","hidden":true,"size":{"px":368},"min":280,"max":900,"children":[{"id":"panel-body","type":"stack","active":"files","children":[{"id":"files","type":"block","content":{"mod":"files","props":{"bare":true}}},{"id":"changes","type":"block","content":{"mod":"changes","props":{"bare":true}}}]}],"padding":[1,0]}],"divider":{"width":1,"color":"border"}},{"id":"sheet-right-margin","type":"row","size":{"px":8},"children":[]}]},{"id":"work-bottom","type":"row","size":{"px":8},"children":[]}]}]}"#;
 
-fn fixture(populated: bool, props: Value, update: Value) -> BTreeMap<String, Value> {
+fn fixture(populated: bool, props: Value) -> BTreeMap<String, Value> {
     let program =
         json!({"key":"pi", "name":"Pi", "icon":null, "tint":true, "tile":"#334455", "color":"#aabbcc", "shell":false, "agent":true});
     let mut values = BTreeMap::from([
@@ -158,14 +145,12 @@ fn fixture(populated: bool, props: Value, update: Value) -> BTreeMap<String, Val
         ("checking".into(), json!(false)),
         ("machines".into(), json!([{ "name": null, "layout": "ready" }])),
         ("spaces".into(), json!([])), ("agents".into(), json!([])), ("terminals".into(), json!([])), ("terminalRows".into(), Value::Null), ("panes".into(), json!([])), ("focused".into(), Value::Null),
-        ("layout".into(), serde_json::from_str(include_str!("../../defaults/layouts/main.json")).unwrap()),
+        ("layout".into(), serde_json::from_str(SHEET_LAYOUT).unwrap()),
         ("layoutOptions".into(), json!({})),
         ("layouts".into(), json!(crate::window::shipped_layouts())),
         ("theme".into(), serde_json::to_value(&*crate::settings::theme()).unwrap()),
         ("settings".into(), serde_json::to_value(crate::settings::Settings::default()).unwrap()),
         ("themes".into(), json!([{"name":"graphite", "colors": &*crate::settings::theme()}])),  ("fonts".into(), json!(["Monospace", "Sans"])),
-        ("updates".into(), update),
-        ("telemetry".into(), json!({"enabled":true,"setting":true,"sends":true,"off_because":null,"endpoint":"https://invalid.example", "draft":{},"queued":[],"last_sent":null})),
         ("window".into(), json!({"platform":"linux","titlebar":"none","buttons":true,"maximized":false,"fullscreen":false,"active":true,"visible":true})),
         ("placement".into(), Value::Null),
         ("home".into(), json!("/fixture")), ("appHome".into(), json!("/fixture/app")),
@@ -194,11 +179,6 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
     for (name, value) in values {
         module = module.function(name, move |_| Ok(to_host(&value)));
     }
-    module = module.function("feedbackPreview", |a| {
-        Ok(to_host(
-            &json!({"available":true,"body":{"message":a.string(0)?,"email":a.string(1)?}}),
-        ))
-    });
     let shared = calls.clone();
     module = module.function("shared", move |a| {
         Ok(shared.borrow().shared.get(a.string(0)?).map(to_host).unwrap_or(HostValue::Null))
@@ -208,7 +188,7 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
         shared.borrow_mut().shared.insert(a.string(0)?.into(), from_host(a.value(1)?));
         Ok(HostValue::Null)
     });
-    for name in ["run", "playSound", "setAgentOrder", "setWindowTitle", "setBadge", "systemNotify", "withdrawSystemNotification", "openOverlay", "closeOverlay", "notify", "presentUpdateNotes"] {
+    for name in ["run", "playSound", "setAgentOrder", "setWindowTitle", "setBadge", "systemNotify", "withdrawSystemNotification", "openOverlay", "closeOverlay", "notify"] {
         let calls = calls.clone();
         module = module.function(name, move |a| {
             if name == "run" {
@@ -228,17 +208,13 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
             })
         });
     }
-    for name in ["feedbackPasteImage", "feedbackClearImages", "feedbackAttachImages"] {
-        module = module.function(name, |_| Ok(HostValue::Null));
-    }
-    module = module.async_function("feedbackPickImages", |_| Ok(async { Ok(HostValue::Array(vec![])) }));
     module = module.async_function("knownAgents", |_| Ok(async { Ok(HostValue::Array(vec![])) }));
     module = module.async_function("pickFolder", |_| Ok(async { Ok(HostValue::Null) }));
     module = module.async_function("pickFiles", |_| Ok(async { Ok(HostValue::Null) }));
     module = module.async_function("nextCommand", |_| Ok(std::future::pending::<herdr_shell::HostResult>()));
     module = module.async_function("nextSystemNotificationClick", |_| Ok(std::future::pending::<herdr_shell::HostResult>()));
     module = module.cancellable_async_function("watchFolder", HostValue::Array(vec![]), |_| Ok(std::future::pending::<herdr_shell::HostResult>()));
-    for name in ["exec", "hc", "readTextFile", "writeTextFile", "sendFeedback"] {
+    for name in ["exec", "hc", "readTextFile", "writeTextFile"] {
         let calls = calls.clone();
         module = module.async_function(name, move |a| {
             let first = a.get(0).map(from_host).unwrap_or(Value::Null);
@@ -256,6 +232,9 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
                 }
                 "hc" if first == json!(["machine", "add", "host", "--json"]) => {
                     Some(json!({"code":1,"stdout":"{\"error\":{\"kind\":\"host_key\",\"message\":\"unknown host key\"}}","stderr":""}))
+                }
+                "hc" if first == json!(["--json", "server", "status"]) => {
+                    Some(json!({"code":0,"stdout":"{\"version\":\"0.1.5\"}","stderr":""}))
                 }
                 "hc" if first == json!(["--json", "network", "status"]) => {
                     Some(json!({"code":0,"stdout":"{\"joined\":false,\"admin\":false}","stderr":""}))
@@ -390,7 +369,7 @@ fn changes_retries_when_the_files_copy_owning_its_git_scan_closes_or_reloads(cx:
             let calls = git_calls.clone();
             let preview_reads = Rc::new(Cell::new(0));
             let reads = preview_reads.clone();
-            let mut values = fixture(true, Value::Null, updates("current", "current"));
+            let mut values = fixture(true, Value::Null);
             values.insert("focused".into(), Value::Null);
             let herdr = module(values, Rc::new(RefCell::new(Calls::default())))
                 .async_function("exec", move |a| {
@@ -568,10 +547,9 @@ fn describe(
     entry: &str,
     populated: bool,
     props: Value,
-    update: Value,
     setup: Option<&str>,
 ) -> anyhow::Result<String> {
-    describe_with_values(cx, staged, entry, fixture(populated, props, update), setup)
+    describe_with_values(cx, staged, entry, fixture(populated, props), setup)
 }
 
 fn describe_with_values(
@@ -621,7 +599,7 @@ fn shipped_initial_descriptions(cx: &mut TestAppContext) {
     let mut count = 0;
     for entry in &entries {
         for populated in [false, true] {
-            let mut values = fixture(populated, props(), updates("current", "current"));
+            let mut values = fixture(populated, props());
             if matches!(entry.as_str(), "mods/sheet-side" | "mods/sheet-tabs") {
                 values.insert("checking".into(), json!(true));
             }
@@ -649,7 +627,7 @@ fn herdr_sidebar_renders_its_lists_and_menus(cx: &mut TestAppContext) {
         (json!({"menu":"machines"}), "Manage machines"),
         (json!({"menu":"space","space":"s1"}), "Color"),
     ] {
-        let mut values = fixture(true, props, updates("current", "current"));
+        let mut values = fixture(true, props);
         values.insert("checking".into(), json!(true));
         let tree = describe_with_values(cx, &staged, "mods/sheet-side", values, None).unwrap();
         assert!(tree.contains(expected), "{tree}");
@@ -663,7 +641,7 @@ fn a_described_mod_leaves_no_folder_behind(cx: &mut TestAppContext) {
     cx.update(herdr_shell::init);
     let staged = Staged::new();
     let path = staged.0.clone();
-    describe(cx, &staged, "mods/agents", true, props(), updates("current", "current"), None).unwrap();
+    describe(cx, &staged, "mods/agents", true, props(), None).unwrap();
     drop(staged);
     cx.run_until_parked();
     assert!(!path.exists(), "left behind: {:?}", std::fs::read_dir(&path).map(|d| d.flatten().map(|e| e.file_name()).collect::<Vec<_>>()));
@@ -674,7 +652,7 @@ fn brand_leaves_room_for_macos_traffic_lights_only_outside_full_screen(cx: &mut 
     cx.update(herdr_shell::init);
     let staged = Staged::new();
     for (fullscreen, inset) in [(false, true), (true, false)] {
-        let mut values = fixture(true, props(), updates("current", "current"));
+        let mut values = fixture(true, props());
         values.insert("window".into(), json!({"platform":"macos","titlebar":"none","fullscreen":fullscreen,"buttons":false}));
         let tree = describe_with_values(cx, &staged, "mods/workspace-chrome", values, None).unwrap();
         let root = tree.lines().next().unwrap();
@@ -699,7 +677,7 @@ fn tabs_leave_room_for_macos_traffic_lights(cx: &mut TestAppContext) {
         ("linux", "none", false, 44, true, 1.0, 10),
         ("windows", "none", false, 44, true, 1.0, 10),
     ] {
-        let mut values = fixture(true, props(), updates("current", "current"));
+        let mut values = fixture(true, props());
         values.insert("window".into(), json!({"platform":platform,"titlebar":titlebar,"fullscreen":fullscreen,"buttons":false}));
         values.get_mut("settings").unwrap()["zoom"] = json!(zoom);
         let layout = values.get_mut("layout").unwrap();
@@ -720,7 +698,7 @@ fn herdr_tabs_keep_window_controls_and_the_active_tab_in_narrow_windows(cx: &mut
     let staged = Staged::new();
     for platform in ["linux", "windows"] {
         for (width, sidebar, panels) in [(640, 268, true), (530, 268, false), (420, 268, false), (420, 44, true)] {
-            let mut values = fixture(true, props(), updates("current", "current"));
+            let mut values = fixture(true, props());
             values.insert("checking".into(), json!(true));
             values.insert("window".into(), json!({"platform":platform,"buttons":true,"maximized":true}));
             values.get_mut("settings").unwrap()["zoom"] = json!(1.6);
@@ -741,7 +719,7 @@ fn herdr_tabs_clear_the_native_traffic_lights_on_a_rail(cx: &mut TestAppContext)
     cx.update(herdr_shell::init);
     let staged = Staged::new();
     for (fullscreen, sidebar, inset) in [(false, 44, 32), (false, 268, 11), (true, 44, 11)] {
-        let mut values = fixture(true, props(), updates("current", "current"));
+        let mut values = fixture(true, props());
         values.insert("checking".into(), json!(true));
         values.insert("window".into(), json!({"platform":"macos","titlebar":"none","fullscreen":fullscreen,"buttons":false}));
         values.get_mut("layout").unwrap()["children"][0]["size"]["px"] = json!(sidebar);
@@ -757,7 +735,7 @@ fn windows_tab_buttons_use_matching_vector_icons(cx: &mut TestAppContext) {
     let staged = Staged::new();
     for platform in ["windows", "linux"] {
         for maximized in [false, true] {
-            let mut values = fixture(true, props(), updates("current", "current"));
+            let mut values = fixture(true, props());
             values.insert("window".into(), json!({"platform":platform,"buttons":true,"maximized":maximized}));
             let tree = describe_with_values(cx, &staged, "mods/tabs", values, None).unwrap();
             if platform == "windows" {
@@ -780,7 +758,7 @@ fn font_pickers_contain_scroll_on_the_wrapper(cx: &mut TestAppContext) {
         let mut p = props();
         p["section"] = json!("look");
         let tree = describe(
-            cx, &staged, "frame/settings", true, p, updates("current", "current"),
+            cx, &staged, "frame/settings", true, p,
             Some(&format!("this.picking = '{which}';")),
         ).unwrap();
         let scroll = tree.lines().find(|line| line.contains(&format!("st-fl-{which}"))).unwrap();
@@ -1014,11 +992,7 @@ export default class Demo extends View {
     assert!(tree.contains("log=\""), "{tree}");
     context.simulate_mouse_up(point(px(290.), px(8.)), MouseButton::Left, Modifiers::default());
     settle(&mut context);
-    let (copy, select_all) = if cfg!(target_os = "macos") {
-        ("cmd-c", "cmd-a")
-    } else {
-        ("ctrl-c", "ctrl-a")
-    };
+    let (copy, select_all) = ("ctrl-c", "ctrl-a");
     let copied_text = |context: &mut VisualTestContext| {
         context.simulate_keystrokes(copy);
         context.update(|_, cx| cx.read_from_clipboard().unwrap().text().unwrap())
@@ -1077,7 +1051,7 @@ export default class Demo extends View {
         context.simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
         context.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
     };
-    let select_all = if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" };
+    let select_all = "ctrl-a";
 
     for literal in [true, false, false, true] {
         context.run_until_parked();
@@ -1166,7 +1140,7 @@ fn theme_tiles_show_the_full_name_on_hover(cx: &mut TestAppContext) {
     let long = "catppuccin-macchiato";
     let mut p = props();
     p["section"] = json!("look");
-    let mut values = fixture(true, p, updates("current", "current"));
+    let mut values = fixture(true, p);
     let theme = values["theme"].clone();
     values.insert("themes".into(), json!([{ "name": long, "light": false, "colors": theme }]));
     let mut settings = values["settings"].clone();
@@ -1184,7 +1158,7 @@ fn confirm_dialog_background_follows_the_frame_corners(cx: &mut TestAppContext) 
     let mut p = props();
     p["title"] = json!("Close space?");
     p["command"] = json!({"name": "space.close", "args": {"id": "s1"}});
-    let tree = describe(cx, &staged, "mods/confirm", true, p, updates("current", "current"), None).unwrap();
+    let tree = describe(cx, &staged, "mods/confirm", true, p, None).unwrap();
     let root = tree.lines().find(|l| l.contains(":id[Str(\"confirm\")]")).unwrap();
     assert!(root.contains(".rounded[Number(8.0)]"), "the dialog background must follow the frame's corners: {root}");
 }
@@ -1194,7 +1168,7 @@ fn pane_header_divider_faces_the_terminal(cx: &mut TestAppContext) {
     cx.update(herdr_shell::init);
     let staged = Staged::new();
     for (position, reveal) in [("bottom", "always"), ("top", "always"), ("", "always"), ("bottom", "hover"), ("top", "hover")] {
-        let mut values = fixture(true, props(), updates("current", "current"));
+        let mut values = fixture(true, props());
         values.insert("layout".into(), json!({
             "id": "root", "type": "column", "children": [
                 {"id": "hidden", "type": "block", "hidden": true,
@@ -1246,7 +1220,7 @@ fn long_space_names_use_the_sidebar_width(cx: &mut TestAppContext) {
     cx.update(herdr_shell::init);
     let staged = Staged::new();
     let name = "quarterly infrastructure cost review";
-    let mut values = fixture(true, props(), updates("current", "current"));
+    let mut values = fixture(true, props());
     let spaces = values.get_mut("spaces").unwrap().as_array_mut().unwrap();
     spaces[0]["name"] = json!(name);
     // A worktree of the first space's repo, drawn nested under it.
@@ -1286,7 +1260,7 @@ fn rebuilt_machine_offers_connect_only_for_identity_mismatch(cx: &mut TestAppCon
             "this.machines = [{{name:'cloud', state:{}, why:{}, target:'host'}}]; this.folded.add('cloud');",
             json!(state), json!(why)
         );
-        let tree = describe(cx, &staged, "mods/spaces", false, props(), updates("current", "current"), Some(&setup)).unwrap();
+        let tree = describe(cx, &staged, "mods/spaces", false, props(), Some(&setup)).unwrap();
         assert_eq!(tree.contains("machine-connect-cloud"), offered, "{state}/{why}: {tree}");
         assert_eq!(tree.contains("rebuilt ·"), offered, "{tree}");
         assert_eq!(tree.contains("This machine was rebuilt or replaced. Click to connect to the new one."), offered, "{tree}");
@@ -1300,12 +1274,12 @@ fn machine_logout_warning_tracks_current_remote_state(cx: &mut TestAppContext) {
     let staged = Staged::new();
     for state in ["false", "true", "null", "undefined"] {
         let setup = format!("this.tab = 'ssh'; this.hosts = []; this.added = [{{name:'cloud', target:'host', keeps_running_after_logout:{state}, logout_linger_user:'-alice'}}];");
-        let tree = describe(cx, &staged, "mods/machine-add", false, props(), updates("current", "current"), Some(&setup)).unwrap();
+        let tree = describe(cx, &staged, "mods/machine-add", false, props(), Some(&setup)).unwrap();
         assert_eq!(tree.contains("Agents on cloud stop when you disconnect"), state == "false", "{tree}");
         assert_eq!(tree.contains("ma-logout-copy-cloud"), state == "false", "{tree}");
         if state == "false" { assert!(tree.contains("sudo loginctl enable-linger -- -alice"), "{tree}"); }
         let setup = format!("this.machines = [{{name:'cloud', target:'host', state:'connected', keeps_running_after_logout:{state}}}];");
-        let tree = describe(cx, &staged, "mods/spaces", false, props(), updates("current", "current"), Some(&setup)).unwrap();
+        let tree = describe(cx, &staged, "mods/spaces", false, props(), Some(&setup)).unwrap();
         assert_eq!(tree.contains("machine-logout-cloud"), state == "false", "{tree}");
     }
 }
@@ -1315,7 +1289,7 @@ fn machine_picker_keeps_long_lists_scrollable(cx: &mut TestAppContext) {
     cx.update(herdr_shell::init);
     let staged = Staged::new();
     let tree = describe(
-        cx, &staged, "mods/machine-add", false, props(), updates("current", "current"),
+        cx, &staged, "mods/machine-add", false, props(),
         Some("this.tab = 'ssh'; this.hosts = Array.from({length: 30}, (_, i) => ({alias: `host-${i}`, aliases: []}));"),
     ).unwrap();
     let scroll = tree.lines().find(|line| line.contains("ma-hosts")).unwrap();
@@ -1330,7 +1304,7 @@ fn machine_add_needing_input_keeps_the_picker_and_shows_instructions(cx: &mut Te
     cx.update(herdr_shell::init);
     let staged = Staged::new();
     let calls = Rc::new(RefCell::new(Calls::default()));
-    let policy = Policy::new().with_host_module(module(fixture(false, props(), updates("current", "current")), calls.clone())).unwrap();
+    let policy = Policy::new().with_host_module(module(fixture(false, props()), calls.clone())).unwrap();
     let root = staged.wrapper("mods/machine-add", "this.typed = 'host'; this.add('host', cx);");
     let window = cx.add_window(|_, _| Empty);
     let mut session = window.update(cx, |_, window, cx| {
@@ -1357,7 +1331,7 @@ fn palette_lists_the_entries_mods_declare_in_their_mod_json(cx: &mut TestAppCont
     std::fs::create_dir_all(&probe).unwrap();
     std::fs::write(probe.join("main.js"), "export default () => null;").unwrap();
     std::fs::write(probe.join("mod.json"), r#"{"place":"none","palette":[{"title":"Probe entry","command":"mod.open","args":{"name":"probe"},"words":"zebra"}]}"#).unwrap();
-    let mut values = fixture(true, props(), updates("current", "current"));
+    let mut values = fixture(true, props());
     values.insert("appHome".into(), json!(staged.0.to_string_lossy()));
     let calls = Rc::new(RefCell::new(Calls::default()));
     let home = staged.0.join("login-home");
@@ -1382,148 +1356,13 @@ fn palette_lists_the_entries_mods_declare_in_their_mod_json(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn option_key_settings_are_only_shown_on_macos(cx: &mut TestAppContext) {
+fn settings_sections_render(cx: &mut TestAppContext) {
     cx.update(herdr_shell::init);
     let staged = Staged::new();
-    for platform in ["linux", "windows", "macos"] {
-        let mut p = props();
-        p["section"] = json!("keyboard");
-        let mut values = fixture(true, p, updates("current", "current"));
-        values.insert("window".into(), json!({"platform":platform}));
-        let tree = describe_with_values(cx, &staged, "frame/settings", values, None).unwrap();
-        for value in ["auto", "on", "off", "left", "right"] {
-            assert_eq!(tree.contains(&format!("st-option-{value}")), platform == "macos", "{platform}: {tree}");
-        }
-        assert_eq!(tree.contains("st-s-keyboard"), platform == "macos", "{platform}: {tree}");
-    }
-}
-
-#[gpui::test]
-fn settings_sections_and_updates(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
-    let start = Instant::now();
-    let staged = Staged::new();
-    for section in ["look", "alerts", "privacy", "updates"] {
+    for section in ["look", "alerts"] {
         let mut p = props();
         p["section"] = json!(section);
-        describe(cx, &staged, "frame/settings", true, p, updates("current", "current"), None).unwrap();
-    }
-    for app in ["source", "current", "ready"] {
-        for core in ["current", "ready", "error", "managed", "updating"] {
-            let mut p = props();
-            p["section"] = json!("updates");
-            let tree = describe(cx, &staged, "frame/settings", true, p, updates(app, core), None)
-                .unwrap_or_else(|e| panic!("updates/{app}/{core}: {e:#}"));
-            assert_eq!(tree.matches("st-check-updates").count(), usize::from(app != "source"), "{tree}");
-        }
-    }
-    for (checking, checked, asked) in [
-        (false, None, false), (false, None, true),
-        (true, None, false), (true, None, true),
-        (true, Some(1700000000u64), false), (true, Some(1700000000), true),
-        (false, Some(1700000000), false), (false, Some(1700000000), true),
-    ] {
-        let mut p = props();
-        p["section"] = json!("updates");
-        let mut u = updates("current", "current");
-        u["checked"] = json!(checked);
-        u["checking"] = json!(checking);
-        u["check_failed"] = json!(!checking && checked.is_none());
-        let setup = asked.then_some("this.asked = Date.now();");
-        let tree = describe(cx, &staged, "frame/settings", true, p, u, setup).unwrap();
-        let succeeded = !checking && checked.is_some();
-        assert_eq!(tree.contains("Up to date"), succeeded, "success requires a completed, successful check: {tree}");
-        assert_eq!(tree.contains("st-check-updates"), !checking, "checks must be available whenever idle: {tree}");
-        assert!(tree.contains(if checking { "Checking" } else if succeeded { "Up to date" } else { "Check your connection" }), "check status missing: {tree}");
-    }
-    for (mode, app, disabled, expected) in [
-        ("off", "current", false, "Automatic checks are off."),
-        ("notify", "available", false, "0.1.1 is available."),
-        ("notify", "downloading", false, "Downloading 0.1.1…"),
-        ("notify", "failed", false, "Try again"),
-        ("notify", "ready", false, "Restart to update"),
-        ("off", "source", true, "Updates are turned off by HERDR_APP_NO_UPDATE."),
-    ] {
-        let mut p = props();
-        p["section"] = json!("updates");
-        let mut u = updates(app, "current");
-        u["mode"] = json!(mode);
-        u["checked"] = Value::Null;
-        u["off_because"] = json!(disabled.then_some("HERDR_APP_NO_UPDATE"));
-        let tree = describe(cx, &staged, "frame/settings", true, p, u, None).unwrap();
-        assert!(tree.contains(expected), "updates/{mode}/{app}: {tree}");
-        assert_eq!(tree.contains("st-check-updates"), !disabled, "{tree}");
-        assert!(!tree.contains("Check your connection"), "no metadata check failed: {tree}");
-    }
-    eprintln!("settings cases: {:?}", start.elapsed());
-}
-
-#[gpui::test]
-fn settings_can_check_again_when_both_updates_are_available(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
-    let staged = Staged::new();
-    let mut update = updates("available", "ready");
-    update["mode"] = json!("off");
-    let tree = describe(cx, &staged, "frame/settings", true, json!({"section":"updates"}), update, None).unwrap();
-    for label in ["Download", "Update herdr-core", "Check now"] {
-        assert!(tree.contains(label), "{label}: {tree}");
-    }
-    assert_eq!(tree.matches("st-check-updates").count(), 1, "{tree}");
-}
-
-#[gpui::test]
-fn settings_keeps_restart_available_while_a_newer_update_is_offered(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
-    let staged = Staged::new();
-    for (app, status, download) in [
-        ("available", "0.1.2 is available.", Some("Download")),
-        ("failed", "Download failed. offline", Some("Try again")),
-        ("downloading", "Downloading 0.1.2…", None),
-    ] {
-        let mut u = updates(app, "current");
-        u["mode"] = json!("notify");
-        u["app"]["ready"] = json!("0.1.1");
-        u["app"]["available"] = json!("0.1.2");
-        let tree = describe(cx, &staged, "frame/settings", true, json!({"section":"updates"}), u, None).unwrap();
-        assert!(tree.contains(status), "{app}: {tree}");
-        assert!(tree.contains("0.1.1 is ready. Restart to install it."), "{app}: {tree}");
-        assert!(tree.contains("Restart to update"), "{app}: {tree}");
-        assert_eq!(tree.contains("st-app-download"), download.is_some(), "{app}: {tree}");
-        if let Some(label) = download {
-            assert!(tree.contains(label), "{app}: {tree}");
-        }
-    }
-}
-
-#[gpui::test]
-fn update_dots_stay_quiet_during_an_automatic_download(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
-    let staged = Staged::new();
-    for (mode, app, ready, dot) in [
-        ("auto", "downloading", false, false),
-        ("notify", "downloading", false, true),
-        ("auto", "downloading", true, true),
-        ("auto", "ready", false, true),
-        ("auto", "failed", false, true),
-    ] {
-        let mut u = updates(app, "current");
-        u["mode"] = json!(mode);
-        if ready {
-            u["app"]["ready"] = json!("0.1.1");
-            u["app"]["available"] = json!("0.1.2");
-        }
-        for (entry, props, marker) in [
-            ("frame/settings", json!({"section":"updates"}), ".w[Number(7.0)] .h[Number(7.0)]"),
-            ("mods/sheet-side", json!({"part":"foot"}), ".size[Number(5.0)] .rounded_full"),
-            ("mods/workspace-chrome", json!({"footer":true}), ".size[Number(6.0)] .rounded_full"),
-        ] {
-            let tree = describe(cx, &staged, entry, true, props, u.clone(), None).unwrap();
-            assert_eq!(tree.contains(marker), dot, "{entry}/{mode}/{app}/{ready}: {tree}");
-            if entry == "frame/settings" && app == "downloading" {
-                let version = u["app"]["available"].as_str().unwrap();
-                assert!(tree.contains(&format!("Downloading {version}…")), "{tree}");
-            }
-        }
+        describe(cx, &staged, "frame/settings", true, p, None).unwrap();
     }
 }
 
@@ -1614,29 +1453,6 @@ fn animated_images_advance_with_explicit_and_implicit_ids(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-fn settings_keep_notes_in_the_whats_new_window(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
-    let staged = Staged::new();
-    let notes = json!([
-        {"version":"1.8.0","date":"2026-10-26","items":[{"headline":"Newest headline","detail":"Newest details","fixed":false,"media":[]},{"headline":"","detail":"Newest fix","fixed":true,"media":[]}],"spotlight":true},
-        {"version":"1.7.0","date":"2026-10-25","items":[{"headline":"Older headline","detail":"Older details","fixed":false,"media":[]},{"headline":"Another older headline","detail":"Hidden detail","fixed":false,"media":[]}],"spotlight":true}
-    ]);
-    let mut update = updates("ready", "current");
-    update["notes"] = notes.clone();
-    let mut p = props();
-    p["section"] = json!("updates");
-    let tree = describe(cx, &staged, "frame/settings", true, p, update.clone(), None).unwrap();
-    assert!(tree.contains("st-whats-new") && tree.contains("st-app-update") && tree.contains("st-check-updates"));
-    assert!(!tree.contains("Newest details") && !tree.contains("Older headline"));
-    let mut p = props();
-    p["notes"] = notes;
-    let tree = describe(cx, &staged, "frame/whatsnew", true, p, update, None).unwrap();
-    assert!(tree.contains("Newest details") && tree.contains("Older details"));
-    assert!(tree.contains("Also fixed") && tree.contains("Newest fix"));
-    assert!(tree.contains("Oct 26") && !tree.contains("2026-10-26"));
-}
-
-#[gpui::test]
 fn local_state_and_overlay_initial_descriptions(cx: &mut TestAppContext) {
     cx.update(herdr_shell::init);
     let start = Instant::now();
@@ -1648,36 +1464,11 @@ fn local_state_and_overlay_initial_descriptions(cx: &mut TestAppContext) {
             "frame/welcome",
             true,
             props(),
-            updates("current", "current"),
             Some(&format!("this.page = {page};")),
         )
         .unwrap();
         let expected = ["Herdr runs your terminals in the background", "Add your other machines", "Choose your panels", "Make it yours"][page - 1];
         assert!(tree.contains(expected), "welcome page {page}: {tree}");
-    }
-    for setup in ["", "this.sent = true;", "this.error = 'Fixture error';"] {
-        let tree = describe(
-            cx,
-            &staged,
-            "frame/feedback",
-            true,
-            props(),
-            updates("current", "current"),
-            Some(setup),
-        )
-        .unwrap();
-        assert!(tree.contains("feedback"), "{tree}");
-        if setup.is_empty() {
-            assert!(
-                tree.contains("Input #") && tree.contains("Textarea #") && tree.contains("A prefilled message"),
-                "{tree}"
-            );
-        } else {
-            assert!(
-                tree.contains(if setup.contains("sent") { "Sent. Thanks" } else { "Fixture error" }),
-                "{tree}"
-            );
-        }
     }
     for query in ["settings", "no-such-command"] {
         let tree = describe(
@@ -1686,7 +1477,6 @@ fn local_state_and_overlay_initial_descriptions(cx: &mut TestAppContext) {
             "frame/palette",
             true,
             props(),
-            updates("current", "current"),
             Some(&format!("this.query = {query:?};")),
         )
         .unwrap();
@@ -1718,7 +1508,7 @@ fn local_state_and_overlay_initial_descriptions(cx: &mut TestAppContext) {
         assert!(entries.iter().any(|e| e == entry), "orphan scenario: {entry}");
         let mut p = props();
         p.as_object_mut().unwrap().extend(patch.as_object().unwrap().clone());
-        let tree = describe(cx, &staged, entry, true, p, updates("current", "current"), None).unwrap();
+        let tree = describe(cx, &staged, entry, true, p, None).unwrap();
         if patch["tab"] == "pane" {
             let at = |label: &str| tree.find(label).unwrap_or_else(|| panic!("{label} missing: {tree}"));
             assert!(at("Rename") < at("Split right"), "Rename leads the pane menu: {tree}");
@@ -1734,7 +1524,7 @@ fn duplicate_element_negative_control(cx: &mut TestAppContext) {
     let dir = staged.0.join("negative");
     std::fs::create_dir(&dir).unwrap();
     std::fs::write(dir.join("main.js"), "import { View, div } from 'gpui-kit'; export default class Bad extends View { render() { const child = div().child('reused'); return div().child(div().child(child)).child(div().child(child)); } }").unwrap();
-    let error = describe(cx, &staged, "negative", false, props(), updates("current", "current"), None).unwrap_err();
+    let error = describe(cx, &staged, "negative", false, props(), None).unwrap_err();
     assert!(format!("{error:#}").contains("already added to a parent"), "{error:#}");
 }
 
@@ -1780,7 +1570,6 @@ fn shipped_layouts_and_keys(cx: &mut gpui::TestAppContext) {
     let mod_commands = ["ribbon.next"];
     for text in [
         include_str!("../../defaults/keys.json"),
-        include_str!("../../defaults/keys.macos.json"),
     ] {
         cx.read(|cx| crate::keys::parse(text, cx)).unwrap();
         let sections: BTreeMap<String, BTreeMap<String, String>> = serde_json::from_str(text).unwrap();
@@ -1814,7 +1603,7 @@ fn shipped_layouts_and_keys(cx: &mut gpui::TestAppContext) {
 fn picker_scrolls_the_selection_into_view(cx: &mut TestAppContext) {
     cx.update(herdr_shell::init);
     let staged = Staged::new();
-    let mut values = fixture(true, props(), updates("current", "current"));
+    let mut values = fixture(true, props());
     let tabs: Vec<Value> = (1..=12)
         .map(|i| json!({"id":format!("tab{i}"),"index":i,"name":format!("Task {i}"),"active":i==1,"status":"done","panes":1,"zoomed":false,"settled":false,"settled_at":null,"changed_at":null,"working_since":null}))
         .collect();
@@ -1834,13 +1623,13 @@ fn picker_scrolls_the_selection_into_view(cx: &mut TestAppContext) {
 fn status_bar_shows_the_real_palette_key(cx: &mut TestAppContext) {
     cx.update(herdr_shell::init);
     let staged = Staged::new();
-    let mut bound = fixture(true, props(), updates("current", "current"));
+    let mut bound = fixture(true, props());
     bound.insert("keys".into(), json!([{"section":"global","keys":"ctrl-p","action":"app.palette"}]));
     let tree = describe_with_values(cx, &staged, "mods/workspace-status", bound, None).unwrap();
     assert!(tree.contains("Ctrl P  commands"), "hint must show the real binding: {tree}");
     assert!(!tree.contains("⇧ P"), "stale hardcoded hint: {tree}");
 
-    let mut unbound = fixture(true, props(), updates("current", "current"));
+    let mut unbound = fixture(true, props());
     unbound.insert("keys".into(), json!([{"section":"global","keys":"ctrl-k","action":"app.help"}]));
     let tree = describe_with_values(cx, &staged, "mods/workspace-status", unbound, None).unwrap();
     assert!(tree.contains("text \"commands\""), "unbound hint still offers commands without inventing a key: {tree}");
@@ -1852,7 +1641,7 @@ fn settings_machines_shows_wsl_distros_on_windows(cx: &mut TestAppContext) {
     let staged = Staged::new();
     let mut p = props();
     p["section"] = json!("machines");
-    let mut values = fixture(true, p, updates("current", "current"));
+    let mut values = fixture(true, p);
     values.insert("unavailableLayoutOptions".into(), json!({}));
     values.get_mut("window").unwrap()["platform"] = json!("windows");
     let calls = Rc::new(RefCell::new(Calls::default()));
@@ -1885,7 +1674,7 @@ fn settings_machines_shows_wsl_distros_on_windows(cx: &mut TestAppContext) {
     // Opening the dropdown lists Windows, Ubuntu, and Debian (excluding docker-desktop).
     let mut p3 = props();
     p3["section"] = json!("machines");
-    let mut values3 = fixture(true, p3, updates("current", "current"));
+    let mut values3 = fixture(true, p3);
     values3.insert("unavailableLayoutOptions".into(), json!({}));
     values3.get_mut("window").unwrap()["platform"] = json!("windows");
     let calls3 = Rc::new(RefCell::new(Calls::default()));
@@ -1921,14 +1710,14 @@ fn settings_machines_shows_wsl_distros_on_windows(cx: &mut TestAppContext) {
     // A saved but not yet applied choice keeps the picker and the active connection visible.
     let mut p4 = props();
     p4["section"] = json!("machines");
-    let mut values4 = fixture(true, p4, updates("current", "current"));
+    let mut values4 = fixture(true, p4);
     values4.get_mut("window").unwrap()["platform"] = json!("windows");
     let tree4 = describe_with_values(
         cx,
         &staged,
         "frame/settings",
         values4,
-        Some("this.wslDistros = ['Ubuntu']; this.person.wsl = 'Ubuntu';"),
+        Some("this.wslDistros = ['Ubuntu']; this.person.wsl = 'Ubuntu'; this.coreVersion = '0.1.5';"),
     )
     .unwrap();
     assert!(tree4.contains("Restart to switch to Ubuntu"), "pending distro must be explicit: {tree4}");
@@ -1948,7 +1737,7 @@ fn settings_wsl_list_error_keeps_selected_or_active_picker(cx: &mut TestAppConte
     for active in [false, true] {
         let mut p = props();
         p["section"] = json!("machines");
-        let mut values = fixture(true, p, updates("current", "current"));
+        let mut values = fixture(true, p);
         values.get_mut("window").unwrap()["platform"] = json!("windows");
         values.get_mut("settings").unwrap()["wsl"] = if active { json!("Ubuntu") } else { Value::Null };
         let setup = format!("this.wslDistros = []; this.person.wsl = {}; this.wslListError = \"Couldn't list WSL distros: unavailable\";", if active { "null" } else { "'Ubuntu'" });
@@ -1964,16 +1753,15 @@ fn settings_wsl_distinguishes_active_and_pending_distros(cx: &mut TestAppContext
     let staged = Staged::new();
     let mut p = props();
     p["section"] = json!("machines");
-    let mut values = fixture(true, p, updates("current", "current"));
+    let mut values = fixture(true, p);
     values.get_mut("window").unwrap()["platform"] = json!("windows");
     values.get_mut("settings").unwrap()["wsl"] = json!("Ubuntu");
-    values.get_mut("updates").unwrap()["core"]["version"] = Value::Null;
     let tree = describe_with_values(
         cx,
         &staged,
         "frame/settings",
         values,
-        Some("this.wslDistros = ['Ubuntu', 'Debian']; this.person.wsl = 'Debian';"),
+        Some("this.wslDistros = ['Ubuntu', 'Debian']; this.person.wsl = 'Debian'; this.coreVersion = null;"),
     ).unwrap();
     assert!(tree.contains("WSL (Ubuntu)"), "active distro remains Ubuntu until restart: {tree}");
     assert!(tree.contains("Restart to switch to Debian"), "pending distro must be explicit even before core version arrives: {tree}");
@@ -1986,13 +1774,13 @@ fn status_bar_counts_agents_in_the_singular_and_the_plural(cx: &mut TestAppConte
     let staged = Staged::new();
     let agent = |n: u32| json!({"address":format!("t{n}"),"pane":format!("p{n}"),"space":"s1","space_name":"Local","tab":"tab1","tab_index":1,"tab_name":"Build","status":"blocked","app":"pi","program":null,"title":"Build","seq":n,"focused":n==1});
 
-    let mut one = fixture(true, props(), updates("current", "current"));
+    let mut one = fixture(true, props());
     one.insert("agents".into(), json!([agent(1)]));
     let tree = describe_with_values(cx, &staged, "mods/workspace-status", one, None).unwrap();
     assert!(tree.contains("1 agent") && !tree.contains("1 agents"), "one agent is singular: {tree}");
     assert!(tree.contains("1 needs you"), "one blocked agent needs you: {tree}");
 
-    let mut two = fixture(true, props(), updates("current", "current"));
+    let mut two = fixture(true, props());
     two.insert("agents".into(), json!([agent(1), agent(2)]));
     let tree = describe_with_values(cx, &staged, "mods/workspace-status", two, None).unwrap();
     assert!(tree.contains("2 agents"), "two agents are plural: {tree}");

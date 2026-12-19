@@ -1,6 +1,6 @@
 //! Watching the home folder for the files people and agents edit (settings,
 //! keys, programs, themes, layouts, mods), so changes apply live without
-//! looking at the disk on a timer. One OS watcher (FSEvents, inotify) for all.
+//! looking at the disk on a timer. One OS watcher for all.
 
 use notify::{RecursiveMode, Watcher as _};
 use std::collections::HashSet;
@@ -156,8 +156,6 @@ const BATCH: std::time::Duration = std::time::Duration::from_millis(150);
 /// At most this many folders watched for mods at once.
 const MAX_FOLDERS: usize = 64;
 const MAX_PENDING: usize = 1024;
-#[cfg(target_os = "linux")]
-const MAX_DIRECTORIES: usize = 4096;
 
 fn folders() -> std::sync::MutexGuard<'static, std::collections::HashMap<PathBuf, Folder>> {
     let registry = FOLDERS.get_or_init(Default::default);
@@ -249,82 +247,13 @@ fn reclaim_idle(all: &mut std::collections::HashMap<PathBuf, Folder>) {
     });
 }
 
-#[cfg(target_os = "linux")]
-mod linux {
-    use super::*;
-
-    /// Git supplies its own ignore semantics, including global and nested rules.
-    fn ignored_directories(root: &Path) -> HashSet<PathBuf> {
-        let Ok(output) = std::process::Command::new("git").arg("-C").arg(root).args(["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"]).output() else {
-            return HashSet::new();
-        };
-        if !output.status.success() {
-            return HashSet::new();
-        }
-        output.stdout.split(|b| *b == 0).filter(|p| p.ends_with(b"/")).map(|p| root.join(path_from_bytes(p))).collect()
-    }
-
-    fn path_from_bytes(bytes: &[u8]) -> PathBuf {
-        use std::os::unix::ffi::OsStrExt;
-        PathBuf::from(std::ffi::OsStr::from_bytes(bytes))
-    }
-
-    pub(super) fn watch_directories(root: &Path) -> Result<HashSet<PathBuf>, String> {
-        let ignored = ignored_directories(root);
-        let mut paths = HashSet::from([root.to_path_buf()]);
-        let mut git_roots = HashSet::new();
-        if let Ok(output) = std::process::Command::new("git").arg("-C").arg(root).args(["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"]).output()
-            && output.status.success()
-        {
-            for line in output.stdout.split(|b| *b == b'\n').filter(|p| !p.is_empty()) {
-                git_roots.insert(path_from_bytes(line));
-            }
-        }
-        let mut todo = vec![root.to_path_buf()];
-        for dir in &git_roots {
-            if paths.insert(dir.clone()) {
-                todo.push(dir.clone());
-            }
-        }
-        while let Some(dir) = todo.pop() {
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                if !entry.file_type().is_ok_and(|t| t.is_dir()) || ignored.contains(&entry.path()) {
-                    continue;
-                }
-                // Git's object database can dwarf the working tree. HEAD/index and refs
-                // still invalidate git panels; objects themselves cannot change status.
-                if (git_roots.contains(&dir) || dir.file_name().is_some_and(|n| n == ".git")) && entry.file_name() != "refs" && entry.file_name() != "info" {
-                    continue;
-                }
-                if paths.insert(entry.path()) {
-                    if paths.len() > MAX_DIRECTORIES {
-                        return Err(format!("{} exceeds {MAX_DIRECTORIES} watch directories; live folder updates unavailable, use periodic refresh", root.display()));
-                    }
-                    todo.push(entry.path());
-                }
-            }
-        }
-        Ok(paths)
-    }
-}
-
 fn watch_directories(root: &Path) -> Result<HashSet<PathBuf>, String> {
-    #[cfg(target_os = "linux")]
-    {
-        linux::watch_directories(root)
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        Ok(HashSet::from([root.to_path_buf()]))
-    }
+    Ok(HashSet::from([root.to_path_buf()]))
 }
 
 fn folder_watch_mode() -> RecursiveMode {
-    // Inotify consumes a watch per directory; FSEvents and Windows recurse natively.
-    if cfg!(target_os = "linux") { RecursiveMode::NonRecursive } else { RecursiveMode::Recursive }
+    // Windows recurses natively.
+    RecursiveMode::Recursive
 }
 
 fn add_pending(pending: &mut HashSet<String>, root: &Path, paths: impl IntoIterator<Item = PathBuf>) {
@@ -364,7 +293,7 @@ fn collect_event(event: notify::Event, root: &Path, directories: &HashSet<PathBu
 }
 
 fn start_folder(root: &Path, generation: Arc<()>) -> Result<std::sync::mpsc::Sender<()>, String> {
-    let mut directories = watch_directories(root).inspect_err(|e| tracing::warn!("{e}"))?;
+    let directories = watch_directories(root).inspect_err(|e| tracing::warn!("{e}"))?;
     let (tx, events) = std::sync::mpsc::sync_channel(1024);
     let overflow = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let lost = overflow.clone();
@@ -383,22 +312,20 @@ fn start_folder(root: &Path, generation: Arc<()>) -> Result<std::sync::mpsc::Sen
     let root = root.to_path_buf();
     let (stop, stopped) = std::sync::mpsc::channel::<()>();
     std::thread::spawn(move || {
-        'watching: loop {
+        // The watcher lives as long as this worker.
+        let _watcher = watcher;
+        loop {
             if matches!(stopped.try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected)) {
                 break;
             }
             let deadline = std::time::Instant::now() + BATCH;
             let mut pending = HashSet::new();
-            let mut refresh = false;
-            let mut removed = HashSet::new();
             while let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) {
                 match events.recv_timeout(left) {
                     Ok(Ok(event)) => {
-                        refresh |= collect_event(event, &root, &directories, &mut pending, &mut removed);
+                        collect_event(event, &root, &directories, &mut pending, &mut HashSet::new());
                     }
                     Ok(Err(_)) => {
-                        removed.extend(directories.iter().cloned());
-                        refresh = true;
                         pending.clear();
                         pending.insert(root.to_string_lossy().into_owned());
                     }
@@ -406,42 +333,8 @@ fn start_folder(root: &Path, generation: Arc<()>) -> Result<std::sync::mpsc::Sen
                 }
             }
             if overflow.swap(false, std::sync::atomic::Ordering::Relaxed) {
-                removed.extend(directories.iter().cloned());
-                refresh = true;
                 pending.clear();
                 pending.insert(root.to_string_lossy().into_owned());
-            }
-            if cfg!(target_os = "linux") && refresh {
-                // Rescan off the notify callback thread: adding watches blocks on it.
-                match watch_directories(&root) {
-                    Ok(next) => {
-                        // A removed inode can return at the same path before this batch
-                        // finishes. Its descendants also lost their inotify watches.
-                        let replaced = |path: &PathBuf| path.ancestors().any(|p| removed.contains(p));
-                        for path in &directories {
-                            if !next.contains(path) || replaced(path) {
-                                let _ = watcher.unwatch(path);
-                            }
-                        }
-                        for path in &next {
-                            if directories.contains(path) && !replaced(path) {
-                                continue;
-                            }
-                            if let Err(e) = watcher.watch(path, folder_watch_mode()) {
-                                tracing::warn!("cannot watch {}: {e}; live folder updates unavailable, use periodic refresh", path.display());
-                                remove_folder(&root, &generation);
-                                break 'watching;
-                            }
-                        }
-                        directories = next;
-                    }
-                    Err(e) => {
-                        tracing::warn!("{e}");
-                        // Do not leave a partial recursive watch pretending to be live.
-                        remove_folder(&root, &generation);
-                        break;
-                    }
-                }
             }
             if pending.is_empty() {
                 continue;
@@ -454,6 +347,7 @@ fn start_folder(root: &Path, generation: Arc<()>) -> Result<std::sync::mpsc::Sen
     Ok(stop)
 }
 
+#[cfg(test)]
 fn remove_folder(root: &Path, generation: &Arc<()>) {
     let mut all = folders();
     if all.get(root).is_some_and(|f| Arc::ptr_eq(&f.generation, generation)) {
@@ -547,12 +441,7 @@ mod tests {
     #[test]
     fn unattributed_events_revalidate_code_without_reloading_mods() {
         let base = Path::new("/home/probe");
-        let mut paths = vec![base.to_path_buf(), base.join("mods"), base.parent().unwrap().to_path_buf()];
-        #[cfg(unix)]
-        {
-            use std::os::unix::ffi::OsStringExt;
-            paths.push(base.join("mods").join(std::ffi::OsString::from_vec(vec![0xff])));
-        }
+        let paths = vec![base.to_path_buf(), base.join("mods"), base.parent().unwrap().to_path_buf()];
         let mut events: Vec<notify::Result<notify::Event>> = paths.into_iter()
             .map(|path| Ok(notify::Event::new(notify::EventKind::Any).add_path(path))).collect();
         events.push(Err(notify::Error::generic("missed events")));
@@ -651,7 +540,7 @@ mod tests {
     fn only_what_people_edit_counts() {
         assert!(watched(Path::new("settings.json")));
         assert!(watched(Path::new("mods/agents/main.js")));
-        assert!(watched(Path::new("layouts/main.json")));
+        assert!(watched(Path::new("layouts/erik-conversations.json")));
         assert!(!watched(Path::new("view.json")));
         assert!(!watched(Path::new("shared.json")));
         assert!(!watched(Path::new("data/x")));
@@ -673,7 +562,7 @@ mod tests {
         assert!(!watched(Path::new("mods/probe/node_modules/x/index.js")));
         assert!(!watched(Path::new("mods/probe/.git/HEAD")));
         assert!(watched(Path::new("mods/probe/mod.json")));
-        assert_eq!(mod_of(Path::new("layouts/main.json")), None);
+        assert_eq!(mod_of(Path::new("layouts/erik-conversations.json")), None);
     }
 
     #[test]
@@ -716,68 +605,6 @@ mod tests {
                 return;
             }
         }
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn git_ignored_directories_are_pruned_but_tracked_files_and_refs_stay_watched() {
-        let root = test_repo("ignore");
-        std::fs::create_dir_all(root.join("target/deep")).unwrap();
-        std::fs::create_dir_all(root.join("src/nested")).unwrap();
-        std::fs::create_dir_all(root.join("tracked")).unwrap();
-        std::fs::write(root.join("tracked/keep"), "tracked").unwrap();
-        assert!(std::process::Command::new("git").arg("-C").arg(&root).args(["add", "tracked/keep"]).status().unwrap().success());
-        std::fs::write(root.join(".gitignore"), "target/\ntracked/\n").unwrap();
-        let paths = watch_directories(&root).unwrap();
-        assert!(!paths.contains(&root.join("target")));
-        assert!(paths.contains(&root.join("src/nested")));
-        assert!(paths.contains(&root.join("tracked")));
-        assert!(paths.contains(&root.join(".git/refs/heads")));
-        assert!(!paths.contains(&root.join(".git/objects")));
-        assert!(paths.contains(&root.join(".git/info")));
-        // Starting directly in an ignored folder still watches what was requested.
-        assert!(watch_directories(&root.join("target")).unwrap().contains(&root.join("target/deep")));
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn new_directories_and_changed_ignore_rules_update_live_watches() {
-        use std::time::{Duration, Instant};
-        let root = test_repo("dynamic");
-        std::fs::create_dir_all(root.join("target/deep")).unwrap();
-        std::fs::write(root.join(".gitignore"), "target/\n").unwrap();
-        // Poll once to install the watch, then abandon the waiter like a closed mod.
-        install_watch(&root);
-        std::fs::create_dir_all(root.join("fresh/nested")).unwrap();
-        // Delivery follows watch registration, not an assumed backend delay.
-        wait_for_change(&root, &root.join("fresh/nested"));
-        std::fs::write(root.join("fresh/nested/file"), "one").unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            if folders().get(&root).unwrap().pending.iter().any(|p| p.ends_with("nested/file")) {
-                break;
-            }
-            assert!(Instant::now() < deadline, "new directory was not watched");
-            std::thread::sleep(BATCH);
-        }
-        folders().get_mut(&root).unwrap().pending.clear();
-        std::fs::write(root.join("target/deep/ignored"), "ignored").unwrap();
-        std::thread::sleep(BATCH * 3);
-        assert!(folders().get(&root).unwrap().pending.is_empty());
-        std::fs::write(root.join(".gitignore"), "").unwrap();
-        wait_for_change(&root, &root.join(".gitignore"));
-        std::fs::write(root.join("target/deep/now-visible"), "yes").unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            if folders().get(&root).unwrap().pending.iter().any(|p| p.ends_with("now-visible")) {
-                break;
-            }
-            assert!(Instant::now() < deadline, "ignore change did not update watches");
-            std::thread::sleep(BATCH);
-        }
-        folders().remove(&root);
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -893,34 +720,6 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn separate_git_metadata_is_watched_without_its_object_tree() {
-        let root = test_repo("separate");
-        let git = root.with_extension("metadata");
-        let _ = std::fs::remove_dir_all(&git);
-        assert!(std::process::Command::new("git").arg("init").arg("-q").arg("--separate-git-dir").arg(&git).arg(&root).status().unwrap().success());
-        let paths = watch_directories(&root).unwrap();
-        assert!(paths.contains(&git));
-        assert!(paths.contains(&git.join("refs/heads")));
-        assert!(!paths.contains(&git.join("objects")));
-        std::fs::remove_dir_all(root).unwrap();
-        std::fs::remove_dir_all(git).unwrap();
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn oversized_trees_reject_instead_of_silently_missing_nested_changes() {
-        let root = std::env::temp_dir().join(format!("herdr-watch-limit-{}", std::process::id()));
-        std::fs::create_dir_all(&root).unwrap();
-        for i in 0..MAX_DIRECTORIES {
-            std::fs::create_dir_all(root.join(i.to_string())).unwrap();
-        }
-        assert!(watch_directories(&root).unwrap_err().contains("live folder updates unavailable"));
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[cfg(not(target_os = "linux"))]
     #[test]
     fn native_recursive_backends_register_only_the_root() {
         let root = test_repo("native-recursive");
@@ -941,18 +740,6 @@ mod tests {
         assert!(collect_event(event, root, &directories, &mut pending, &mut removed));
         assert_eq!(pending, HashSet::from(["/project".to_owned()]));
         assert_eq!(removed, directories);
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn exact_cap_counts_each_git_directory_once() {
-        let root = test_repo("exact-cap");
-        let count = watch_directories(&root).unwrap().len();
-        for i in count..MAX_DIRECTORIES {
-            std::fs::create_dir(root.join(format!("dir-{i}"))).unwrap();
-        }
-        assert_eq!(watch_directories(&root).unwrap().len(), MAX_DIRECTORIES);
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -1,7 +1,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Popup } from "gpui-base";
 import { MONO } from "../ui.js";
-import { hc, exec, run, updates, settings, shared, openOverlay, window } from "herdr";
+import { hc, exec, run, settings, shared, openOverlay, window } from "herdr";
 
 async function herdCommand(args) {
   const r = await hc(["--json", ...args]);
@@ -104,6 +104,7 @@ export const herdPage = {
 
   async readMachines() {
     const herd = herdEnabled() ? herdCommand(["network", "status"]).catch(error => ({ error })) : Promise.resolve(null);
+    const server = herdCommand(["server", "status"]).catch(() => null);
     try {
       const r = await hc(["machine", "ls", "--json"]);
       if (r.code !== 0) throw new Error(r.stderr || r.stdout || "Couldn't read machines.");
@@ -115,6 +116,7 @@ export const herdPage = {
       this.machineError = String(e);
     } finally {
       this.herd = await herd;
+      this.coreVersion = (await server)?.version ?? null;
     }
   },
 
@@ -543,7 +545,7 @@ export const herdPage = {
   },
 
   machines(t) {
-    const version = updates().core.version;
+    const version = this.coreVersion;
     const activeWsl = settings()?.wsl ?? null;
     const selectedWsl = this.person.wsl ?? null;
     const hasWsl = window()?.platform === "windows" && (this.wslDistros.length > 0 || Boolean(selectedWsl) || Boolean(activeWsl));

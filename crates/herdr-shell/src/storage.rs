@@ -441,25 +441,10 @@ fn temporary_path(path: &Path) -> PathBuf {
     PathBuf::from(temporary)
 }
 
-#[cfg(unix)]
-fn sync_parent(path: &Path) -> Result<(), String> {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    std::fs::File::open(parent)
-        .and_then(|directory| directory.sync_all())
-        .map_err(|error| format!("cannot sync `{}`: {error}", parent.display()))
-}
-
-#[cfg(not(unix))]
 fn sync_parent(_: &Path) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(target_os = "windows"))]
-fn replace_file(temporary: &Path, path: &Path) -> std::io::Result<()> {
-    std::fs::rename(temporary, path)
-}
-
-#[cfg(target_os = "windows")]
 fn replace_file(temporary: &Path, path: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt as _;
     use windows::{
@@ -490,25 +475,6 @@ fn replace_file(temporary: &Path, path: &Path) -> std::io::Result<()> {
     }
 }
 
-#[cfg(unix)]
-fn write_private(path: &Path, body: &[u8]) -> std::io::Result<()> {
-    use std::{
-        fs::OpenOptions,
-        io::Write as _,
-        os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _},
-    };
-
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?;
-    file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    file.write_all(body)?;
-    file.sync_all()
-}
-
-#[cfg(not(unix))]
 fn write_private(path: &Path, body: &[u8]) -> std::io::Result<()> {
     use std::{fs::OpenOptions, io::Write as _};
 
@@ -529,27 +495,6 @@ mod tests {
         // Populates the cache, so `encode` has something to hand out.
         store.values().expect("the warm read succeeds");
         store
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn persisted_store_is_private_to_its_owner() {
-        use std::os::unix::fs::PermissionsExt as _;
-
-        let directory =
-            std::env::temp_dir().join(format!("gpui-shell-private-store-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).expect("test directory");
-        let path = directory.join("store.json");
-        persist(&path, br#"{"token":"secret"}"#.to_vec()).expect("persist private store");
-
-        let mode = std::fs::metadata(&path)
-            .expect("store metadata")
-            .permissions()
-            .mode()
-            & 0o777;
-        assert_eq!(mode, 0o600, "store files may contain OAuth tokens");
-
-        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[test]

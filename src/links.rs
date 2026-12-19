@@ -500,22 +500,6 @@ fn open_system(arg: &std::ffi::OsStr) {
     });
 }
 
-#[cfg(not(windows))]
-fn open_system(arg: &std::ffi::OsStr) {
-    let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-    let spawned = std::process::Command::new(opener)
-        .arg(arg)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
-    match spawned {
-        // Reaped off the UI thread so it never lingers as a zombie.
-        Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
-        Err(e) => tracing::warn!("cannot run {opener}: {e}"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -599,16 +583,14 @@ mod tests {
     fn handlers_use_the_native_match_and_opener_destination() {
         use Kind::{File, Url};
 
-        let tmp = if cfg!(windows) { std::env::temp_dir() } else { crate::test_tmp() };
+        let tmp = std::env::temp_dir();
         let cwd = tmp.join(format!("herdr-link-targets-{}", std::process::id()));
         for name in ["src/main.rs", "plot.png", "test folder/file.txt", "folder/file.txt", "peer/t7"] {
             let path = cwd.join(name);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, "").unwrap();
         }
-        #[cfg(unix)]
-        std::fs::write(cwd.join("src/main.rs:7"), "").unwrap();
-        let literal = if cfg!(unix) { "./src/main.rs:7" } else { "./src/main.rs" };
+        let literal = "./src/main.rs";
         let active = vec![("editor".into(), rules(json!([
             {"kind": "url", "pattern": r"^(?:https?://localhost:|tel:|file://nas/)"},
             {"kind": "file", "pattern": r"\.(png|rs|txt|ini)$|^(\./src/main\.rs:7|src/\.\.)$"}
@@ -677,7 +659,7 @@ mod tests {
                             "src/main.rs:12:5" => Some((12, Some(5))),
                             "src/main.rs:12:0" => Some((12, None)),
                             "./gone.rs:42:7" => Some((42, Some(7))),
-                            "./src/main.rs:7" if !cfg!(unix) => Some((7, None)),
+                            "./src/main.rs:7" => Some((7, None)),
                             _ => None,
                         };
                         if let Some((line, column)) = place {
@@ -816,28 +798,6 @@ mod tests {
                 }
             }
         }
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn a_non_utf8_path_is_null_in_the_payload_and_exact_for_a_pass() {
-        use std::os::unix::ffi::OsStringExt;
-
-        let dir = crate::test_tmp().join(format!("herdr-link-non-utf8-{}", std::process::id()));
-        let cwd = dir.join(std::ffi::OsString::from_vec(b"assets-\xff".to_vec()));
-        std::fs::create_dir_all(&cwd).unwrap();
-        std::fs::write(cwd.join("plot.png"), "").unwrap();
-        let active = vec![("files".into(), rules(json!([{"kind":"file", "pattern":r"\.png$"}])))];
-        let raw = "./plot.png";
-        let hit = resolve(raw, Some(&cwd), false).click(&active).unwrap();
-        assert_eq!(hit.handlers[0].1, json!({"kind":"file", "raw":raw, "path":null}));
-        assert_eq!(hit.native, Some(Target::File(cwd.join(raw))));
-
-        let uri = format!("file://{}/assets-%FF/plot.png", dir.display());
-        let hit = resolve(&uri, None, false).click(&active).unwrap();
-        assert_eq!(hit.handlers[0].1, json!({"kind":"file", "raw":uri, "path":null}));
-        assert_eq!(hit.native, Some(Target::Url(uri)));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1078,12 +1038,6 @@ mod tests {
         assert_eq!(native_target("src/gone.rs", Some(&dir)), None);
         assert_eq!(native_target("src/main.rs", None), None);
         assert_eq!(native_target("https://a.com/x", None), Some(Target::Url("https://a.com/x".into())));
-        #[cfg(unix)]
-        {
-            let dotted = dir.join("src/main.rs.");
-            std::fs::write(&dotted, "").unwrap();
-            assert_eq!(native_target("src/main.rs.", Some(&dir)), Some(Target::File(dotted)));
-        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -204,30 +204,6 @@ fn fs_is_denied_by_default_through_the_javascript_module(cx: &mut TestAppContext
     );
 }
 
-#[cfg(unix)]
-#[gpui::test]
-fn fs_module_cannot_follow_a_symlink_out_of_a_granted_root(cx: &mut TestAppContext) {
-    use std::os::unix::fs::symlink;
-
-    let base = std::env::temp_dir().join(format!("gpui-shell-fs-link-{}", std::process::id()));
-    let root = base.join("root");
-    let outside = base.join("outside");
-    let _ = std::fs::remove_dir_all(&base);
-    std::fs::create_dir_all(&root).expect("granted root");
-    std::fs::create_dir_all(&outside).expect("outside root");
-    std::fs::write(outside.join("secret.txt"), "secret").expect("secret");
-    symlink(&outside, root.join("escape")).expect("escape symlink");
-
-    let rendered = denial_probe(
-        cx,
-        Capabilities::new().read_roots([root]),
-        "escape/secret.txt",
-    );
-    assert!(rendered.contains("rejected:"), "{rendered}");
-    assert!(!rendered.contains("unexpectedly allowed"), "{rendered}");
-    let _ = std::fs::remove_dir_all(&base);
-}
-
 fn denial_probe(cx: &mut TestAppContext, capabilities: Capabilities, path: &str) -> String {
     cx.update(crate::init);
     crate::set_capabilities(capabilities);

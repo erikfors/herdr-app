@@ -33,39 +33,9 @@ use std::time::{Duration, Instant, SystemTime};
 const HEADER_HEIGHT: f32 = 30.0;
 const HANDLE: f32 = 6.0;
 
-// The three native buttons plus their trailing breathing room (also used by the tabs mod).
-const TRAFFIC_LIGHT_WIDTH: f32 = 64.0;
-
-fn traffic_light_divider_inset(n: &Node, axis: Axis, index: usize, macos: bool, zoom: f32) -> f32 {
-    if !macos || axis != Axis::Row || n.titlebar != Some(crate::layout::Titlebar::Layout) {
-        return 0.0;
-    }
-    let Some([x, _]) = n.traffic_lights else { return 0.0 };
-    let shown: Vec<_> = n.children().iter().filter(|child| !child.hidden).collect();
-    let mut edge = n.padding.map_or(0.0, |padding| padding.axes().1)
-        + index as f32 * (n.gap.unwrap_or(0.0) + n.divider.as_ref().map_or(0.0, |line| line.width));
-    for child in shown.iter().take(index + 1) {
-        let Some(Span::Px { px }) = child.size else { return 0.0 };
-        edge += px;
-    }
-    if edge * zoom < x || edge * zoom > x + TRAFFIC_LIGHT_WIDTH {
-        return 0.0;
-    }
-    // Keep the toolbar continuous above the rail; the divider starts with the content.
-    shown.iter().skip(index).take(2).filter_map(|column| {
-        let header = column.children().iter().find(|child| !child.hidden)?;
-        match header.size {
-            Some(Span::Px { px }) if header.window_drag => Some(px),
-            _ => None,
-        }
-    }).reduce(f32::min).unwrap_or(0.0)
-}
-
-fn separator_line(row: bool, width: f32, color: Hsla, top: f32) -> Div {
+fn separator_line(row: bool, width: f32, color: Hsla) -> Div {
     div().bg(color)
-        .when(row, |d| d.w(px(width)))
-        .when(row && top == 0.0, |d| d.h_full())
-        .when(row && top > 0.0, |d| d.absolute().top(px(top)).bottom_0())
+        .when(row, |d| d.w(px(width)).h_full())
         .when(!row, |d| d.h(px(width)).w_full())
 }
 
@@ -104,14 +74,11 @@ pub fn shell() -> String {
     if let Some(sh) = crate::wsl::shell() {
         return sh;
     }
-    if cfg!(windows) {
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        return std::env::split_paths(&path)
-            .map(|dir| dir.join("pwsh.exe"))
-            .find(|exe| exe.is_file())
-            .map_or_else(|| "powershell.exe".into(), |exe| exe.to_string_lossy().into_owned());
-    }
-    std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into())
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .map(|dir| dir.join("pwsh.exe"))
+        .find(|exe| exe.is_file())
+        .map_or_else(|| "powershell.exe".into(), |exe| exe.to_string_lossy().into_owned())
 }
 
 fn unix_agent_argv(sh: String, cmd: Vec<String>, login: bool) -> Vec<String> {
@@ -152,29 +119,26 @@ fn launch_failure(record: &Value, output: &str) -> Option<String> {
     Some(if tail.is_empty() { format!("Exit code {code}") } else { format!("Exit code {code}\n{tail}") })
 }
 
-/// The shipped layouts (defaults/layouts): `main` is Herdr's window (spaces
-/// sidebar, tab bar).
+/// The shipped layouts (defaults/layouts); the first is the default.
 const LAYOUTS: &[(&str, &str)] = &[
-    ("main", include_str!("../defaults/layouts/main.json")),
-    ("terminals", include_str!("../defaults/layouts/terminals.json")),
-    ("win98", include_str!("../defaults/layouts/win98.json")),
     ("erik-conversations", include_str!("../defaults/layouts/erik-conversations.json")),
+    ("terminals", include_str!("../defaults/layouts/terminals.json")),
+    ("erik-workspaces", include_str!("../defaults/layouts/erik-workspaces.json")),
 ];
 
 /// Pictures shipped layouts name as their `preview`, written beside them.
-const LAYOUT_PREVIEWS: &[(&str, &str)] = &[("win98.svg", include_str!("../defaults/layouts/win98.svg"))];
+const LAYOUT_PREVIEWS: &[(&str, &str)] = &[];
 
 pub fn shipped_layouts() -> Vec<&'static str> {
     LAYOUTS.iter().map(|(n, _)| *n).collect()
 }
 
-fn shipped_layout(name: &str) -> &'static str {
-    LAYOUTS.iter().find(|(n, _)| *n == name).unwrap_or(&LAYOUTS[0]).1
-}
+const DEFAULT_LAYOUT: &str = LAYOUTS[0].0;
 
-/// A layout as shipped (main for names Herdr doesn't ship).
+/// A shipped layout as shipped.
 fn default_layout(name: &str) -> Node {
-    serde_json::from_str(shipped_layout(name)).expect("defaults/layouts are valid")
+    let (_, text) = LAYOUTS.iter().find(|(n, _)| *n == name).expect("a shipped layout");
+    serde_json::from_str(text).expect("defaults/layouts are valid")
 }
 
 /// `Name key = value`, built rather than parsed: gpui's parser never returns
@@ -190,7 +154,7 @@ fn layout_path(name: &str) -> PathBuf {
     file(&format!("layouts/{name}.json"))
 }
 
-/// Layout names on disk, in order: main first, then the rest alphabetically.
+/// Layout names on disk, in order: the default first, then the rest alphabetically.
 /// A layout whose mods are gone (Zen after the update) isn't offered;
 /// `layout.switch {name}` still reaches it.
 pub(crate) fn layout_names() -> Vec<String> {
@@ -201,7 +165,7 @@ pub(crate) fn layout_names() -> Vec<String> {
         .filter_map(|e| e.file_name().to_str()?.strip_suffix(".json").map(str::to_owned))
         .filter(|n| missing_mods(n).is_empty())
         .collect();
-    names.sort_by_key(|n| (n != "main", n.clone()));
+    names.sort_by_key(|n| (n != DEFAULT_LAYOUT, n.clone()));
     names
 }
 
@@ -557,9 +521,11 @@ pub struct AppWindow {
     option_projection_dirty: bool,
     written_state: String,
     picked_theme: Option<crate::layout::ThemeChoice>,
-    /// Whether the shown layout's file read and parsed (or is simply
-    /// missing): a broken one is never written over.
+    /// Whether the shown layout's file read and parsed: a missing or broken
+    /// one is never written over.
     layout_file_ok: bool,
+    /// Why the shown layout couldn't load; shown instead of the window.
+    layout_problem: Option<String>,
     written_view: String,
     person: settings::Person,
     notification_prefix: String,
@@ -621,12 +587,6 @@ pub struct AppWindow {
     file_events: Option<crate::files::FileEvents>,
     polls: u64,
     /// The downloaded update the frame's pill offers, and the one closed for now.
-    /// What's waiting, in words (`update_label`).
-    update_ready: Option<String>,
-    update_dismissed: Option<String>,
-    core_update_error_dismissed: Option<String>,
-    update_success: bool,
-    update_status: String,
     focus: FocusHandle,
     _tasks: Vec<Task<()>>,
     /// Gives the keyboard back when what had it leaves the screen (`restore_focus`).
@@ -658,8 +618,8 @@ impl AppWindow {
             load_recovery: None,
             failed_loads: HashSet::new(),
             mod_stamps: RefCell::new(HashMap::new()),
-            chrome: default_layout("main"),
-            layout_name: "main".into(),
+            chrome: default_layout(DEFAULT_LAYOUT),
+            layout_name: DEFAULT_LAYOUT.into(),
             agent: None,
             agent_focused: None,
             swapped: HashMap::new(),
@@ -690,12 +650,13 @@ impl AppWindow {
             hidden_fit: Default::default(),
             drag: None,
             written_layout: String::new(),
-            file_chrome: default_layout("main"),
+            file_chrome: default_layout(DEFAULT_LAYOUT),
             option_projection: None,
             option_projection_dirty: false,
             written_state: String::new(),
             picked_theme: None,
             layout_file_ok: true,
+            layout_problem: None,
             written_view: String::new(),
             person: settings::Person::default(),
             notification_prefix: format!("herdr-app/{:x}/", SystemTime::UNIX_EPOCH.elapsed().unwrap_or_default().as_nanos()),
@@ -742,11 +703,6 @@ impl AppWindow {
             system_dark: is_dark(window.appearance()),
             file_events,
             polls: 0,
-            update_ready: None,
-            update_dismissed: None,
-            core_update_error_dismissed: None,
-            update_success: false,
-            update_status: String::new(),
             focus: cx.focus_handle(),
             _tasks: Vec::new(),
             _focus_lost: None,
@@ -769,12 +725,6 @@ impl AppWindow {
         }));
         let closing = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
-            // macOS: the red button hides the app instead, so alerts keep ringing;
-            // the Dock icon or a new launch brings it back, Cmd+Q quits.
-            if cfg!(target_os = "macos") {
-                cx.hide();
-                return false;
-            }
             let _ = closing.update(cx, |this, cx| {
                 this.drain_documents(window, cx);
                 this.close_mods_now(std::time::Instant::now() + Duration::from_millis(250), window, cx);
@@ -784,21 +734,11 @@ impl AppWindow {
         });
         settings::install_themes();
         crate::programs::install_icons();
-        let fresh = !layout_path("main").exists() && mods::shared("layout").is_none();
         install_layouts();
-        if fresh && layout_path("erik-conversations").exists() {
-            mods::set_shared("layout".into(), json!("erik-conversations"));
-        }
-        let missing = w.load_initial_layout(window, cx);
-        #[cfg(target_os = "macos")]
-        crate::macos::refresh_menus(cx);
+        w.load_initial_layout(window, cx);
         w.publish(cx);
         w.publish_layout_options();
         w.show_layout_notes(window, cx);
-        if let Some((n, gone)) = missing {
-            let note = json!({ "title": format!("{n} needs mods that aren't here"), "body": format!("Showing Herdr instead. Missing: {}. Your {n} layout file is still there.", gone.join(", ")), "level": "info", "timeout": 12000 });
-            w.open_overlay(mods::new_overlay_id(), json!({ "kind": "toast", "notification": note }), window, cx);
-        }
 
         w._tasks.push(cx.spawn_in(window, async move |this, cx| {
             loop {
@@ -956,7 +896,6 @@ impl AppWindow {
                 let Ok(core) = this.update(cx, |this, _| this.core.clone()) else { break };
                 core.closed().await;
                 tracing::warn!("lost the core; reconnecting");
-                crate::telemetry::count("core_lost");
                 let mut failures = 0u32;
                 let notice = crate::wsl::active().map(|_| mods::new_overlay_id());
                 let fresh = loop {
@@ -982,7 +921,6 @@ impl AppWindow {
                 }
             }
         }));
-        Self::note_core(&w.core);
         w.sync(window, cx);
         w.restore_focus(window, cx);
         // The first time the app opens: the frame's welcome (it sets
@@ -995,51 +933,10 @@ impl AppWindow {
             mods::set_shared("space.colors".into(), c);
         }
         let first_install = mods::shared("frame.welcomed").is_none();
-        crate::update_notes::started(first_install);
         if first_install {
             cx.defer_in(window, |this, window, cx| this.open_welcome(window, cx));
-        } else if !crate::update_notes::spotlights().is_empty() {
-            cx.defer_in(window, |this, window, cx| this.open_whats_new(false, window, cx));
-        } else {
-            w.update_success = crate::update_notes::changed();
         }
-        crate::telemetry::window_open();
         w
-    }
-
-    /// What telemetry.rs counts: how much is open, never what's in it.
-    fn observe(&self) {
-        if !crate::telemetry::collecting() {
-            return;
-        }
-        let m = &self.model;
-        let agents: Vec<&model::Agent> = m.agents.iter().filter(|(a, _)| self.live.contains_key(*a) && m.status(a).is_some()).map(|(_, a)| a).collect();
-        crate::telemetry::observe(crate::telemetry::Observation {
-            foreground: self.window_active,
-            agents_working: agents.iter().filter(|a| a.word.as_deref() == Some("working")).count(),
-            agents: agents.iter().map(|a| a.app.clone()).collect(),
-            spaces: m.spaces.len(),
-            tabs: m.spaces.iter().map(|p| p.tabs.len()).sum(),
-            terminals: m.spaces.iter().flat_map(|p| &p.tabs).map(|c| model::addresses(&c.root).len()).sum(),
-            layout: self.layout_name.clone(),
-            mods: self.visible().1.into_iter().map(|(_, i)| i.name).collect(),
-            theme: settings::get().theme.clone(),
-            welcome: mods::shared("frame.welcomed").and_then(|v| v.as_str().map(str::to_owned)),
-        });
-    }
-
-    /// After an update: unseen spotlights. Asked for: the pending range, or this version's notes.
-    fn open_whats_new(&mut self, asked: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let notes = if asked { crate::update_notes::notes(crate::update::ready().as_deref()) } else { crate::update_notes::spotlights() };
-        if notes.is_empty() {
-            self.run("app.settings", json!({ "section": "updates" }), window, cx);
-            return;
-        }
-        let viewport = window.viewport_size();
-        let width = 880.0_f32.min((f32::from(viewport.width) / settings::zoom() - 24.0).max(1.0));
-        let height = 760.0_f32.min((f32::from(viewport.height) / settings::zoom() - 24.0).max(1.0));
-        let spec = json!({ "mod": "frame-whatsnew", "kind": "window", "width": width, "height": height, "props": { "notes": notes } });
-        self.open_overlay(mods::new_overlay_id(), spec, window, cx);
     }
 
     fn open_welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1047,17 +944,6 @@ impl AppWindow {
         // each step changes what's behind it, and a click beside it doesn't end it.
         let spec = json!({ "mod": "frame-welcome", "kind": "window", "width": 660, "height": 600 });
         self.open_overlay(mods::new_overlay_id(), spec, window, cx);
-    }
-
-    /// Tells the updater which core this is and who owns it (off the UI thread).
-    fn note_core(core: &Arc<Core>) {
-        let core = core.clone();
-        std::thread::spawn(move || {
-            if let Ok(s) = core.call("server.status", json!({})) {
-                let text = |k: &str| s.get(k).and_then(Value::as_str).map(str::to_owned);
-                crate::update::set_core(text("version").map(|v| v.trim_start_matches("hc ").to_owned()), text("installed_by"));
-            }
-        });
     }
 
     fn reconnected(&mut self, core: Arc<Core>, cx: &mut Context<Self>) {
@@ -1071,7 +957,6 @@ impl AppWindow {
             slot.pending = None;
             slot.blocked = false;
         }
-        Self::note_core(&core);
         self.core = core.clone();
         self.publish(cx);
         for t in self.terms.values() {
@@ -1173,10 +1058,6 @@ impl AppWindow {
         let settings_changed = s_time.is_none() || s_time != self.watched.settings;
         if settings_changed {
             let loaded = settings::load_person();
-            crate::telemetry::set_setting(settings::telemetry_setting(&loaded));
-            if let Some(mode) = settings::updates_setting(&loaded) {
-                crate::update::set_mode(mode);
-            }
             match loaded {
                 Ok(p) => {
                     self.option_projection_dirty = true;
@@ -1234,16 +1115,13 @@ impl AppWindow {
         }
     }
 
-    fn load_initial_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<(String, Vec<String>)> {
-        let name = mods::shared("layout").and_then(|v| v.as_str().map(str::to_owned)).filter(|n| layout_path(n).exists());
-        // A layout whose mods are gone starts on Herdr's instead of a wall of errors.
-        let gone = name.as_deref().map(missing_mods).unwrap_or_default();
-        self.load_layout(if gone.is_empty() { name.as_deref().unwrap_or("main") } else { "main" });
+    fn load_initial_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = mods::shared("layout").and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_else(|| DEFAULT_LAYOUT.into());
+        self.load_layout(&name);
         // Prepare the look without mounting mods. The first sync uses these
         // options and the saved clicks on the selected layout.
         self.read_config(cx);
         self.apply_look(window, cx);
-        name.filter(|_| !gone.is_empty()).map(|name| (name, gone))
     }
 
     fn reset_divider_interaction(&mut self) {
@@ -1253,43 +1131,45 @@ impl AppWindow {
         self.divider_hover_epoch += 1;
     }
 
-    /// Makes `name` the shown layout (its file, or its default if missing or
-    /// broken), with the person's clicks on it.
+    /// Makes `name` the shown layout (its file), with the person's clicks on
+    /// it. A missing or broken file shows only why, and is never written to
+    /// (nor its clicks) until it's fixed.
     fn load_layout(&mut self, name: &str) {
         self.reset_divider_interaction();
         self.layout_name = name.to_owned();
         self.failed_link_enrollments.clear();
         self.written_layout.clear();
-        let mut from_file = false;
-        // A file that's there but broken or unreadable is shown as shipped for
-        // now and never written to (nor its clicks) until it's fixed.
-        self.layout_file_ok = true;
-        let mut chrome = match std::fs::read_to_string(layout_path(name)) {
+        self.layout_file_ok = false;
+        let loaded = match std::fs::read_to_string(layout_path(name)) {
             Ok(text) => match serde_json::from_str::<Node>(&text) {
                 Ok(n) => {
                     self.written_layout = text;
-                    from_file = true;
                     self.report_skipped_layout_options(&n);
-                    n
+                    Ok(n)
                 }
                 Err(e) => {
                     self.report_layout(&e.to_string());
-                    self.layout_file_ok = false;
-                    default_layout(name)
+                    Err(format!("layout {name} failed to load: {e}"))
                 }
             },
-            Err(e) => {
-                self.layout_file_ok = e.kind() == std::io::ErrorKind::NotFound;
-                default_layout(name)
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(format!("layout not found: {name}")),
+            Err(e) => Err(format!("layout {name} failed to load: {e}")),
+        };
+        let mut chrome = match loaded {
+            Ok(mut n) => {
+                self.layout_file_ok = true;
+                self.layout_problem = None;
+                self.keep_ids(&mut n);
+                n
+            }
+            Err(problem) => {
+                tracing::warn!("{problem}");
+                self.layout_problem = Some(problem);
+                Node::container("root", Axis::Row, vec![])
             }
         };
-        if from_file {
-            self.keep_ids(&mut chrome);
-        } else {
-            fill_ids(&mut chrome, &mut self.model);
-        }
         self.file_chrome = chrome.clone();
-        let mut state = read_state(name);
+        let mut state = if self.layout_file_ok { read_state(name) } else { layout_sync::State::default() };
         if self.layout_file_ok {
             // Clicks on fields the file changed since (an edit while the app
             // was closed or another layout showed, an update) give way.
@@ -1353,8 +1233,6 @@ impl AppWindow {
             self.drop_layout_copies(window, cx);
         }
         self.load_layout(&next);
-        #[cfg(target_os = "macos")]
-        crate::macos::refresh_menus(cx);
         self.apply_look(window, cx);
         // Whatever the new layout shows takes the keyboard.
         self.focused_pane = None;
@@ -1376,10 +1254,11 @@ impl AppWindow {
                 self.written_layout = text;
                 let was_broken = !self.layout_file_ok;
                 self.layout_file_ok = true;
+                self.layout_problem = None;
                 self.keep_ids(&mut n);
                 // What the file now sets on purpose wins over a click on it.
                 // Coming back from a broken file, the clicks are the saved ones
-                // (what showed meanwhile was only the shipped stand-in).
+                // (meanwhile only the problem showed).
                 let state = if was_broken {
                     let mut s = read_state(&self.layout_name);
                     s.forget_since_saved(&n);
@@ -1403,6 +1282,9 @@ impl AppWindow {
             Err(e) => {
                 self.written_layout = text;
                 self.layout_file_ok = false;
+                if self.layout_problem.is_some() {
+                    self.layout_problem = Some(format!("layout {} failed to load: {e}", self.layout_name));
+                }
                 self.report_layout(&e.to_string());
             }
         }
@@ -3110,12 +2992,12 @@ impl AppWindow {
                 return crate::remote_shell::launch(cmd);
             }
             let sh = shell();
-            if cfg!(windows) && crate::wsl::active().is_none() {
+            if crate::wsl::active().is_none() {
                 // PowerShell has no `-ic`: run it, then stay. `&` finds npm's `.cmd` shims too.
                 return vec![sh, "-NoExit".into(), "-Command".into(), crate::programs::powershell_line(&cmd)];
             }
-            // macOS and WSL terminal sessions load login profiles, including their PATH.
-            unix_agent_argv(sh, cmd, cfg!(target_os = "macos") || crate::wsl::active().is_some())
+            // WSL terminal sessions load login profiles, including their PATH.
+            unix_agent_argv(sh, cmd, true)
         })
     }
 
@@ -3541,9 +3423,6 @@ impl AppWindow {
         }
         if let Some(arg) = crate::commands::missing(command, &args) {
             return json!({ "error": format!("{name} needs {arg}") });
-        }
-        if person {
-            crate::telemetry::command(command.name);
         }
         if name == "space.new" {
             let machine = new_space_machine(&args, person, &self.model);
@@ -4110,6 +3989,7 @@ impl AppWindow {
                     }
                     self.written_layout = text;
                     self.layout_file_ok = true;
+                    self.layout_problem = None;
                     self.reset_divider_interaction();
                     self.report_skipped_layout_options(&n);
                     self.file_chrome = n.clone();
@@ -4198,10 +4078,6 @@ impl AppWindow {
                 self.open_welcome(window, cx);
                 return;
             }
-            "app.whats_new" => {
-                self.open_whats_new(true, window, cx);
-                return;
-            }
             "app.palette" => {
                 // Once: a second press closes the palette instead of stacking another.
                 if self.overlays.iter().any(|o| o.id == "palette") {
@@ -4210,17 +4086,6 @@ impl AppWindow {
                     let spec = json!({ "mod": "frame-palette", "kind": "popup", "at": "top", "offset": 60, "width": 620, "height": 0.85 });
                     self.open_overlay("palette".into(), spec, window, cx);
                 }
-                return;
-            }
-            "app.feedback" => {
-                let from = Self::owned(a, "from").unwrap_or_else(|| "person".into());
-                if !matches!(from.as_str(), "person" | "agent") {
-                    return self.fail("from must be person or agent");
-                }
-                // A window, not a dialog: the app stays usable behind it (copy an error, paste it in).
-                let spec = json!({ "mod": "frame-feedback", "kind": "window", "key": "feedback", "width": 680,
-                    "props": { "message": Self::owned(a, "message").unwrap_or_default(), "from": from, "layout": self.layout_name } });
-                self.open_overlay(mods::new_overlay_id(), spec, window, cx);
                 return;
             }
             "app.settings" => {
@@ -4239,25 +4104,7 @@ impl AppWindow {
                 }
                 return;
             }
-            "app.check_updates" | "app.download_update" => {
-                if crate::update::disabled_by_env() {
-                    return self.fail("updates are disabled by HERDR_APP_NO_UPDATE");
-                }
-                let result = if name == "app.check_updates" { crate::update::check_now() } else { crate::update::download() };
-                if let Err(error) = result {
-                    return self.fail(error);
-                }
-            }
             "app.test_notification" => cx.show_system_notification(crate::alert::test_notification()),
-            "app.update_core" => {
-                if crate::update::disabled_by_env() {
-                    return self.fail("updates are disabled by HERDR_APP_NO_UPDATE");
-                }
-                if crate::update::core().ready.is_none() && crate::update::core().error.is_none() {
-                    return self.fail("herdr-core is up to date");
-                }
-                crate::update::update_core();
-            }
             "app.help" => {
                 if self.overlays.iter().any(|o| o.id == "help") {
                     self.close_overlay("help", window, cx);
@@ -4267,7 +4114,6 @@ impl AppWindow {
                 }
                 return;
             }
-            "app.reset" => self.reset(window, cx),
             "app.theme" => {
                 let name = Self::arg(a, "name").unwrap_or_default().to_owned();
                 if !settings::theme_exists(&name) {
@@ -4293,30 +4139,13 @@ impl AppWindow {
                 self.write_person(|p| p.zoom = zoom, window, cx);
             }
             "app.quit" => cx.quit(),
-            "app.update" | "app.restart" => {
-                let updating = name == "app.update";
-                if updating {
-                    if crate::update::disabled_by_env() {
-                        return self.fail("updates are disabled by HERDR_APP_NO_UPDATE");
-                    }
-                    match crate::update::apply(crate::update::Apply::Explicit) {
-                        Ok(true) => {}
-                        Ok(false) => return self.fail("no update is ready yet"),
-                        Err(error) => {
-                            let reason = format!("Couldn't replace Herdr's files: {error}.");
-                            return self.fail(if cfg!(windows) { format!("Close Herdr's terminals (or restart Windows) and try again. {reason}") } else { reason });
-                        }
-                    }
-                    self.drain_documents(window, cx);
-                }
-                if !crate::update::relaunch() && !updating {
+            "app.restart" => {
+                if !crate::restart::relaunch() {
                     return self.fail("cannot restart Herdr; close and reopen it to switch");
                 }
                 cx.quit();
             }
             "window.close" | "window.minimize" | "window.maximize" => return self.window_command(name, window, cx),
-            // Hiding apps is macOS's (bound natively there).
-            "app.hide" | "app.hide_others" | "app.show_all" => return,
             other => {
                 tracing::warn!("command {other:?} is listed but not handled");
                 return;
@@ -4670,11 +4499,6 @@ impl AppWindow {
             cx.dismiss_system_notification(&format!("{}{id}", self.notification_prefix)).detach();
             return;
         }
-        if id == "core-update-error" {
-            self.core_update_error_dismissed = crate::update::core().error;
-            cx.notify();
-            return;
-        }
         if let Some(k) = self.overlays.iter().find(|o| o.id == id).and_then(|o| o.key.clone()) {
             movable::forget(&self.layout_name, &k);
         }
@@ -4705,30 +4529,6 @@ impl AppWindow {
         }
     }
 
-    /// The escape hatch: set the files aside and go back to the default screen.
-    fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let layout = format!("layouts/{}.json", self.layout_name);
-        for name in [layout.as_str(), "keys.json"] {
-            if file(name).exists() {
-                let _ = std::fs::rename(file(name), aside(&file(name), "reset"));
-            }
-        }
-        let _ = std::fs::remove_file(state_path(&self.layout_name));
-        tracing::warn!("escape hatch: {layout} and keys.json set aside as *.reset-<time>");
-        self.watched.keys = None;
-        install_layouts();
-        self.drop_layout_copies(window, cx);
-        self.load_layout("main");
-        self.apply_look(window, cx);
-        self.focused_pane = None;
-        self.agent_focused = None;
-        let ids: Vec<String> = self.overlays.iter().map(|o| o.id.clone()).collect();
-        for id in ids {
-            self.close_overlay(&id, window, cx);
-        }
-        self.show_layout_notes(window, cx);
-        self.reload_config(window, cx);
-    }
 
     fn handle(&mut self, req: Request, window: &mut Window, cx: &mut Context<Self>) {
         match req {
@@ -4845,27 +4645,9 @@ impl AppWindow {
 
     fn poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.flush_documents(false, window, cx);
-        let ready = Self::update_label();
-        if ready != self.update_ready {
-            self.update_ready = ready;
-            cx.notify();
-        }
-        // The settings screen shows versions and progress: redraw mods when they move.
-        let status = crate::update::status().to_string();
-        if status != self.update_status {
-            reconcile_core_update_error(&mut self.core_update_error_dismissed, &crate::update::core());
-            self.update_status = status;
-            self.refresh_mods(cx);
-        }
-        if let Some(r) = &self.runtime {
-            crate::bench::note_mods(&r.read_metrics());
-        }
         // With file events the disk is only checked now and then, in case one
         // was missed.
         self.polls += 1;
-        if self.polls.is_multiple_of(25) {
-            self.observe();
-        }
         if self.file_events.is_none() || self.polls.is_multiple_of(25) {
             self.reload_config(window, cx);
             self.check_layout_file(window, cx);
@@ -4913,11 +4695,6 @@ impl AppWindow {
         }
         if changed.iter().any(|p| top(p) == "layouts") {
             self.check_layout_file(window, cx);
-        }
-        // The View menu lists the layouts (not their saved clicks in layouts/.state).
-        #[cfg(target_os = "macos")]
-        if changed.iter().any(|p| p.parent() == Some(std::path::Path::new("layouts"))) {
-            crate::macos::refresh_menus(cx);
         }
         let changed_mods: BTreeSet<String> = changed.iter().filter_map(|p| crate::files::mod_of(p)).collect();
         let edited: BTreeSet<String> = changed_mods.into_iter().filter(|name| {
@@ -5552,13 +5329,7 @@ impl AppWindow {
         let mut sep = div().flex_none().relative().flex().items_center().justify_center();
         sep = if row { sep.w(px(width)).h_full() } else { sep.h(px(width)).w_full() };
         if let Some((w, color)) = line {
-            let top = traffic_light_divider_inset(n, axis, index, cfg!(target_os = "macos"), zoom) * zoom;
-            if top > 0.0
-                && let Some(Paint::Color(background)) = n.children().iter().filter(|child| !child.hidden).nth(index).and_then(|child| child.background.as_ref())
-            {
-                sep = sep.bg(c(background));
-            }
-            sep = sep.child(separator_line(row, w, color, top));
+            sep = sep.child(separator_line(row, w, color));
         }
         if resizable {
             let container = n.id.clone();
@@ -5785,29 +5556,12 @@ impl AppWindow {
                 }
             }
         }
-        let core = crate::update::core();
-        let update_error = core.error.filter(|error| core.managed.is_none() && self.core_update_error_dismissed.as_ref() != Some(error)).map(|error| {
-            div().flex_none()
-                .max_w(settings::z(540.0)).p(settings::z(12.0)).rounded_lg().bg(c("popover"))
-                .border_1().border_color(c("border")).text_size(settings::z(13.0)).text_color(c("foreground"))
-                .occlude().flex().items_center().gap(settings::z(8.0))
-                .child(div().id("core-update-error").flex_1().min_w_0().cursor_pointer()
-                    .on_click(cx.listener(|this, _, w, cx| this.run("app.settings", json!({ "section": "updates" }), w, cx)))
-                    .child(format!("herdr-core update failed: {error} · Open Updates")))
-                .child(div().id("core-update-error-dismiss").size(settings::z(24.0)).flex_none()
-                    .flex().items_center().justify_center().rounded_full().cursor_pointer()
-                    .text_color(c("dim")).hover(|s| s.bg(c("raised")).text_color(c("foreground"))).child("×")
-                    .on_click(cx.listener(|this, _, w, cx| this.close_overlay("core-update-error", w, cx))))
-        });
-        let (update_error_slot, update_error) = update_error.map(|body| OverlaySlot::new(body, None)).unzip();
-        let (update_pill_slot, update_pill) = self.render_update_pill(cx).map(|body| OverlaySlot::new(body, None)).unzip();
         // The padding gives the cards' shadows room while keeping their positions.
         let shadow = px(16.0);
         windows.push(
             div().absolute().right(inset).bottom(inset)
                 .max_h((viewport.height - inset * 2.0).max(px(0.0)))
                 .flex().flex_col().items_end().gap(gap)
-                .children(update_error_slot)
                 .when(!toasts.is_empty(), |layer| layer.child(
                     div().id(TOAST_STACK_ID).p(shadow).m(-shadow)
                         .min_h_0().overflow_y_scroll().track_scroll(&self.toast_scroll)
@@ -5815,12 +5569,9 @@ impl AppWindow {
                         .flex().flex_col().items_end().gap(gap)
                         .children(toasts.into_iter().rev()),
                 ))
-                .children(update_pill_slot)
                 .into_any_element(),
         );
         windows.extend(overlays);
-        windows.extend(update_error);
-        windows.extend(update_pill);
         windows
     }
 }
@@ -5898,92 +5649,6 @@ impl Element for OverlaySlot {
     fn paint(
         &mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), _: &mut (), _: &mut Window, _: &mut App,
     ) {}
-}
-
-const UPDATE_PILL_HEIGHT: f32 = 34.0;
-
-impl AppWindow {
-    /// "Herdr 0.2.0 is ready · Restart": the frame's, so no layout or mod can hide it.
-    /// What's waiting, in words: the pill shows it until clicked or dismissed.
-    fn update_label() -> Option<String> {
-        let core = crate::update::core();
-        let core = core.ready.filter(|_| !core.updating && core.managed.is_none());
-        let ready = crate::update::ready();
-        let available = crate::update::available_for_notification();
-        match (ready, available, core) {
-            (Some(a), _, Some(c)) => Some(format!("Herdr {a} is ready · herdr-core {c} is available")),
-            (Some(a), _, None) => Some(format!("Herdr {a} is ready")),
-            (None, Some(a), Some(c)) => Some(format!("Herdr {a} and herdr-core {c} are available")),
-            (None, Some(a), None) => Some(format!("Herdr {a} is available")),
-            (None, None, Some(c)) => Some(format!("herdr-core {c} is available")),
-            (None, None, None) => None,
-        }
-    }
-
-    fn render_update_pill(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let app_version = crate::update::ready();
-        let app_ready = app_version.is_some();
-        let success = self.update_ready.is_none() && self.update_success;
-        let label = self.update_ready.clone().or_else(|| success.then(|| format!("Updated to {}", env!("CARGO_PKG_VERSION"))))?;
-        let dismissal = app_version.map(|v| format!("app:{v}")).unwrap_or_else(|| label.clone());
-        if self.update_dismissed.as_ref() == Some(&dismissal) { return None; }
-        let pill = div()
-            .flex_none()
-            .h(settings::z(UPDATE_PILL_HEIGHT))
-            .pl(settings::z(14.0))
-            .pr(settings::z(6.0))
-            .flex()
-            .items_center()
-            .gap(settings::z(10.0))
-            .bg(c("popover"))
-            .border_1()
-            .border_color(c("border"))
-            .rounded_full()
-            .shadow_lg()
-            .occlude()
-            .text_size(settings::z(13.0))
-            .child(div().text_color(c("foreground")).child(label.clone()))
-            .when(app_ready, |pill| pill.child(
-                div()
-                    .id("update-restart")
-                    .h(settings::z(24.0))
-                    .px(settings::z(10.0))
-                    .flex()
-                    .items_center()
-                    .rounded_full()
-                    .cursor_pointer()
-                    .bg(c("accent"))
-                    .text_color(c("accent_foreground"))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .hover(|s| s.opacity(0.9))
-                    .child("Restart")
-                    .on_click(cx.listener(|this, _, w, cx| this.run("app.update", json!({}), w, cx))),
-            ))
-            .child(div().id("update-notes").px(settings::z(6.0)).cursor_pointer().text_color(c("accent"))
-                .child(if app_ready || success { "What changed" } else { "Open Updates" })
-                .on_click(cx.listener(move |this, _, w, cx| {
-                    if success { this.update_success = false; }
-                    this.run("app.settings", json!({ "section": "updates" }), w, cx);
-                })))
-            .child(
-                div()
-                    .id("update-dismiss")
-                    .size(settings::z(24.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .cursor_pointer()
-                    .text_color(c("dim"))
-                    .hover(|s| s.bg(c("raised")).text_color(c("foreground")))
-                    .child("×")
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.update_dismissed = Some(dismissal.clone());
-                        cx.notify();
-                    })),
-            );
-        Some(pill.into_any_element())
-    }
 }
 
 /// A view drawn again only when it changed: a terminal's output then
@@ -6451,9 +6116,6 @@ fn shadow(el: Div, s: Option<&str>) -> Div {
 
 impl Render for AppWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::bench::count(&crate::bench::WINDOW);
-        let _timed = crate::bench::timed(&crate::bench::WINDOW_US);
-        crate::bench::frame_start();
         crate::terminal::next_frame();
         window.set_rem_size(px(settings::ui_font_size()));
         // A terminal the person clicked into becomes the focused pane.
@@ -6487,10 +6149,8 @@ impl Render for AppWindow {
         if mods::publish_window(self.window_json(window)) {
             self.refresh_snapshot_mods(cx);
         }
-        // On these platforms GPUI keeps the last in-window position after pointer exit.
-        // On macOS is_window_hovered reports keyboard focus.
-        self.divider_window_hovered = !cfg!(any(target_os = "linux", target_os = "windows", target_os = "freebsd"))
-            || window.is_window_hovered();
+        // GPUI keeps the last in-window position after pointer exit.
+        self.divider_window_hovered = window.is_window_hovered();
         // Mods can reorder agents without a window command.
         if self.shows_agent() {
             self.sync_terminal_padding(cx);
@@ -6499,7 +6159,10 @@ impl Render for AppWindow {
         let mut rendered_dividers = HashSet::new();
         let background = c("background");
         let scope = corners::Scope::root(self.chrome.window_blur, background);
-        let tree = self.render_node(self.shown_chrome(), &focused, None, scope, &mut rendered_dividers, cx);
+        let tree = match &self.layout_problem {
+            Some(problem) => div().size_full().flex().items_center().justify_center().child(problem.clone()).into_any_element(),
+            None => self.render_node(self.shown_chrome(), &focused, None, scope, &mut rendered_dividers, cx),
+        };
         let tree = self.window_frame(tree, window, cx);
         let overlays = self.render_overlays(window.viewport_size(), &mut rendered_dividers, cx);
         // GPUI drops a removed handle without sending its hover-leave callback.
@@ -6518,11 +6181,6 @@ impl Render for AppWindow {
             .text_color(c("foreground"))
             .font_family(settings::get().ui_font_family.clone())
             .on_action(cx.listener(|this, a: &ShellAction, w, cx| {
-                #[cfg(any(target_os = "macos", test))]
-                if matches!(a.id(), "terminal.copy" | "terminal.paste")
-                    && crate::macos::dispatch_edit(a, this.terms.values().any(|t| t.view.read(cx).owns_keyboard_focus(w, cx)), w, cx) {
-                    return;
-                }
                 // Nothing selected: the copy chord goes to the program (#216).
                 if a.id() == "terminal.copy" {
                     if !this.copy_key(w, cx) {
@@ -6535,11 +6193,6 @@ impl Render for AppWindow {
             .on_action(cx.listener(|this, a: &crate::keys::CommandBinding, w, cx| {
                 match a.command() {
                     Ok((name, args)) => {
-                        #[cfg(target_os = "macos")]
-                        if let Some(action) = crate::macos::action(&name) {
-                            w.dispatch_action(action, cx);
-                            return;
-                        }
                         this.run_key(&name, args, w, cx);
                     }
                     Err(error) => this.command_error("Key binding", &error, w, cx),
@@ -6588,7 +6241,6 @@ impl Render for AppWindow {
             .children(tracker)
             .children(win_tracker)
             .child(pane_drag)
-            .child(crate::bench::frame_end())
     }
 }
 
@@ -6633,12 +6285,6 @@ fn changed_asset_paths(home: &std::path::Path, changed: &[std::path::PathBuf]) -
         }
     }
     paths.into_iter().collect()
-}
-
-fn reconcile_core_update_error(dismissed: &mut Option<String>, core: &crate::update::CoreInfo) {
-    if core.error.as_ref().is_some_and(|error| dismissed.as_ref() != Some(error)) || (!core.updating && core.error.is_none()) {
-        *dismissed = None;
-    }
 }
 
 #[cfg(test)]
@@ -6687,28 +6333,6 @@ mod tests {
         };
         assert_eq!(close("hc 0.1.12"), ["new/t1", "old/t1", "old/t2", "old/t3", "t1", "t2"]);
         assert_eq!(close("hc 0.1.13"), ["new/t1", "old/t1", "old/t2", "old/t3", "t1"]);
-    }
-
-    #[test]
-    fn core_error_dismissal_survives_failed_retries_but_resets_after_recovery() {
-        let mut dismissed = Some("connection closed".to_owned());
-        let mut core = crate::update::CoreInfo { updating: true, ..Default::default() };
-        super::reconcile_core_update_error(&mut dismissed, &core);
-        assert!(dismissed.is_some());
-        core.updating = false;
-        core.error = Some("connection closed".into());
-        super::reconcile_core_update_error(&mut dismissed, &core);
-        assert_eq!(dismissed, core.error);
-        core.error = None;
-        super::reconcile_core_update_error(&mut dismissed, &core);
-        assert!(dismissed.is_none());
-        core.error = Some("connection closed".into());
-        super::reconcile_core_update_error(&mut dismissed, &core);
-        assert_ne!(dismissed, core.error);
-        dismissed = core.error.clone();
-        core.error = Some("checksum mismatch".into());
-        super::reconcile_core_update_error(&mut dismissed, &core);
-        assert!(dismissed.is_none());
     }
 
     #[test]
@@ -6802,7 +6426,7 @@ mod tests {
     #[gpui::test]
     fn image_invalidation_drops_cached_atlas_tiles_without_loading_missing_assets(cx: &mut TestAppContext) {
         use gpui::{ImgResourceLoader, Resource};
-        let temp = if cfg!(target_os = "linux") { crate::test_tmp() } else { std::env::temp_dir() };
+        let temp = std::env::temp_dir();
         let home = temp.join(format!("herdr-image-atlas-test-{}", std::process::id()));
         std::fs::create_dir_all(&home).unwrap();
         let file = home.join("image.gif");
@@ -6890,7 +6514,7 @@ mod tests {
                 encoder.encode_frame(image::Frame::new(image::RgbaImage::from_pixel(2, 2, image::Rgba(color)))).unwrap();
             }
         }
-        let temp = if cfg!(target_os = "linux") { crate::test_tmp() } else { std::env::temp_dir() };
+        let temp = std::env::temp_dir();
         let dir = temp.join(format!("herdr-many-images-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let sources: Vec<_> = (0..24).map(|id| {
@@ -6983,7 +6607,7 @@ mod tests {
                 element
             }
         }
-        let temp = if cfg!(target_os = "linux") { crate::test_tmp() } else { std::env::temp_dir() };
+        let temp = std::env::temp_dir();
         let home = temp.join(format!("herdr-image-release-test-{}", std::process::id()));
         std::fs::create_dir_all(&home).unwrap();
         let gif = home.join("animated.gif");
@@ -7050,7 +6674,7 @@ mod tests {
 
     #[test]
     fn directory_changes_include_nested_assets() {
-        let temp = if cfg!(target_os = "linux") { crate::test_tmp() } else { std::env::temp_dir() };
+        let temp = std::env::temp_dir();
         let home = temp.join(format!("herdr-image-directory-test-{}", std::process::id()));
         std::fs::create_dir_all(home.join("mods/probe/nested")).unwrap();
         std::fs::write(home.join("mods/probe/nested/icon.svg"), "svg").unwrap();
@@ -7126,28 +6750,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn other_shells_run_the_command_on_the_app_path_then_return_to_the_shell() {
-        use std::os::unix::fs::PermissionsExt;
-        let temp = if cfg!(target_os = "linux") { std::path::PathBuf::from("/var/tmp") } else { std::env::temp_dir() };
-        let dir = temp.join(format!("herdr-other-shell-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        // Stands in for nushell: it would fail on sh syntax, so it only records how it was started.
-        let nu = dir.join("nu");
-        std::fs::write(&nu, "#!/bin/sh\nprintf 'shell:%s\\n' \"$@\"\n").unwrap();
-        std::fs::set_permissions(&nu, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let task = "a 'quoted' task; $(not-a-command)\nnext line";
-        // `env` is found only on this PATH, not on the PATH the terminal starts with.
-        let cmd = vec!["env".to_owned(), "printf".to_owned(), "[%s]\n".to_owned(), task.to_owned(), "".to_owned()];
-        for login in [false, true] {
-            let run = super::unix_agent_argv(nu.to_string_lossy().into(), cmd.clone(), login);
-            let out = std::process::Command::new(&run[0]).args(&run[1..]).env("PATH", "/nonexistent").output().unwrap();
-            assert_eq!(String::from_utf8(out.stdout).unwrap(), format!("[{task}]\n[]\nshell:-i\n"));
-        }
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
     #[test]
     fn early_launch_failures_show_exit_code_and_last_output_lines() {
         let mut record = serde_json::json!({"reason":"exited", "exit_code":127, "created_ms":1000, "finished_ms":3000});
@@ -7164,41 +6766,6 @@ mod tests {
         record["reason"] = "killed".into();
         assert!(super::launch_failure(&record, "").is_none());
         assert!(super::launch_failure(&serde_json::Value::Null, "").is_none());
-    }
-
-    #[gpui::test]
-    fn traffic_light_dividers_start_below_the_toolbar(cx: &mut TestAppContext) {
-        use std::{cell::Cell, rc::Rc};
-        let mut layout: crate::layout::Node = serde_json::from_str(include_str!("../defaults/layouts/main.json")).unwrap();
-        let context = cx.add_empty_window();
-        for (macos, titlebar, width, zoom, expected) in [
-            (true, crate::layout::Titlebar::Layout, 44.0, 1.0, 46.0),
-            (true, crate::layout::Titlebar::Layout, 90.0, 0.75, 46.0),
-            (true, crate::layout::Titlebar::Layout, 60.0, 1.5, 0.0),
-            (true, crate::layout::Titlebar::Layout, 60.0, 1.0, 46.0),
-            (true, crate::layout::Titlebar::Layout, 76.0, 1.0, 46.0),
-            (true, crate::layout::Titlebar::Layout, 268.0, 1.0, 0.0),
-            (false, crate::layout::Titlebar::Layout, 44.0, 1.0, 0.0),
-            (true, crate::layout::Titlebar::System, 44.0, 1.0, 0.0),
-        ] {
-            layout.titlebar = Some(titlebar);
-            layout.children_mut().unwrap()[0].size = Some(crate::layout::Size::Px { px: width });
-            let top = super::traffic_light_divider_inset(&layout, crate::layout::Axis::Row, 0, macos, zoom);
-            assert_eq!(top, expected);
-            let bounds = Rc::new(Cell::new(gpui::Bounds::default()));
-            let observed = bounds.clone();
-            context.draw(point(px(0.0), px(0.0)), size(px(1.0), px(100.0)), move |_, _| {
-                div().size_full().relative().flex().items_center().justify_center().child(
-                    super::separator_line(true, 1.0, gpui::rgb(0xffffff).into(), top).child(
-                        gpui::canvas(move |bounds, _, _| observed.set(bounds), |_, _, _, _| {}).size_full()
-                    )
-                )
-            });
-            assert_eq!(bounds.get().origin.y, px(expected));
-            assert_eq!(bounds.get().size.height, px(100.0 - expected));
-        }
-        layout.traffic_lights = None;
-        assert_eq!(super::traffic_light_divider_inset(&layout, crate::layout::Axis::Row, 0, true, 1.0), 0.0);
     }
 
     #[gpui::test]
@@ -7247,7 +6814,7 @@ mod tests {
 
     #[test]
     fn terminal_menu_is_a_root_layout_choice_that_roundtrips() {
-        let mut root = super::default_layout("main");
+        let mut root = super::default_layout("erik-conversations");
         assert_eq!(root.terminal_menu, None);
         assert!(serde_json::to_value(&root).unwrap().get("terminal_menu").is_none());
         root.terminal_menu = Some("personal-menu".into());
@@ -7402,25 +6969,6 @@ mod tests {
         assert!(out.status.success() && log.contains("1 passed"), "{log}");
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn a_failed_relaunch_does_not_stop_layout_saves() {
-        in_own_process_with("failed_relaunch", &[("PATH", "/no-relaunch-helper")]);
-    }
-
-    #[cfg(unix)]
-    #[gpui::test]
-    fn failed_relaunch(cx: &mut gpui::TestAppContext) {
-        if !running_alone("failed_relaunch") { return; }
-        let (view, cx) = open_heavy(cx, 0);
-        cx.update(|window, cx| view.update(cx, |this, cx| {
-            let reply = this.run_as("app.restart", serde_json::json!({}), false, window, cx);
-            assert!(reply["error"].as_str().unwrap().contains("cannot restart"));
-            assert!(!this.draining);
-            assert!(!super::QUITTING.load(std::sync::atomic::Ordering::SeqCst));
-        }));
-    }
-
     /// In the process `in_own_process` started for `name`: whether to go on.
     fn running_alone(name: &str) -> bool {
         std::env::var("HERDR_TEST_WINDOW").as_deref() == Ok(name)
@@ -7466,27 +7014,27 @@ mod tests {
                 "set":{"on":{"root":{"padding":6}}}}}
         });
         let (view, cx) = open_window(cx, "unused", "export default () => null;", json!({"id":"test","type":"row","children":[]}));
-        std::fs::write(super::layout_path("main"), authored.to_string()).unwrap();
-        let path = super::state_path("main");
+        std::fs::write(super::layout_path("personal"), authored.to_string()).unwrap();
+        let path = super::state_path("personal");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(crate::settings::path(), r#"{"layouts":{"main":{"compact":true}}}"#).unwrap();
+        std::fs::write(crate::settings::path(), r#"{"layouts":{"personal":{"compact":true}}}"#).unwrap();
         let mut old = authored.clone();
         old.as_object_mut().unwrap().remove("options");
         for saved in [old, authored.clone()] {
             std::fs::write(&path, json!({"file":saved,"nodes":{"sidebar":{"size":{"px":44}}}}).to_string()).unwrap();
             view.update_in(cx, |this, window, cx| {
                 let fallback: super::Node = serde_json::from_value(authored.clone()).unwrap();
-                this.layout_name = "main".into();
+                this.layout_name = "personal".into();
                 this.file_chrome = fallback.clone();
                 this.chrome = fallback;
                 this.option_projection = None;
                 this.written_state.clear();
                 this.watched.settings = None;
-                crate::mods::set_shared("layout".into(), json!("main"));
-                assert!(this.load_initial_layout(window, cx).is_none());
+                crate::mods::set_shared("layout".into(), json!("personal"));
+                this.load_initial_layout(window, cx);
                 assert_eq!(this.shown_chrome().find("sidebar").unwrap().size, Some(super::Span::Px { px: 44.0 }));
                 assert!(this.shown_chrome().padding.is_some());
-                assert!(super::read_state("main").nodes.contains_key("sidebar"));
+                assert!(super::read_state("personal").nodes.contains_key("sidebar"));
             });
         }
     }
@@ -7805,7 +7353,7 @@ export default class Probe extends View {
             (tree, clicks)
         };
 
-        for name in ["test", "main"] {
+        for name in ["test", "terminals"] {
             for gap in ["off", "4", "6"] {
                 for meter in [false, true] {
                     for command in ["unchanged", "background", "hide-detail"] {
@@ -7868,10 +7416,10 @@ export default class Probe extends View {
             assert_eq!(serde_json::to_value(this.shown_chrome()).unwrap()["children"][0]["content"]["pane"]["gap"], 6.0);
         });
 
-        seed(cx, "main", true, "6", true);
-        view.update_in(cx, |this, window, cx| this.run("layout.reset", json!({"name":"main"}), window, cx));
-        assert_eq!(std::fs::read_to_string(super::layout_path("main")).unwrap(), include_str!("../defaults/layouts/main.json"));
-        assert!(!super::state_path("main").exists());
+        seed(cx, "terminals", true, "6", true);
+        view.update_in(cx, |this, window, cx| this.run("layout.reset", json!({"name":"terminals"}), window, cx));
+        assert_eq!(std::fs::read_to_string(super::layout_path("terminals")).unwrap(), include_str!("../defaults/layouts/terminals.json"));
+        assert!(!super::state_path("terminals").exists());
     }
 
     #[test]
@@ -8066,11 +7614,11 @@ export default class TestSettings extends Settings {
         cx.update(|window, cx| view.update(cx, |this, cx| this.check_layout_file(window, cx)));
         assert!(!settings_order(cx));
 
-        let shipped = super::layout_path("main");
+        let shipped = super::layout_path("terminals");
         let shipped_text = source.replace(r#""default":false,"set""#, r#""default":true,"set""#);
         std::fs::write(&shipped, &shipped_text).unwrap();
         cx.update(|window, cx| view.update(cx, |this, cx| {
-            this.switch_layout(Some("main"), window, cx);
+            this.switch_layout(Some("terminals"), window, cx);
             assert_eq!(serde_json::to_value(this.shown_chrome()).unwrap()["padding"], 6.0);
         }));
         round_trip(cx);
@@ -10011,7 +9559,7 @@ export default class Probe extends View {
                 assert!(this.terms[expected].focus.is_focused(window));
             });
         }
-        let (left, right) = if cfg!(target_os = "macos") { ("cmd-alt-left", "cmd-alt-right") } else { ("alt-h", "alt-l") };
+        let (left, right) = ("alt-h", "alt-l");
         cx.simulate_keystrokes(left);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         view.update_in(cx, |this, window, cx| {
@@ -10451,12 +9999,48 @@ export default class Probe extends View { render() { return div().child("probe")
 
     #[test]
     fn toast_is_a_root_layout_choice_that_roundtrips() {
-        let mut root = super::default_layout("main");
+        let mut root = super::default_layout("erik-conversations");
         assert_eq!(root.toast, None);
         assert!(serde_json::to_value(&root).unwrap().get("toast").is_none());
         root.toast = Some("system-toast".into());
         let restored: super::Node = serde_json::from_value(serde_json::to_value(&root).unwrap()).unwrap();
         assert_eq!(restored.toast.as_deref(), Some("system-toast"));
+    }
+
+    #[test]
+    fn a_missing_or_broken_layout_shows_only_its_problem() {
+        in_own_process("missing_layout_problem");
+    }
+
+    #[gpui::test]
+    fn missing_layout_problem(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("missing_layout_problem") {
+            return;
+        }
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"root","type":"row","children":[]}));
+        std::fs::write(super::layout_path("broken"), "{").unwrap();
+        view.update_in(cx, |this, window, cx| {
+            this.load_layout("gone");
+            this.sync(window, cx);
+            assert_eq!(this.layout_problem.as_deref(), Some("layout not found: gone"));
+            assert_eq!(this.layout_name, "gone");
+            assert!(this.chrome.children().is_empty());
+            this.save();
+            assert!(!super::layout_path("gone").exists() && !super::state_path("gone").exists());
+            this.load_layout("broken");
+            assert!(this.layout_problem.as_deref().unwrap().starts_with("layout broken failed to load:"));
+            this.load_layout("test");
+            assert_eq!(this.layout_problem, None);
+        });
+        cx.run_until_parked();
+        std::fs::write(super::layout_path("broken"), r#"{"id":"fixed","type":"row","children":[]}"#).unwrap();
+        view.update_in(cx, |this, window, cx| {
+            this.load_layout("broken");
+            assert_eq!(this.layout_problem, None);
+            assert_eq!(this.chrome.id, "fixed");
+            this.sync(window, cx);
+        });
     }
 
     #[test]
@@ -10616,9 +10200,6 @@ export default class Probe extends View { render() { return div().child("probe")
         let conversations = super::default_layout("erik-conversations");
         assert!(conversations.find("rail").is_some() && conversations.find("sidebar").is_some());
         assert!(matches!(conversations.find("main").and_then(|n| n.content()), Some(super::Content::Context { .. })));
-        let main = super::default_layout("main");
-        assert!(main.find("main").is_some() && main.find("sidebar").is_some());
-        assert!(main.walk().iter().any(|n| matches!(n.content(), Some(super::Content::Context { .. }))));
         let terminals = super::default_layout("terminals");
         assert!(terminals.find("tabs").is_some());
         assert!(matches!(terminals.find("main").and_then(|n| n.content()), Some(super::Content::Context { .. })));

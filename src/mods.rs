@@ -390,26 +390,6 @@ fn clone_mod_at(mods: &Path, name: &str, to: &str) -> std::io::Result<()> {
     result
 }
 
-/// Mods in use by kind, for telemetry: the shipped ones as shipped (by
-/// name), how many shipped ones were edited, how many are the person's own
-/// (never their names).
-pub fn kinds(names: &std::collections::BTreeSet<String>) -> (Vec<String>, usize, usize) {
-    let text = std::fs::read_to_string(app_dir().join("installed.json")).unwrap_or_default();
-    let installed: Installed = serde_json::from_str(&text).unwrap_or_default();
-    let shipped = |n: &str| DEFAULT_MODS.iter().any(|(p, _)| p.split('/').next() == Some(n));
-    let (mut builtin, mut edited, mut custom) = (Vec::new(), 0, 0);
-    for name in names {
-        if !shipped(name) {
-            custom += 1;
-        } else if installed.get(name).is_some_and(|files| as_shipped(&mods_dir().join(name), files)) {
-            builtin.push(name.clone());
-        } else {
-            edited += 1;
-        }
-    }
-    (builtin, edited, custom)
-}
-
 /// Exactly as installed: every file unchanged and none added.
 fn as_shipped(dir: &Path, files: &Files) -> bool {
     fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
@@ -1141,7 +1121,7 @@ pub(crate) fn run_blocking(command: &str, args: &[String], cwd: Option<String>, 
         c.args(args);
         c
     } else {
-        let mut c = crate::spawn::detached_command(program);
+        let mut c = crate::spawn::command(program);
         c.args(args).current_dir(cwd.map(PathBuf::from).unwrap_or_else(home));
         c
     };
@@ -1389,10 +1369,7 @@ fn module(inst: Instance, copy: u64) -> HostModule {
         copies.insert(copy, Rc::downgrade(&reads));
     });
     let props = inst.props.clone();
-    let feedback_frame = inst.name == "frame-feedback";
     let settings_frame = inst.name == "frame-settings";
-    let feedback_from = inst.props.get("from").and_then(Value::as_str).unwrap_or("person").to_owned();
-    let feedback_layout = inst.props.get("layout").and_then(Value::as_str).unwrap_or("other").to_owned();
     let (cmd_tx, commands) = async_channel::unbounded::<String>();
     COMMANDS.with_borrow_mut(|commands| {
         commands.retain(|(_, _, tx)| !tx.is_closed());
@@ -1433,46 +1410,6 @@ fn module(inst: Instance, copy: u64) -> HostModule {
         .function("home", |_| Ok(home().to_string_lossy().into_owned().into()))
         .function("appHome", |_| Ok(app_dir().to_string_lossy().into_owned().into()))
         .function("fonts", |_| Ok(to_host(&json!(*FONTS.lock().unwrap()))))
-        .function("updates", |_| Ok(to_host(&crate::update::status())))
-        .function("presentUpdateNotes", |a| {
-            crate::update_notes::presented(&strings(a.get(0)));
-            Ok(HostValue::Null)
-        })
-        .function("telemetry", |_| Ok(to_host(&crate::telemetry::status())))
-        .function("feedbackPreview", move |a| {
-            let images = a.get(2).and_then(|v| match v { HostValue::Number(n) => Some(*n as usize), _ => None }).unwrap_or(0);
-            let body = crate::feedback::draft(a.string(0)?, a.string(1)?, images, &feedback_from, &feedback_layout);
-            Ok(to_host(&json!({ "body": body, "available": crate::feedback::available() })))
-        })
-        .function("feedbackPasteImage", move |_| {
-            if !feedback_frame { return Err(HostError::new("feedback screenshots are frame-only")); }
-            let bytes = herdr_shell::with_current_app(|cx| {
-                cx.read_from_clipboard()?.entries().iter().find_map(|e| match e {
-                    gpui::ClipboardEntry::Image(i) => Some(i.bytes.clone()),
-                    _ => None,
-                })
-            }).flatten();
-            Ok(match bytes {
-                None => HostValue::Null,
-                Some(b) => to_host(&match crate::feedback::attach(&b) { Ok(path) => json!({ "path": path }), Err(e) => json!({ "error": e }) }),
-            })
-        })
-        .function("feedbackAttachImages", move |a| {
-            if !feedback_frame { return Err(HostError::new("feedback screenshots are frame-only")); }
-            let paths = strings(a.get(0)).into_iter().map(std::path::PathBuf::from).collect::<Vec<_>>();
-            Ok(to_host(&json!(crate::feedback::attach_files(&paths))))
-        })
-        .async_function("feedbackPickImages", move |_| {
-            if !feedback_frame { return Err(HostError::new("feedback screenshots are frame-only")); }
-            let picked = herdr_shell::with_current_app(|cx| cx.prompt_for_paths(gpui::PathPromptOptions {
-                files: true, directories: false, multiple: true, prompt: Some("Add".into()),
-            })).ok_or_else(|| HostError::new("no window to pick from"))?;
-            Ok(async move {
-                let paths = picked.await.ok().and_then(Result::ok).flatten().unwrap_or_default();
-                let out = crate::feedback::attach_files(&paths);
-                Ok(to_host(&Value::Array(out)))
-            })
-        })
         .async_function("knownAgents", |a| {
             let on = opt_str(a.get(0), "on");
             // The table is loaded on the window thread; workers have only defaults.
@@ -1511,22 +1448,6 @@ fn module(inst: Instance, copy: u64) -> HostModule {
                 let paths = picked.await.map_err(|_| HostError::new("the file picker was lost"))?
                     .map_err(|error| HostError::new(error.to_string()))?;
                 picked_files(paths)
-            })
-        })
-        .function("feedbackClearImages", move |_| {
-            if feedback_frame { crate::feedback::clear_shots(); }
-            Ok(HostValue::Null)
-        })
-        .async_function("sendFeedback", move |a| {
-            if !feedback_frame { return Err(HostError::new("sending feedback is frame-only")); }
-            let body = from_host(a.value(0)?);
-            let shots: Vec<String> = from_host(a.value(1).unwrap_or(&HostValue::Null)).as_array()
-                .map(|l| l.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default();
-            Ok(async move {
-                Ok(match crate::feedback::send(body, shots).await {
-                    Ok(()) => HostValue::Null,
-                    Err(why) => HostValue::Str(why),
-                })
             })
         })
         .function("themes", |_| {
@@ -2010,28 +1931,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(unix)]
-    fn remote_preview_confirms_only_windows_shell_misses() {
-        for (os, expected) in [("Windows_NT", Some("preview")), ("Linux", None)] {
-            let path = r"C:\test\don't.md";
-            let actual = read_remote_with(path, |command, args| {
-                if command == "sh" {
-                    let output = std::process::Command::new("sh")
-                        .args(args)
-                        .env("OS", os)
-                        .output()
-                        .unwrap();
-                    return Ok((output.status.code().unwrap(), output.stdout, output.stderr));
-                }
-                assert_eq!(command, "powershell.exe");
-                assert!(args[2].contains(r"$path = 'C:\test\don''t.md'"));
-                Ok((0, b"preview".to_vec(), vec![]))
-            }).unwrap();
-            assert_eq!(actual.as_deref(), expected);
-        }
-    }
-
-    #[test]
     fn remote_preview_guards_windows_pipe_paths_before_metadata_checks() {
         for path in [
             r"\\.\pipe\preview",
@@ -2069,18 +1968,6 @@ mod tests {
         assert_eq!(picked_files(Some(vec![])).unwrap(), HostValue::Null);
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn picked_files_rejects_a_path_that_would_name_a_different_file_after_conversion() {
-        use std::os::unix::ffi::OsStringExt;
-
-        let exact = "/a/bad-\u{fffd}.txt";
-        let invalid = std::ffi::OsString::from_vec(b"/a/bad-\xff.txt".to_vec());
-        let picked = picked_files(Some(vec![exact.into()])).unwrap();
-        assert_eq!(from_host(&picked), json!([exact]));
-        assert!(picked_files(Some(vec![exact.into(), invalid.into()])).is_err());
-    }
-
     #[test]
     fn exec_timeout_defaults_caps_and_rejects_invalid_values() {
         assert_eq!(exec_limit(None).unwrap(), EXEC_LIMIT);
@@ -2106,15 +1993,6 @@ mod tests {
         }
         let dir = std::env::temp_dir().join(format!("herdr-hc-is-the-core-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        #[cfg(unix)]
-        let core = {
-            use std::os::unix::fs::PermissionsExt;
-            let core = dir.join("herdr-core");
-            std::fs::write(&core, "#!/bin/sh\necho \"the chosen core: $*\"\n").unwrap();
-            std::fs::set_permissions(&core, std::fs::Permissions::from_mode(0o755)).unwrap();
-            core
-        };
-        #[cfg(windows)]
         let core = {
             let core = dir.join("herdr-core.cmd");
             std::fs::write(&core, "@echo the chosen core: %*\r\n").unwrap();
@@ -2124,71 +2002,6 @@ mod tests {
         let (code, stdout, stderr) = run_blocking("hc", &["ls".into()], None, Duration::from_secs(5)).unwrap();
         assert_eq!((code, stdout.trim()), (0, "the chosen core: ls"), "{stderr}");
         std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn exec_uses_the_requested_deadline_and_reports_it() {
-        let args = ["-c".into(), "sleep 0.15; printf done".into()];
-        let error = run_blocking("sh", &args, None, Duration::from_millis(30)).unwrap_err();
-        assert!(error.contains("0.03 s"), "{error}");
-        let (code, stdout, _) = run_blocking("sh", &args, None, Duration::from_secs(2)).unwrap();
-        assert_eq!((code, stdout.as_str()), (0, "done"));
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn exec_keeps_a_background_job_running() {
-        const CHILD: &str = "HERDR_TEST_BACKGROUND_EXEC";
-        if std::env::var_os(CHILD).is_some() {
-            let args = ["--noprofile", "--norc", "-ic", "printf ready"].map(String::from);
-            let (code, stdout, stderr) = run_blocking("/bin/bash", &args, None, Duration::from_secs(2)).unwrap();
-            assert_eq!((code, stdout.as_str()), (0, "ready"), "{stderr}");
-            return;
-        }
-
-        // util-linux `script` gives Bash a real controlling PTY; some desktops don't have it.
-        if std::process::Command::new("script").arg("--version").output().is_err() {
-            eprintln!("skipped: util-linux script is not installed");
-            return;
-        }
-        // Give Bash a real controlling PTY and run the test in a background job.
-        let output = std::process::Command::new("timeout")
-            .args([
-                "15s",
-                "script",
-                "-qec",
-                r#"exec /bin/bash --noprofile --norc -mc '
-                    "$HERDR_TEST_BINARY" --exact mods::tests::exec_keeps_a_background_job_running &
-                    child=$!
-                    wait "$child"
-                    status=$?
-                    if [ "$status" -ne 0 ]; then
-                        jobs -l
-                        kill -KILL -- "-$child" 2>/dev/null || :
-                    fi
-                    exit "$status"
-                '"#,
-                "/dev/null",
-            ])
-            .env(CHILD, "1")
-            .env("HERDR_TEST_BINARY", std::env::current_exe().unwrap())
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "background job: {}\n{}{}", output.status, String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
-    }
-
-    #[cfg(unix)]
-    #[gpui::test]
-    async fn exec_returns_real_output_and_errors_under_the_test_scheduler(_cx: &mut gpui::TestAppContext) {
-        let result = exec_future("sh".into(), vec!["-c".into(), "printf out; printf err >&2; exit 7".into()], None, None, EXEC_LIMIT).await.unwrap();
-        assert!(matches!(result.get("code"), Some(HostValue::Number(7.0))));
-        assert!(matches!(result.get("stdout"), Some(HostValue::Str(s)) if s == "out"));
-        assert!(matches!(result.get("stderr"), Some(HostValue::Str(s)) if s == "err"));
-        assert!(exec_future("herdr_test_missing_command_638".into(), vec![], None, None, EXEC_LIMIT).await.is_err());
-        let error = exec_future("sh".into(), vec!["-c".into(), "sleep 0.15; printf late".into()], None, None, Duration::from_millis(30)).await.unwrap_err();
-        assert!(error.to_string().contains("0.03 s"), "{error}");
     }
 
     #[test]
@@ -2215,7 +2028,7 @@ mod tests {
 
     #[test]
     fn a_shared_value_redraws_only_the_copies_that_read_it() {
-        let root = if cfg!(target_os = "linux") { crate::test_tmp() } else { std::env::temp_dir() };
+        let root = std::env::temp_dir();
         let dir = root.join(format!("herdr-shared-reads-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let _ = std::fs::remove_file(dir.join("shared.json"));
@@ -2343,24 +2156,9 @@ mod tests {
         set_shown_copies(Default::default());
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn known_agents_uses_snapshot_and_refreshes_changed_commands() {
-        let snapshot = vec![json!({"key": "claude", "run": ["herdr_issue57_not_installed"]})];
-        let first = std::thread::spawn(move || known_agents(None, snapshot)).join().unwrap().unwrap();
-        assert_eq!(first[0]["run"], json!(["herdr_issue57_not_installed"]));
-        assert_eq!(first[0]["installed"], false);
-        let snapshot = vec![json!({"key": "claude", "run": ["printf"]}), json!({"key": "claude-alt", "run": ["printf"]})];
-        let next = std::thread::spawn(move || known_agents(None, snapshot)).join().unwrap().unwrap();
-        assert_eq!(next.as_array().unwrap().len(), 2);
-        assert_eq!(next[0]["installed"], true);
-        assert_eq!(next[1]["key"], "claude-alt");
-        assert_eq!(next[1]["installed"], true);
-    }
-
     #[test]
     fn shared_bursts_persist_only_complete_snapshots_and_finish_at_final_state() {
-        let root = if cfg!(target_os = "linux") { crate::test_tmp() } else { std::env::temp_dir() };
+        let root = std::env::temp_dir();
         let dir = root.join(format!("herdr-shared-stress-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("shared.json");
@@ -2445,7 +2243,7 @@ mod tests {
 
     #[test]
     fn corrupt_shared_file_is_kept_before_starting_empty() {
-        let root = if cfg!(target_os = "linux") { crate::test_tmp() } else { std::env::temp_dir() };
+        let root = std::env::temp_dir();
         let dir = root.join(format!("herdr-shared-corrupt-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("shared.json");

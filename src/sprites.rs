@@ -369,53 +369,6 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn rendered_braille_matches_device_pixel_layout() {
-        use gpui::{prelude::*, *};
-
-        struct BrailleScene { w: f32, h: f32 }
-        impl Render for BrailleScene {
-            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-                let (w, h) = (self.w, self.h);
-                div().size_full().bg(rgb(0)).child(canvas(|_, _, _| {}, move |_, _, window, _| {
-                    for (col, c) in ['⠀', '⠁', '⠂', '⠄', '⠈', '⠐', '⠠', '⡀', '⢀', '⣿'].into_iter().enumerate() {
-                        paint(&c.to_string(), Bounds::new(
-                            point(px(7.3 + col as f32 * w), px(5.7)),
-                            size(px(w), px(h)),
-                        ), rgb(0xffffff).into(), window);
-                    }
-                }).size_full())
-            }
-        }
-        let mut cx = HeadlessAppContext::with_platform(
-            gpui_platform::current_platform(true).text_system(),
-            std::sync::Arc::new(()),
-            gpui_platform::current_headless_renderer,
-        );
-        for (w, h) in [(4.2, 11.), (5.04, 13.2), (8.4, 22.), (10.08, 26.4)] {
-            let handle = cx.open_window(size(px(120.), px(40.)), |_, cx| cx.new(|_| BrailleScene { w, h })).unwrap();
-            cx.update_window(handle.into(), |_, window, cx| {
-                let scale = window.scale_factor();
-                let _ = window.draw(cx);
-                let image = window.render_to_image().unwrap();
-                let snap = |v: f32| (v * scale).round() as i32;
-                for (col, c) in ['⠀', '⠁', '⠂', '⠄', '⠈', '⠐', '⠠', '⡀', '⢀', '⣿'].into_iter().enumerate() {
-                    let (x, y) = (snap(7.3 + col as f32 * w), snap(5.7));
-                    let (dw, dh) = (snap(7.3 + (col + 1) as f32 * w) - x, snap(5.7 + h) - y);
-                    let dots = braille(c, dw, dh).unwrap();
-                    for py in 0..dh {
-                        for px in 0..dw {
-                            let on = dots.iter().any(|&[x0, y0, x1, y1]| x0 <= px && px < x1 && y0 <= py && py < y1);
-                            let actual = image.get_pixel((x + px) as u32, (y + py) as u32).0[0];
-                            assert_eq!(actual, if on { 255 } else { 0 }, "{c}: {w}x{h} at {px},{py}");
-                        }
-                    }
-                }
-            }).unwrap();
-        }
-    }
-
     #[test]
     fn tables_cover_their_ranges() {
         assert_eq!(lines('─'), Some([0, 1, 0, 1]));
@@ -435,70 +388,6 @@ mod tests {
         }
         for c in '\u{2580}'..='\u{259F}' {
             assert!(blocks(c).is_some(), "{c} has no entry");
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn rendered_rounded_corners_join_straight_lines() {
-        use gpui::{prelude::*, *};
-
-        struct BoxScene { w: f32, h: f32 }
-        impl Render for BoxScene {
-            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-                let (w, h) = (self.w, self.h);
-                div().size_full().bg(rgb(0)).child(canvas(|_, _, _| {}, move |_, _, window, _| {
-                    for (row, text) in ["╭─╮", "│ │", "╰─╯"].iter().enumerate() {
-                        for (col, c) in text.chars().enumerate() {
-                            paint(&c.to_string(), Bounds::new(
-                                point(px(7.3 + col as f32 * w), px(5.7 + row as f32 * h)),
-                                size(px(w), px(h)),
-                            ), rgb(0xffffff).into(), window);
-                        }
-                    }
-                }).size_full())
-            }
-        }
-
-        let mut cx = HeadlessAppContext::with_platform(
-            gpui_platform::current_platform(true).text_system(),
-            std::sync::Arc::new(()),
-            gpui_platform::current_headless_renderer,
-        );
-        // The headless platform renders at 2x. Include half-sized cells to
-        // exercise the one-device-pixel strokes used at 14 and 18.2px.
-        for (w, h) in [(4.2, 11.), (5.46, 14.3), (8.4, 22.), (10.92, 28.6), (16., 32.)] {
-            let handle = cx.open_window(size(px(80.), px(120.)), |_, cx| cx.new(|_| BoxScene { w, h })).unwrap();
-            cx.update_window(handle.into(), |_, window, cx| {
-                let scale = window.scale_factor();
-                let _ = window.draw(cx);
-                let image = window.render_to_image().unwrap();
-                let snap = |v: f32| (v * scale).round() as u32;
-                // Compare each arc endpoint with the neighboring solid arm,
-                // including the background on either side of the stroke.
-                for row in [0, 2] {
-                    let cy = snap(5.7 + row as f32 * h + h / 2.);
-                    for boundary in [1, 2] {
-                        let edge = snap(7.3 + boundary as f32 * w);
-                        for y in cy - 3..=cy + 3 {
-                            let a = image.get_pixel(edge - 1, y).0[0];
-                            let b = image.get_pixel(edge, y).0[0];
-                            assert!(a.abs_diff(b) <= 24, "horizontal join: {w}x{h} scale {scale}, row {row}, edge {boundary}, y {y}: {a} != {b}");
-                        }
-                    }
-                }
-                for col in [0, 2] {
-                    let cx = snap(7.3 + col as f32 * w + w / 2.);
-                    for boundary in [1, 2] {
-                        let edge = snap(5.7 + boundary as f32 * h);
-                        for x in cx - 3..=cx + 3 {
-                            let a = image.get_pixel(x, edge - 1).0[0];
-                            let b = image.get_pixel(x, edge).0[0];
-                            assert!(a.abs_diff(b) <= 24, "vertical join: {w}x{h} scale {scale}, col {col}, edge {boundary}, x {x}: {a} != {b}");
-                        }
-                    }
-                }
-            }).unwrap();
         }
     }
 
