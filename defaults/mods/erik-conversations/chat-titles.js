@@ -19,12 +19,38 @@ export function configureChatTitles(value) {
   enabled = value === true; verified.clear(); arming.clear();
 }
 
-// Copilot itself, or (on Windows) the node process its npm shim starts.
+// Copilot itself, (on Windows) the node process its npm shim starts, or the app's own
+// PowerShell wrapper `pwsh -NoExit -Command "& 'copilot' ..."` around either.
 function copilotCommand(argv) {
   if (!Array.isArray(argv) || typeof argv[0] !== "string") return false;
   const executable = argv[0].split(/[\\/]/).pop().toLowerCase().replace(/\.(?:exe|cmd|bat|ps1)$/, "");
   if (["copilot", "github-copilot"].includes(executable)) return true;
+  if (["pwsh", "powershell"].includes(executable)) {
+    const flags = argv.slice(1, -1);
+    const words = powershellWords(argv.at(-1));
+    return (flags.join(" ") === "-NoExit -Command" || flags.join(" ") === "-NoLogo -NoExit -Command") &&
+      words !== null && copilotCommand(words);
+  }
   return executable === "node" && typeof argv[1] === "string" && /[\\/]@github[\\/]+copilot[\\/]/i.test(argv[1]);
+}
+
+// The words back from the app's `powershell_line` (`& 'a' 'it''s'`), or null for any other command.
+function powershellWords(line) {
+  if (typeof line !== "string" || !line.startsWith("& ")) return null;
+  const quotes = "'\u2018\u2019\u201a\u201b", words = [];
+  for (let i = 2; i < line.length;) {
+    if (line[i] === " ") { i++; continue; }
+    if (!quotes.includes(line[i])) return null;
+    let word = "";
+    for (i++; i < line.length; i++) {
+      if (!quotes.includes(line[i])) { word += line[i]; continue; }
+      if (quotes.includes(line[i + 1])) { word += line[++i]; continue; }
+      break;
+    }
+    if (i >= line.length) return null;
+    words.push(word); i++;
+  }
+  return words.length ? words : null;
 }
 
 function origin(space, tab) {

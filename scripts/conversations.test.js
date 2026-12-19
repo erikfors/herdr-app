@@ -3241,6 +3241,20 @@ test("runtime title: a Copilot that reports after the tab opens, through the Win
   assert.ok(f.ui.text.includes("Fix Windows Titles"), "another foreground program is not Copilot");
 });
 
+test("runtime title: a Copilot the app starts inside PowerShell still enrolls", async () => {
+  const shell = "C:\\fictional\\pwsh.exe";
+  const line = "& 'C:\\fictional\\npm\\@github\\copilot-win32-x64\\copilot.exe' '--model' 'fictional'";
+  const f = await titleFixture({ beforeBind({ terminal }) {
+    terminal.argv = [shell, "-NoExit", "-Command", line];
+    terminal.foreground = { pid: terminal.pid, argv: [shell, "-NoExit", "-Command", line] };
+  } });
+  f.title("Name Chats Automatically - GitHub Copilot"); await f.ui.settle();
+  assert.ok(f.ui.text.includes("Name Chats Automatically"));
+  f.terminal.foreground = { pid: 78, argv: [shell, "-NoExit", "-Command", "& 'vim'"] };
+  f.title("Another program's title"); await f.ui.settle();
+  assert.ok(f.ui.text.includes("Name Chats Automatically"), "a shell running another program is not Copilot");
+});
+
 test("runtime title: reopening Conversations views while a chat starts keeps it enrolling", async () => {
   let reported = false;
   const f = await titleFixture({ host: { agents: () => reported ? [f.agent] : [] } });

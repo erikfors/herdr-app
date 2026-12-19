@@ -302,7 +302,9 @@ requested name and the Copilot agent. Arming waits until there is exactly one
 terminal pane, one matching workspace/tab/pane/address agent report, and one live
 raw terminal, all identifying Copilot. The terminal argv must identify `copilot` or
 `github-copilot` (with an optional `.exe`, `.cmd`, `.bat` or `.ps1`) and provide a
-positive PID. A foreground process with another PID is accepted only when it is
+positive PID. The app's own Windows wrapper, `pwsh -NoExit -Command "& '<copilot>' ..."`
+(how agents start inside the interactive shell), counts when the command it runs is Copilot.
+A foreground process with another PID is accepted only when it is
 Copilot itself (Windows' npm shim runs `node .../@github/copilot/npm-loader.js`);
 any other foreground program is rejected. The terminal must be absent from the
 bounded pre-dispatch snapshot (at most 512 identities). Renaming the tab or closing
@@ -329,7 +331,9 @@ original pane/address/PID; uncertain or unknown/newer records remain untouched.
 An observed different origin/process retires that receipt; a missing origin (the
 process exited or metadata is temporarily absent) keeps the last title. Process
 identity is not an authenticated conversation ID: PID reuse cannot be proved away
-by these snapshots.
+by these snapshots. Under the PowerShell wrapper the PID is the shell's (the core
+reports that shell as the foreground while Copilot runs), so a Copilot restarted by
+hand in the same tab counts as the same origin and its title is shown.
 
 Verified against Copilot CLI 1.0.129 in an isolated herdr core: the terminal title
 went `GitHub Copilot` → `<prompt> - GitHub Copilot` → `Plan Cat Birthday Party -
