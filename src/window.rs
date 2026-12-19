@@ -7312,6 +7312,9 @@ mod tests {
         view.update_in(cx, |this, window, cx| {
             this.model.add_space("s", "Fictional", "", crate::model::Tab::new("a", "Current", "pa", "root-a"));
             this.model.add_tab_unselected("s", crate::model::Tab::new("b", "Target", "pb", "root-b"));
+            // Every workspace has its own terminal, so the list opens none of its own here.
+            this.model.add_tab_unselected("s", crate::model::Tab::new("t", "Terminal", "pt", "root-t"));
+            crate::mods::set_shared("erik-conversations.workspace-terminal.[null,\"s\"]".into(), json!({ "tab": "t" }));
             this.model.select_tab("a");
             this.model.focus_pane("pa");
             this.documents.entry(String::new()).or_default().available = true;
@@ -7320,21 +7323,23 @@ mod tests {
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let before = view.update(cx, |this, _| this.model.focused_pane());
-        let mut captured = None;
-        for y in (80..400).step_by(16) {
-            let at = point(px(80.0), px(y as f32));
-            cx.simulate_mouse_down(at, gpui::MouseButton::Right, Default::default());
-            cx.simulate_mouse_up(at, gpui::MouseButton::Right, Default::default());
-            cx.run_until_parked();
-            if view.update(cx, |this, _| this.overlays.last().is_some_and(|overlay|
-                this.copies[&overlay.slot].inst.props["chatMenu"]["tab"] == "b")) {
-                captured = Some(at);
-                break;
+        // Right-clicks down the list until the Target row's menu opens; returns where it was.
+        let open_target_menu = |cx: &mut gpui::VisualTestContext| {
+            for y in (80..400).step_by(16) {
+                let at = point(px(80.0), px(y as f32));
+                cx.simulate_mouse_down(at, gpui::MouseButton::Right, Default::default());
+                cx.simulate_mouse_up(at, gpui::MouseButton::Right, Default::default());
+                cx.run_until_parked();
+                if view.update(cx, |this, _| this.overlays.last().is_some_and(|overlay|
+                    this.copies[&overlay.slot].inst.props["chatMenu"]["tab"] == "b")) {
+                    return Some(at);
+                }
+                cx.simulate_keystrokes("escape");
+                cx.run_until_parked();
             }
-            cx.simulate_keystrokes("escape");
-            cx.run_until_parked();
-        }
-        let at = captured.expect("native hit testing must reach the inactive Target row");
+            None
+        };
+        let at = open_target_menu(cx).expect("native hit testing must reach the inactive Target row");
         view.update_in(cx, |this, window, cx| {
             let overlay = this.overlays.last().expect("right-click opens the native popup");
             assert!(overlay.kind == super::OverlayKind::Popup);
@@ -7354,9 +7359,9 @@ mod tests {
         });
         crate::mods::set_shared("erik-conversations.direct.[\"s\",\"copilot\"]".into(),
             json!({ "kind": "bound", "id": "b" }));
-        cx.simulate_mouse_down(at, gpui::MouseButton::Right, Default::default());
-        cx.simulate_mouse_up(at, gpui::MouseButton::Right, Default::default());
+        // An agent chat moves into the Base tab, so its row is found again.
         cx.run_until_parked();
+        open_target_menu(cx).expect("the agent chat's row opens its menu in Base");
         cx.simulate_keystrokes("down down enter");
         cx.run_until_parked();
         view.update(cx, |this, _| {
@@ -7376,7 +7381,7 @@ mod tests {
             assert!(this.overlays.is_empty());
             assert_eq!(this.model.active_tab().unwrap().id, "a");
             assert_eq!(this.model.focused_pane(), before);
-            assert_eq!(this.model.spaces[0].tabs.iter().map(|tab| tab.id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+            assert_eq!(this.model.spaces[0].tabs.iter().map(|tab| tab.id.as_str()).collect::<Vec<_>>(), ["a", "b", "t"]);
         });
     }
 
