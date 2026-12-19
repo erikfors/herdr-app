@@ -2939,6 +2939,15 @@ test("runtime title: a Copilot that reports after the tab opens, through the Win
   assert.ok(f.ui.text.includes("Fix Windows Titles"), "another foreground program is not Copilot");
 });
 
+test("runtime title: reopening Conversations views while a chat starts keeps it enrolling", async () => {
+  let reported = false;
+  const f = await titleFixture({ host: { agents: () => reported ? [f.agent] : [] } });
+  f.ui.configureChatTitles(true); await f.ui.settle();
+  reported = true;
+  f.title("Survive Overlay Init - GitHub Copilot"); await f.ui.settle();
+  assert.ok(f.ui.text.includes("Survive Overlay Init"));
+});
+
 test("runtime title: enrollment stops waiting when the chat never reports", async () => {
   const now = Date.now;
   try {
@@ -3436,6 +3445,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   const own = { text, tips, labels, get visibleText() { return materialized(snapshot).text; }, get renderCount() { return renderCount; },
   get inputCount() { return inputs.length; }, get view() { return view; }, get stopped() { return stopped; }, has: id => events.has(id),
   configureLaunchProfiles: adapter => host.configureChatLauncher(adapter),
+  configureChatTitles: value => host.configureChatTitles(value),
   settle: () => flush(true), flush: () => flush(),
   // Lets spawned tasks run until none can progress; tasks awaiting user input stay pending.
   async idle() {

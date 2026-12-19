@@ -13,7 +13,11 @@ const ready = space => machines().some(m => m.name === (space.machine ?? null) &
 const sameOrigin = (source, receipt) => source.pane === receipt.pane &&
   source.terminal === receipt.terminal && source.pid === receipt.pid;
 
-export function configureChatTitles(value) { enabled = value === true; verified.clear(); arming.clear(); }
+// Every Conversations view init re-enables titles; only a real change resets launches still arming.
+export function configureChatTitles(value) {
+  if (enabled === (value === true)) return;
+  enabled = value === true; verified.clear(); arming.clear();
+}
 
 // Copilot itself, or (on Windows) the node process its npm shim starts.
 function copilotCommand(argv) {
