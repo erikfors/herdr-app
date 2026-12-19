@@ -26,9 +26,12 @@ export class ChatSettingsDraft extends ChatProfileDraft {
     this.edits[field] = value;
     return cx.spawn(async cx => { await this.refresh(); cx.notify(); });
   }
+  // Its Advanced settings window goes with it.
   close() {
     super.close();
+    const overlay = editors.get(this.editorId)?.overlay;
     if (this.editorId) editors.delete(this.editorId);
+    if (overlay) closeOverlay(overlay);
   }
 }
 
@@ -52,6 +55,7 @@ export class ChatSettingsEditor {
     this.handle = cx.focus_handle();
     this.handle.focus();
     if (!this.entry) return;
+    this.entry.overlay = options.overlay;
     this.draft = this.entry.draft.fork();
     this.fields = new Set(writableGroups(this.draft.view, ["agent", "autopilot", "connections"]));
     cx.spawn(async cx => {
@@ -89,24 +93,25 @@ export class ChatSettingsEditor {
     return JSON.stringify([this.draft.captured.context, this.draft.revision,
       this.draft.edits, [...this.fields].sort()]);
   }
-  save(cx) {
+  save(cx) { return cx.spawn(async cx => { await this.writeProjectDefaults(cx); }); }
+  // Resolves when the save is over; cx.spawn hands back a task handle, not a promise.
+  async writeProjectDefaults(cx) {
     if (this.closed || this.entry?.draft.closed || this.busy || this.draft.loading || this.draft.error || !this.draft.view) return;
     const fields = writableGroups(this.draft.view, this.fields);
     if (!fields.length) return;
     const scope = this.saveScope();
     this.busy = true; this.error = null; this.saved = false;
-    return cx.spawn(async cx => {
-      try {
-        if (!this.draft.binding.saveProjectDefaults) throw new Error("Saving defaults isn't available here.");
-        const result = await this.draft.binding.saveProjectDefaults(this.draft.captured,
-          clone(this.draft.edits), fields, this.draft);
-        if (!result?.ok) throw new Error(result?.message
-          ? formatProfileError(result)
-          : result?.errors?.map(e => `${e.field ? `${e.field}: ` : ""}${e.message}`).join("\n") || "Project defaults were not saved.");
-        if (!this.closed && scope === this.saveScope()) this.saved = scope;
-      } catch (error) { if (!this.closed) this.error = String(error.message ?? error); }
-      finally { this.busy = false; if (!this.closed) cx.notify(); }
-    });
+    cx.notify();
+    try {
+      if (!this.draft.binding.saveProjectDefaults) throw new Error("Saving defaults isn't available here.");
+      const result = await this.draft.binding.saveProjectDefaults(this.draft.captured,
+        clone(this.draft.edits), fields, this.draft);
+      if (!result?.ok) throw new Error(result?.message
+        ? formatProfileError(result)
+        : result?.errors?.map(e => `${e.field ? `${e.field}: ` : ""}${e.message}`).join("\n") || "Project defaults were not saved.");
+      if (!this.closed && scope === this.saveScope()) this.saved = scope;
+    } catch (error) { if (!this.closed) this.error = String(error.message ?? error); }
+    finally { this.busy = false; if (!this.closed) cx.notify(); }
   }
   apply(cx) {
     const draft = this.draft;
@@ -116,7 +121,7 @@ export class ChatSettingsEditor {
       return this.dismiss();
     }
     return cx.spawn(async cx => {
-      await this.save(cx);
+      await this.writeProjectDefaults(cx);
       if (this.closed || this.error || !this.saved) return;
       this.entry.apply(draft);
       this.dismiss();

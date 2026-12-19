@@ -4,7 +4,7 @@ import { chatMembers, chatControlPrompt, controlChat } from "./tree-controls.js"
 import { uiWindow, uiFooter, uiButton, uiError } from "./ui.js";
 
 export function openTreeControl(mod, action, target) {
-  return openOverlay({ mod, kind: "dialog", width: 340, height: 160,
+  return openOverlay({ mod, kind: "dialog", frame: "none", width: 340, height: 160,
     props: { treeControl: { action, target } } });
 }
 

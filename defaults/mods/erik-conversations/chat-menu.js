@@ -19,7 +19,7 @@ export function chatTarget(space, tab) {
 
 export function openChatMenu(mod, space, tab, at) {
   const target = chatTarget(space, tab);
-  return openOverlay({ mod, kind: "popup", width: 236, at,
+  return openOverlay({ mod, kind: "popup", frame: "none", width: 236, at,
     props: { chatMenu: target } });
 }
 
@@ -86,7 +86,7 @@ export class ChatMenu {
   render(cx) {
     const t = theme(), items = this.items();
     this.at ??= items.find(item => item.enabled)?.id;
-    const menu = v_flex().id("chat-menu").w_full().p(4).bg(t.popover).rounded(8).border_1().border_color(t.border)
+    const menu = v_flex().id("chat-menu").w_full().p(4).bg(t.popover).rounded(8).border_1().border_color(t.border).shadow_lg()
       .text_size(13).role("menu").accessibility_label("Chat")
       .track_focus(this.handle).on_key_down((e, cx) => {
         if (this.closed) return;

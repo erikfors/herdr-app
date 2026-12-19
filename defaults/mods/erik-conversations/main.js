@@ -6,7 +6,7 @@ import { ChatMenu, openChatMenu, chatTarget } from "./chat-menu.js";
 import { ChatTreePanel, openTreeControl } from "./tree-panel.js";
 import { ChatMcpPanel, openChatMcp } from "./chat-mcp.js";
 import { isUnread, openUnreadChat, reconcileUnread } from "./unread.js";
-import { ChatLauncher, reconcileChatLaunches, hasLaunchProfileAdapter, captureChatLaunchContext, chatLaunchFolderArgs, chatLaunchFocus, openNewChat, newChatEntry, openNewChatLauncher } from "./chat-launcher.js";
+import { ChatLauncher, reconcileChatLaunches, hasLaunchProfileAdapter, captureChatLaunchContext, chatLaunchFolderArgs, chatLaunchFocus, openNewChat, newChatEntry, currentNewChat } from "./chat-launcher.js";
 import { reconcileChatTitles, chatDisplayTitle } from "./chat-titles.js";
 import { ChatSettingsEditor } from "./chat-settings.js";
 import { initializeNativeChatLauncher } from "./native-chat-launch.js";
@@ -380,7 +380,7 @@ export default class Conversations extends View {
   command(command, cx) {
     const space = spaces().find(s => s.active);
     if (command === "new-chat" && space) return this.newChat(space, cx);
-    if (command === "advanced") return openNewChatLauncher()?.openAdvanced(cx);
+    if (command === "advanced") return currentNewChat()?.openAdvanced(cx);
     const tab = space?.tabs.find(t => t.active);
     if (!tab) return;
     if (command === "chat-menu") return openChatMenu(workspaceMod.mod, space, tab, "pointer");

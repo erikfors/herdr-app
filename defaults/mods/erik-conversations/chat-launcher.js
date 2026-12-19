@@ -223,6 +223,9 @@ function listRight(node, mod) {
   return null;
 }
 
+// The box sizes to its content; this is its usual height, for centring.
+const launcherHeight = 360;
+
 export function newChatPlacement(mod) {
   const zoom = settings()?.zoom ?? 1;
   const viewport = globalThis.window?.viewport_size?.();
@@ -232,7 +235,7 @@ export function newChatPlacement(mod) {
   if (free < width + 32 * zoom) return { width: launcherWidth };
   return { width: launcherWidth, at: {
     x: Math.round(left + Math.max(24 * zoom, (free - width) * 0.4)),
-    y: Math.round(Math.max(64 * zoom, viewport.height * 0.12)),
+    y: Math.round(Math.max(16 * zoom, (viewport.height - launcherHeight * zoom) / 2)),
   } };
 }
 
@@ -254,16 +257,20 @@ export function openNewChat(mod, space) {
   return openOverlay({ mod, kind: "window", frame: "none", ...placement, props: { newChat: id } });
 }
 
-// Advanced settings goes right of the New chat box, else left of it, else centered.
+// Advanced settings goes right of the New chat box, else left of it, else over it;
+// never over the chat list. Like the box, it centres on its usual height.
+const advancedHeight = 600;
 function advancedPlacement(placement) {
   const viewport = globalThis.window?.viewport_size?.();
-  if (!placement?.at || !viewport) return {};
+  const list = listRight(layout(), "erik-conversations");
+  if (!placement?.at || !viewport || list == null) return {};
   const zoom = settings()?.zoom ?? 1, gap = 12 * zoom, width = advancedWidth * zoom;
+  const y = Math.round(Math.max(16 * zoom, (viewport.height - advancedHeight * zoom) / 2));
   const right = placement.at.x + launcherWidth * zoom + gap;
-  if (right + width <= viewport.width) return { at: { x: Math.round(right), y: placement.at.y } };
+  if (right + width <= viewport.width) return { at: { x: Math.round(right), y } };
   const left = placement.at.x - gap - width;
-  if (left >= 0) return { at: { x: Math.round(left), y: placement.at.y } };
-  return {};
+  if (left >= list * zoom + gap) return { at: { x: Math.round(left), y } };
+  return { at: { x: Math.round(Math.max(list * zoom + gap, viewport.width - width - gap)), y } };
 }
 
 export function newChatEntry(id, overlay) {
@@ -273,7 +280,7 @@ export function newChatEntry(id, overlay) {
 }
 
 // The open New chat box, if any, so commands can reach it.
-export function openNewChatLauncher() {
+export function currentNewChat() {
   return openLauncher ? launchers.get(openLauncher)?.launcher ?? null : null;
 }
 

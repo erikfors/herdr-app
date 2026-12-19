@@ -28,8 +28,10 @@ export function chatControlPrompt(action, subagents) {
   return { title: "Close chat?", body: `Ends the chat${helpers}.`, button: "Close" };
 }
 
+const findSpace = target => spaces().find(s => s.id === target.space && (s.machine ?? null) === (target.machine ?? null));
+
 function blocked(target) {
-  const space = spaces().find(s => s.id === target.space);
+  const space = findSpace(target);
   if (!space?.tabs?.some(t => t.id === target.tab)) return "This chat is already gone.";
   const machine = machines().find(m => (m.name ?? null) === (space.machine ?? null));
   if (machine && machine.layout !== "ready") return "Its machine is offline.";
@@ -55,7 +57,7 @@ export async function controlChat(action, target, pause) {
   const kill = action === "force" ? ordered : ordered.filter(address => !roots.includes(address));
   for (const address of kill) run("terminal.kill", { terminal: address });
   if (action === "close") {
-    const tabCount = () => spaces().find(s => s.id === target.space)?.tabs?.length ?? 0;
+    const tabCount = () => findSpace(target)?.tabs?.length ?? 0;
     // Closing a space's last tab would close the whole workspace; keep it with a fresh tab.
     if (tabCount() === 1) {
       run("tab.new", { space: target.space, focus: false });

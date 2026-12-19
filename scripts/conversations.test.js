@@ -134,6 +134,7 @@ test("MCP capture rejects ambiguous terminal incarnations instead of selecting t
 
 function chatControlFixture({ tabs = [{ id: "current", active: true }, { id: "target" }], exec, run } = {}) {
   const calls = [], interrupts = [];
+  const machineList = [{ name: null, layout: "ready" }, { name: "laptop", layout: "unavailable" }];
   const space = { id: "s", machine: null, active: true, tabs };
   const host = {
     panes: () => [{ pane: "p1", tab: "target", terminal: "t1" }, { pane: "p9", tab: "current", terminal: "t9" }],
@@ -141,7 +142,7 @@ function chatControlFixture({ tabs = [{ id: "current", active: true }, { id: "ta
       { address: "t3", parent: "t2", state: "live" }, { address: "t4", parent: "t1", state: "finished" },
       { address: "t9", state: "live" }],
     // Another machine being offline must not block this chat.
-    machines: () => [{ name: null, layout: "ready" }, { name: "laptop", layout: "unavailable" }],
+    machines: () => machineList,
     exec: exec ?? (async (bin, args) => { interrupts.push([bin, ...args]); return { code: 0, stdout: "{}", stderr: "" }; }),
     ...(run ? { run: (...args) => run(space, calls, ...args) } : {}),
   };
@@ -151,7 +152,7 @@ function chatControlFixture({ tabs = [{ id: "current", active: true }, { id: "ta
     open(calls.pop().props).click(`chat-action-${action}`);
     return open(calls.pop().props);
   };
-  return { calls, interrupts, space, dialog };
+  return { calls, interrupts, space, machineList, dialog };
 }
 
 test("Close asks once, then ends the chat's subagents and closes its tab", async () => {
@@ -250,7 +251,7 @@ test("a chat that is gone or on an offline machine can't be closed, and says why
   assert.deepEqual(f.calls, []);
   const remote = chatControlFixture();
   const offline = remote.dialog("close");
-  remote.space.machine = "laptop";
+  remote.machineList[0].layout = "unavailable";
   await offline.click("tree-execute"); await offline.settle();
   assert.ok(offline.text.includes("Its machine is offline."));
   assert.deepEqual(remote.calls, []);
@@ -385,7 +386,7 @@ test("chat menus capture the pointer and inactive chat without selecting or muta
   const ui = mount(null, [space], calls, store, host);
   ui.right("chat-remote/target", { position: { x: 997, y: 731 } });
   assert.equal(ui.stopped, 1);
-  assert.deepEqual(calls, [{ mod: "erik-conversations", kind: "popup", width: 236,
+  assert.deepEqual(calls, [{ mod: "erik-conversations", kind: "popup", frame: "none", width: 236,
     at: { x: 997, y: 731 }, props: { chatMenu: {
       machine: "remote", space: "remote/s", tab: "remote/target", terminals: ["remote/root"],
     } } }]);
@@ -942,6 +943,17 @@ test("canonical Retry recovers the saved preference and clears only discovery er
   assert.deepEqual(calls, []);
 });
 
+test("closing New chat also closes its Advanced settings window", async () => {
+  const f = canonicalProfileFixture(), binding = createChatProfileBinding(f.service);
+  const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], [], f.store,
+    { launchProfiles: binding, settingsBinding: binding, knownAgents: async () => [{ key: "copilot", installed: true }] });
+  ui.click("new-chat"); await ui.settle();
+  ui.click("chat-advanced-settings");
+  const editor = ui.openOverlay(); await editor.settle();
+  ui.click("chat-cancel"); await ui.settle();
+  assert.equal(editor.view.closed, true);
+});
+
 test("canonical editor owns accepted refreshes and filters changed or empty writable groups", async () => {
   const f = canonicalProfileFixture(), bridge = createChatProfileBinding(f.service), owners = new Set(), calls = [];
   const binding = { ...bridge, describe: (...args) => { owners.add(args[2]); return bridge.describe(...args); } };
@@ -959,7 +971,7 @@ test("canonical editor owns accepted refreshes and filters changed or empty writ
   editor.click("advanced-agent-option-1"); await editor.settle();
   editor.click("advanced-save"); await editor.settle();
   assert.ok(editor.labels.includes("Save as project defaults, checked"));
-  await editor.click("advanced-apply"); await editor.settle(); await ui.settle();
+  editor.click("advanced-apply"); await editor.idle(); await ui.idle();
   assert.equal((await f.service.describeLaunchProfile({ machine: null, workspace: "s" })).value.target.preset, "shell");
   assert.ok(ui.text.includes("Terminal"));
   assert.ok(!calls.some(call => Array.isArray(call) && call[0] === "tab.new"));
@@ -1420,7 +1432,7 @@ test("asynchronous creation retains its original service and exact snapshot afte
   ui.click("new-chat"); await ui.settle();
   const dispatched = ui.click("chat-submit");
   ui.configureLaunchProfiles(profileFixture(replacementRecords));
-  release(); await dispatched;
+  release(); await dispatched; await ui.idle();
   space.tabs.push({ id: "native", name: calls[0][1].name, named: true });
   await ui.settle(); await ui.settle();
   assert.equal(recorded.length, 1);
@@ -1588,7 +1600,7 @@ test("moving to another pane during checks preserves the newer native focus", as
   ui.click("new-chat"); await ui.settle();
   const pending = ui.click("chat-submit");
   focus = { ...focus, pane: "second", terminal: "two" };
-  release(); await pending;
+  release(); await pending; await ui.idle();
   assert.equal(calls[0][1].focus, false);
 });
 
@@ -2623,14 +2635,14 @@ test("workspace and chat paths validate on the remote machine and only change fu
   assert.ok(form.text.includes("Live folder (unchanged): /live"));
   assert.ok(!form.has("browse-workspace"));
   form.input(1, "/default"); form.input(2, "/override");
-  await form.click("workspace-save");
+  await form.click("workspace-save"); await form.idle();
   assert.deepEqual(checked.map(c => [c[1].at(-1), c[2].on]), [["/default", "remote"], ["/override", "remote"]]);
   assert.deepEqual(calls, []);
   assert.equal(space.folder, "/old");
   assert.equal(store.get(workspaceKey(space)).root, "/default");
   assert.equal(store.get(chatFolderKey(space, "remote/t")), "/override");
   const chats = mount(null, [space], calls, store, host);
-  chats.click("new-chat"); await chats.settle(); await chats.click("chat-submit");
+  chats.click("new-chat"); await chats.settle(); chats.click("chat-submit"); await chats.idle();
   assert.equal(calls.at(-1)[0], "tab.new");
   assert.equal(calls.at(-1)[1].space, space.id);
   assert.equal(calls.at(-1)[1].folder, "/override");
@@ -2982,8 +2994,34 @@ test("New chat opens as a frameless window left of centre in the space beside th
     ui.click("new-chat"); await ui.settle();
     const { kind, frame, width, at } = ui.newChat.options;
     assert.deepEqual({ kind, frame, width }, { kind: "window", frame: "none", width: 460 });
-    // 300 list + 40% of the 840 px left over, so the list stays uncovered.
-    assert.deepEqual(at, { x: 636, y: 108 });
+    // 300 list + 40% of the 840 px left over, so the list stays uncovered;
+    // vertically centred on the box's usual 360 px height.
+    assert.deepEqual(at, { x: 636, y: 270 });
+  } finally { globalThis.window = before; }
+});
+
+test("Advanced settings sits beside New chat but never covers the chat list", async () => {
+  const before = globalThis.window;
+  const place = async (listWidth, viewport) => {
+    globalThis.window = { viewport_size: () => viewport };
+    const layout = { type: "row", children: [
+      { type: "block", size: { px: listWidth }, content: { mod: "erik-conversations" } },
+      { type: "block", content: { builtin: "terminal" } }] };
+    const calls = [];
+    const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, new Map(), {
+      launchProfiles: profileFixture(), knownAgents: async () => [{ key: "copilot", installed: true }],
+      settingsBinding: { describe: async () => ({ agent: { value: "copilot", label: "Copilot" } }) },
+      layout: () => layout, settings: () => ({ zoom: 1 }),
+    });
+    ui.click("new-chat"); await ui.idle();
+    ui.click("chat-advanced-settings"); await ui.idle();
+    return calls.at(-1).at;
+  };
+  try {
+    // Room on the right: beside the box (756 + 460 + 12), centred on its usual 600 px height.
+    assert.deepEqual(await place(300, { width: 1900, height: 900 }), { x: 1228, y: 150 });
+    // No room either side: over the New chat box at the right edge, clear of the 600 px list.
+    assert.deepEqual(await place(600, { width: 1280, height: 820 }), { x: 868, y: 110 });
   } finally { globalThis.window = before; }
 });
 
@@ -3151,16 +3189,19 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   const Mod = new Function(...Object.keys(host), src)(...Object.values(host));
   view = new Mod();
   if (props?.overlay) overlayViews.set(props.overlay, view);
-  const taskErrors = [], timers = [];
+  const taskErrors = [], timers = [], pending = new Set();
   let focusedHandle;
   const cx = { notify() { dirty = true; }, stop_propagation() { stopped++; }, focus_handle: () => {
     const handle = { focus() { focusedHandle = handle; }, is_focused: () => focusedHandle === handle };
     return handle;
   },
     timer: { every() {}, after(ms, fn) { timers.push(fn); } }, spawn(fn) {
-    const task = Promise.resolve(fn(cx));
-    task.catch(error => { taskErrors.push(error); });
-    return task;
+    // Like the runtime: a task handle, not a promise.
+    let done = false;
+    const task = Promise.resolve(fn(cx)).catch(error => { taskErrors.push(error); })
+      .finally(() => { done = true; pending.delete(task); });
+    pending.add(task);
+    return { cancel() {}, is_done: () => done };
   } };
   function withContext(body) {
     let active = true;
@@ -3193,9 +3234,15 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     snapshot = withContext(cx => view.render(cx)); ++renderCount;
   }
   const own = { text, tips, labels, get visibleText() { return materialized(snapshot).text; }, get renderCount() { return renderCount; },
-  get inputCount() { return inputs.length; }, get stopped() { return stopped; }, has: id => events.has(id),
+  get inputCount() { return inputs.length; }, get view() { return view; }, get stopped() { return stopped; }, has: id => events.has(id),
   configureLaunchProfiles: adapter => host.configureChatLauncher(adapter),
-  settle: () => flush(true), flush: () => flush(), openOverlay() {
+  settle: () => flush(true), flush: () => flush(),
+  // Lets spawned tasks run until none can progress; tasks awaiting user input stay pending.
+  async idle() {
+    for (let round = 0; round < 50 && pending.size; round++) await new Promise(resolve => setImmediate(resolve));
+    return flush(true);
+  },
+  openOverlay() {
     const options = calls.at(-1);
     return mount({ ...options.props, overlay: `overlay-${calls.length}` }, spaces, calls, store,
       { ...overrides, moduleExports, overlayViews, runtimeHost }, mod);
@@ -3230,7 +3277,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     else api[key] = routed.includes(key) ? (...args) => pick(key, args[0])[key](...args) : own[key];
   }
   for (const key of ["text", "tips", "labels"]) Object.defineProperty(api, key, { enumerable: true, get: () => box()?.[key] ?? own[key] });
-  for (const key of ["settle", "flush"]) api[key] = async () => { await own[key](); if (newChat) await newChat[key](); await own[key](); };
+  for (const key of ["settle", "flush", "idle"]) api[key] = async () => { await own[key](); if (newChat) await newChat[key](); await own[key](); };
   Object.defineProperty(api, "newChat", { get: box });
   Object.defineProperty(api, "sidebar", { get: () => own });
   return api;

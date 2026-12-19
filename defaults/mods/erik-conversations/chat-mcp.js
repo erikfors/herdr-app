@@ -39,7 +39,7 @@ export function chatProfileUnavailable(target) {
 }
 
 export function openChatMcp(mod, target) {
-  return openOverlay({ mod, kind: "dialog", width: 340, height: 380, props: { chatMcp: target } });
+  return openOverlay({ mod, kind: "dialog", frame: "none", width: 340, height: 380, props: { chatMcp: target } });
 }
 
 const unreadable = "Couldn't read this chat's MCP servers.";
@@ -80,10 +80,10 @@ export class ChatMcpPanel {
     const row = entry => h_flex().h(28).gap(8).items_center()
       .when(Boolean(entry.source), el => el.tooltip(`From ${entry.source}`))
       .child(div().flex_1().min_w(0).truncate().child(entry.name ?? entry.id))
-      .child(div().px(8).rounded_full().text_size(12)
-        .bg(entry.enabled === true ? t.accent : t.border)
-        .text_color(entry.enabled === true ? t.accent_foreground ?? t.background : t.foreground)
-        .child(entry.enabled === true ? "On" : entry.enabled === false ? "Off" : "Default"));
+      .when(typeof entry.enabled === "boolean", el => el.child(div().px(8).rounded_full().text_size(12)
+        .bg(entry.enabled ? t.accent : t.border)
+        .text_color(entry.enabled ? t.accent_foreground ?? t.background : t.foreground)
+        .child(entry.enabled ? "On" : "Off")));
     const panel = uiWindow("chat-mcp", "MCP servers").size_full().track_focus(this.handle)
       .on_key_down((e, cx) => {
         if (!["escape", "enter"].includes(e.key)) return;

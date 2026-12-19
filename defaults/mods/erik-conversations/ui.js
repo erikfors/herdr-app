@@ -7,16 +7,15 @@ const stop = (_e, cx) => cx.stop_propagation();
 
 export function uiButton(id, label, action, kind = "secondary", enabled = true) {
   const t = theme();
-  const primary = kind === "primary", danger = kind === "danger", link = kind === "link";
+  const primary = kind === "primary", link = kind === "link";
   return h_flex().id(id).flex_none().h(30).px(link ? 4 : 14).items_center().justify_center().rounded(6)
     .text_size(13).whitespace_nowrap().role("button").accessibility_label(label).tab_index(0)
     .when(primary, el => el.bg(t.solid ?? t.accent).text_color(t.solid_foreground ?? t.background).font_semibold())
-    .when(danger, el => el.bg(t.ansi1).text_color(t.background).font_semibold())
     .when(kind === "secondary", el => el.border_1().border_color(t.border).bg(t.raised ?? t.surface).text_color(t.foreground))
     .when(link, el => el.text_color(t.accent))
     .when(!enabled, el => el.opacity(0.45))
     .when(enabled, el => el.cursor_pointer()
-      .hover(s => primary || danger ? s.opacity(0.88) : link ? s.underline() : s.bg(t.hover)))
+      .hover(s => primary ? s.opacity(0.88) : link ? s.underline() : s.bg(t.hover)))
     .on_mouse_down("left", stop)
     .on_key_down((e, cx) => {
       if (enabled && ["enter", "space"].includes(e.key)) { cx.stop_propagation(); return action(cx); }
@@ -102,7 +101,7 @@ export function uiError(text) {
 // The outer card of a frameless window or dialog.
 export function uiWindow(id, title) {
   const t = theme();
-  return v_flex().id(id).w_full().p(18).gap(12).rounded(10).border_1().border_color(t.border)
+  return v_flex().id(id).w_full().p(18).gap(12).rounded(10).border_1().border_color(t.border).shadow_lg()
     .bg(t.popover ?? t.surface).text_size(13).text_color(t.foreground)
     .child(div().text_size(15).font_semibold().child(title));
 }

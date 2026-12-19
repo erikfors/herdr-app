@@ -89,8 +89,8 @@ New chat from the intended context. It never silently pins a different path.
 **+ New chat** opens a small window beside the chat list (never on top of it):
 Title, Agent and project, Model, Reasoning, Remember model, one line of
 connection counts (names on hover), then Advanced settings, Cancel and Start
-chat. **Advanced settings** opens as its own small window beside it, on the
-first click. Esc or clicking + New chat again closes them.
+chat. **Advanced settings** opens as its own small window beside it (over it
+when there is no room, never over the chat list), on the first click. Esc or clicking + New chat again closes them.
 
 Right-click a chat for a Windows-style menu: Rename, Edit chat…, New group…,
 Mark unread | MCP servers… | Stop…, Force stop… | Close…. Greyed items explain
