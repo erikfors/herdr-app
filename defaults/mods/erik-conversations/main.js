@@ -328,7 +328,7 @@ function chat(space, tab, report, connection, expanded, drag = null, role = null
     .when(state !== "idle", el => el.child(signal(state)))
     .when(isUnread(space, tab), el => el.child(signal("unread")))
     .child(v_flex().flex_1().min_w(0).gap(4)
-      .when(Boolean(role), el => el.child(div().truncate().text_size(11).text_color(t.muted).child(role)))
+      .when(typeof role === "string", el => el.child(div().truncate().text_size(11).text_color(t.muted).child(role)))
       .child(div().truncate().text_size(14).font_semibold().child(title))
       .when(helpers.length > 0, el => el.child(h_flex().id(`children-${tab.id}`).gap(5).text_size(12)
         .cursor_pointer().tooltip(expanded.has(tab.id) ? "Hide child agents" : "Show child agents")
@@ -801,6 +801,6 @@ export default class Conversations extends View {
       list.child(wrapper);
       if (g.folded) list.child(div().mx(9).h(3).flex_none().rounded(2).bg(edge).opacity(0.5));
     }
-    return list.children(chatTabs(space).filter(tab => !grouped.has(tab.id)).map(row));
+    return list.children(chatTabs(space).filter(tab => !grouped.has(tab.id)).map(tab => row(tab)));
   }
 }
