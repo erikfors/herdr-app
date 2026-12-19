@@ -395,27 +395,6 @@ export function themes(): { name: string; light: boolean; colors: Record<string,
 /** The font families on this machine, by name. */
 export function fonts(): string[];
 
-/** Herdr's and herdr-core's versions and what's waiting. `app.available` can be downloaded and
- *  `app.ready` is staged for restart. `app.updates` indicates that this installation can update
- *  itself. `core.managed` names the package manager that owns the core, if there is one.
- *  `mode` is the setting. `off_because` names the environment override when set.
- *  `checks` indicates that a manual check is supported. `checking` indicates a check in progress.
- *  `checked` records the last successful check in unix seconds and clears on failure. */
-export function updates(): {
-  app: { version: string; available: string | null; ready: string | null; updates: boolean; downloading: boolean; error: string | null };
-  notes: { version: string; date: string; items: { headline: string; detail: string; fixed: boolean; media: { path: string; width: number; height: number }[] }[]; spotlight: boolean }[];
-  core: { version: string | null; managed: string | null; ready: string | null; updating: boolean; error: string | null };
-  mode: "auto" | "notify" | "off";
-  off_because: "HERDR_APP_NO_UPDATE" | null;
-  checked: number | null;
-  check_failed: boolean;
-  checks: boolean;
-  checking: boolean;
-};
-
-/** Record only spotlight versions actually shown expanded, never collapsed headlines. */
-export function presentUpdateNotes(versions: string[]): null;
-
 /** What the app runs with: the shown layout's look (theme name, fonts, sizes, terminal
  *  padding and opacity, terminal_line_height, terminal_cell_width and terminal_scroll_speed) with the
  *  person's zoom and sounds. terminal_line_height and terminal_cell_width: number, default 1, clamped

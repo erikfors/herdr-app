@@ -264,16 +264,6 @@ fn build_herdr_stub(state: Rc<RefCell<StubState>>) -> HostModule {
         ("theme", json!({ "background": "#111827", "foreground": "#f8fafc" })),
         ("themes", json!([{ "name": "graphite", "light": false, "colors": { "background": "#111827" } }])),
         ("fonts", json!(["Monospace", "Sans"])),
-        (
-            "updates",
-            json!({
-                "app": { "version": "0.1.18", "updates": false, "ready": null },
-                "core": { "version": "0.1.22", "ready": null, "managed": null, "error": null, "updating": false },
-                "checked": 1700000000,
-                "checks": false,
-                "checking": false
-            }),
-        ),
         ("settings", json!({ "dark": true, "zoom": 1.0 })),
         ("keys", json!([{ "section": "spaces", "keys": "ctrl-tab", "action": "space.next" }])),
         ("props", json!({ "overlay": "ks-overlay" })),
@@ -320,7 +310,6 @@ fn build_herdr_stub(state: Rc<RefCell<StubState>>) -> HostModule {
         "setBadge",
         "systemNotify",
         "withdrawSystemNotification",
-        "presentUpdateNotes",
         "openOverlay",
         "closeOverlay",
         "notify",

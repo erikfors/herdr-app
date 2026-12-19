@@ -8,6 +8,7 @@ mod control;
 mod core_bin;
 mod files;
 mod hc;
+mod install_folder;
 mod keys;
 mod layout;
 mod layout_sync;
@@ -27,14 +28,13 @@ mod mod_files;
 mod process_cwd;
 mod programs;
 mod remote_shell;
+mod restart;
 mod settings;
 mod setup;
 mod sound;
 mod spawn;
 mod sprites;
 mod terminal;
-mod update;
-mod update_notes;
 mod vt;
 mod win32_keys;
 mod window;
@@ -159,14 +159,9 @@ fn main() {
         )
         .init();
 
-    update::leave_install_folder();
+    install_folder::leave();
     // A first start sizes the app to the screen and the system's text size.
     let fresh = !settings::path().exists();
-    let person = settings::load_person();
-    update::set_mode(settings::updates_setting(&person).unwrap_or_default());
-    if update::apply_on_startup() {
-        return;
-    }
 
     // The core people installed; without one, the setup screen installs it.
     let choices = settings::load_connection_choices().unwrap_or_default();
@@ -188,10 +183,6 @@ fn main() {
     };
     #[cfg(target_os = "macos")]
     core_bin::install_cli_link();
-    if let Ok(core) = &core {
-        update::after_update(core.clone());
-    }
-    update::start();
     if let Err(e) = mods::write_workspace() {
         eprintln!("herdr-app: cannot write {}: {e}", mods::app_dir().display());
     }
@@ -208,7 +199,6 @@ fn main() {
             settings::note_fonts(cx.text_system().all_font_names());
             settings::load_home_fonts(cx);
             mods::init(cx);
-            // Not restarted for it: the update goes in when the app quits.
             cx.on_app_quit(|cx| {
                 if let Some(active) = wsl::active()
                     && settings::load_connection_choices().is_ok_and(|choices| choices.wsl.as_deref() != Some(active))
@@ -227,7 +217,6 @@ fn main() {
                     }
                 }
                 mods::finish_shared();
-                let _ = update::apply(update::Apply::Automatic);
                 async {}
             })
             .detach();

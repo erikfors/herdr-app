@@ -1,20 +1,18 @@
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
-import { theme, settings, updates, props, closeOverlay, nextCommand, window } from "herdr";
-import { MONO, palette, ui } from "./ui.js";
+import { theme, settings, props, closeOverlay, nextCommand, window } from "herdr";
+import { palette, ui } from "./ui.js";
 import { store } from "./store.js";
 import { lookPage } from "./pages/look.js";
 import { keyboardPage } from "./pages/keyboard.js";
 import { herdEnabled, herdPage } from "./pages/herd.js";
 import { alertsPage } from "./pages/alerts.js";
-import { updatesPage } from "./pages/updates.js";
 
 const sections = () => [
   { id: "look", title: "Look", icon: "palette" },
   ...(window()?.platform === "macos" ? [{ id: "keyboard", title: "Keyboard", icon: "keyboard" }] : []),
   { id: "machines", title: herdEnabled() ? "Your herd" : "Machines", icon: "server" },
   { id: "alerts", title: "Alerts", icon: "bell" },
-  { id: "updates", title: "Updates", icon: "refresh" },
 ];
 
 export default class Settings extends View {
@@ -56,7 +54,6 @@ export default class Settings extends View {
     this.cancelHerdEdit();
     if (previous !== section) {
       if (previous === "machines") this.leaveHerd();
-      if (previous === "updates") this.stopUpdateCheck();
       this.section = section;
       this.rootScroll?.release();
       this.rootScroll = ScrollHandle.new();
@@ -122,16 +119,13 @@ export default class Settings extends View {
   }
 
   navigation(t, compact) {
-    const u = updates();
-    const waiting = Boolean(u.app.ready || (u.app.available && !(u.mode === "auto" && u.app.downloading)) || (u.core.ready && !u.core.managed));
     return v_flex().id("st-nav").flex_none().w(compact ? 144 : 188).h_full().min_h(0)
       .bg(t.rail).border_r(1).border_color(t.subtleBorder)
       .child(h_flex().id("st-brand").h(48).flex_none().px(compact ? 12 : 14).items_center().justify_between().gap(8)
         .on_mouse_down("left", (_e, cx) => this.focus(cx))
         .child(h_flex().gap(7).items_center()
           .child(image("frame/welcome/herdr.png").size(16).rounded(4).flex_none())
-          .child(div().text_size(13).font_semibold().text_color(t.foreground).child("Settings")))
-        .when(Boolean(u.app.version), el => el.child(div().text_size(10.5).font_family(MONO).text_color(t.dim).child(u.app.version))))
+          .child(div().text_size(13).font_semibold().text_color(t.foreground).child("Settings"))))
       .child(div().id("st-nav-scroll").flex_1().min_h(0).overflow_y_scrollbar()
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .child(v_flex().min_h_full().px(8).pb(8).gap(2).children(sections().map(({ id, title, icon }) => {
@@ -144,8 +138,7 @@ export default class Settings extends View {
             .text_color(selected ? t.foreground : t.muted)
             .on_click((_e, cx) => this.selectSection(id, cx))
             .child(svg("frame/settings/" + icon + ".svg").size(14).flex_none().text_color(selected ? t.foreground : t.dim))
-            .child(div().flex_1().min_w(0).truncate().text_size(13).child(title))
-            .when(id === "updates" && waiting, el => el.child(div().w(7).h(7).flex_none().rounded_full().bg(t.accent)));
+            .child(div().flex_1().min_w(0).truncate().text_size(13).child(title));
         }))
 ));
   }
@@ -193,4 +186,4 @@ export default class Settings extends View {
   }
 }
 
-Object.assign(Settings.prototype, ui, store, lookPage, keyboardPage, herdPage, alertsPage, updatesPage);
+Object.assign(Settings.prototype, ui, store, lookPage, keyboardPage, herdPage, alertsPage);

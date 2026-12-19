@@ -1410,11 +1410,6 @@ fn module(inst: Instance, copy: u64) -> HostModule {
         .function("home", |_| Ok(home().to_string_lossy().into_owned().into()))
         .function("appHome", |_| Ok(app_dir().to_string_lossy().into_owned().into()))
         .function("fonts", |_| Ok(to_host(&json!(*FONTS.lock().unwrap()))))
-        .function("updates", |_| Ok(to_host(&crate::update::status())))
-        .function("presentUpdateNotes", |a| {
-            crate::update_notes::presented(&strings(a.get(0)));
-            Ok(HostValue::Null)
-        })
         .async_function("knownAgents", |a| {
             let on = opt_str(a.get(0), "on");
             // The table is loaded on the window thread; workers have only defaults.

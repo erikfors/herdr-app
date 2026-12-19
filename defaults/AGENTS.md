@@ -22,7 +22,7 @@ from the same parts you have.
 
 - **`herdr-app`**, the window: spaces, tabs, layouts, panels.
 - **herdr-core (`hc`)**, which runs every terminal and agent. They keep
-  running when the window closes or updates. You can use `hc` yourself:
+  running when the window closes or restarts. You can use `hc` yourself:
   start a terminal, read its screen, send it text, wait for an agent
   (`hc --help`). The Herdr app is one client of it.
 
@@ -1021,13 +1021,10 @@ The main ones:
   `layout.reset {name?}` (reset a shipped layout and its clicks),
   `layout.clone {name, as?}` (duplicate, then switch; default `<name>-copy`).
 - App: `mod.clone {name, as?}` (duplicate; default `<name>-copy`), `mod.open {name}` (again: closes it), `overlay.close {id?}`, `app.help` (again: closes it), `app.palette` (again: closes it), `app.settings {section?}` (open or raise the movable Settings window and optionally select a section)
-  (sections: `look`, `machines`, `alerts`, `updates`, and `keyboard` on macOS; Machines lists, updates, renames and removes ssh machines; settings edit the same files you do).
-  `app.check_updates` (check on demand, including when automatic checks are off), `app.download_update` (stage a release reported by `updates().app.available`), `app.update_core` (a newer herdr-core of this generation, terminals kept;
-  never one a package manager owns), `app.welcome`, `app.whats_new`, `app.reset`,
+  (sections: `look`, `machines`, `alerts`, and `keyboard` on macOS; Machines lists, updates, renames and removes ssh machines; settings edit the same files you do).
+  `app.welcome`, `app.reset`,
   `app.theme {name}`, `app.zoom_in`, `app.zoom_out`, `app.zoom_reset`,
-  `app.update` (restart into a downloaded update),
-  `app.restart` (save layout documents and restart without requiring an update;
-  terminals keep running).
+  `app.restart` (restart Herdr; terminals keep running).
   Add a machine opens Your herd by default. Sign in to start a herd, paste an
   invite to join one, or create a one-time QR and join command for another
   device. Closing an open invite cancels its code. The Over SSH tab lists all
@@ -1128,42 +1125,7 @@ What's about the user, never a look:
   precedence as fonts.
 - `appearance`: `"light"` or `"dark"` always; absent, the system's. A layout
   with a light and a dark theme shows the matching one.
-- `updates`: `"auto"` (default) checks hourly, downloads and stages app updates,
-  and installs them on quit, on Restart to update, or on the next launch after
-  a crash. The first launch after the swap updates herdr-core within the same
-  generation and keeps its terminals running. `"notify"` checks hourly and
-  offers Download when an app update is available. `"off"` checks only on
-  Check now or `app.check_updates`. In both modes, choose Download and then Restart
-  to update. Core updates are manual. A nonempty `HERDR_APP_NO_UPDATE` value
-  other than `0` or `false` overrides the setting and disables in-app updates.
-  On macOS, Finder and Dock launches don’t inherit shell environment variables.
-  Set `"updates": "off"` in `settings.json` for GUI installs, including Homebrew casks.
-  Package-managed cores stay with their package manager; Settings shows available releases.
-  A core update error can be dismissed with its × or `overlay.close {id:"core-update-error"}`
-  until the error changes or the update recovers.
-  Settings → Updates keeps app and core actions together;
-  its What's new button opens the waiting update's release range, or this
-  version's notes, in the What's new window. Reading never clears the waiting-update dot.
-  Rare spotlight releases open What’s new after restart, once; otherwise a
-  quiet Updated pill lasts for that launch. A build from source never updates.
-  Curated notes come from the bundled root `CHANGELOG.md`; remote notes and
-  media are optional. `update-notes.json` records the last successful app
-  version and presented spotlights; `update-notes-cache.md` caches remote
-  notes; `update-notes-media/` caches HTTPS images (including animated WebP clips),
-  referenced below its item in the changelog as `![label](https://...)`.
-  Each version uses `### New` with `- **Headline.** detail` highlights and
-  `### Fixed` with short bullet items. Unsectioned bullets are plain items.
-  Notes expose `items` with `headline`, `detail`, `fixed`, and cached `media`
-  objects (`path`, pixel `width`, pixel `height`). Highlights use matching cards:
-  edge-to-edge media at its original aspect ratio, then headline and detail.
-  For local release-media previews only, launch with
-  `HERDR_NOTES_MEDIA_DIR=/var/tmp/herdr-notes-media`: URLs under
-  `https://media.herdr.dev/<version>/<scene>.webp` use that directory's
-  `<version>/<scene>.webp` instead of downloading. Without the variable,
-  media uses the normal HTTPS cache.
-  Mods use `updates().notes` and `presentUpdateNotes([version])` only
-  for spotlight entries actually shown expanded, not collapsed headlines.
-  macOS releases require Apple Silicon; Intel Macs must build from source.
+- On macOS: releases require Apple Silicon; Intel Macs must build from source.
   Keep signed macOS bundles unchanged: don't edit their Info.plist or
   re-sign them. On launch, an installed macOS bundle creates or repairs its
   own `~/.local/bin/herdr-app` symlink, leaving personal files and other

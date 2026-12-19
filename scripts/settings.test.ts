@@ -105,7 +105,6 @@ mock.module("herdr", () => ({
   openOverlay: (spec: unknown) => overlayChanges.push(["open", spec]),
   nextCommand: () => new Promise(() => {}),
   window: () => ({ platform }),
-  updates: () => ({ app: {}, core: { version: "0.1.22" } }),
   hc: async (args: string[]) => herdHc ? herdHc(args) : ({ code: 0, stdout: '{"machines":[]}', stderr: "" }),
   exec: async () => {
     if (wslList instanceof Error) throw wslList;

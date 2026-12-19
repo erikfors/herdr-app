@@ -127,8 +127,6 @@ import {
   theme as herdrTheme,
   themes,
   fonts,
-  updates,
-  presentUpdateNotes,
   settings,
   keys,
   openOverlay,
@@ -450,8 +448,6 @@ export default class KitchenSink extends View {
     void herdrTheme();
     void themes();
     void fonts();
-    void updates();
-    presentUpdateNotes(["0.1.18"]);
     void settings();
     void keys();
     const overlayId = openOverlay({ mod: "kitchen-sink", kind: "dialog", width: 320, height: 240 });

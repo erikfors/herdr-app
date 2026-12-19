@@ -63,8 +63,7 @@ Ctrl+A stays with the shell; bind `terminal.select_all` in `keys.json` if desire
 
 ## Updates and security
 
-Builds from source (like this one) do not update themselves. `HERDR_APP_NO_UPDATE=1` also disables in-app updates.
-What's New is available from the command palette.
+Herdr does not update itself; install a new build to update it.
 
 Mods are trusted code, not sandboxed extensions. Read [security](docs/security.md) before installing someone else's mod.
 

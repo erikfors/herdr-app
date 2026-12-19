@@ -266,19 +266,12 @@ pub fn install() -> Result<PathBuf, String> {
 }
 
 /// Updates the core to its latest release (`hc update`: same generation only,
-/// terminals kept). Ok: the version it runs now. Err: what it said, e.g.
+/// terminals kept), for the setup screen when the core can't serve this app.
+/// Ok: the version it runs now. Err: what it said, e.g.
 /// "belongs to Homebrew: brew upgrade herdr-core".
 pub fn update() -> Result<String, String> {
-    update_to(None)
-}
-
-/// `hc update --version X`: at least X (a newer core stays). Cores before 0.1.5 lack it.
-pub fn update_to(at_least: Option<&str>) -> Result<String, String> {
     let mut cmd = command();
     cmd.args(["update", "--json"]);
-    if let Some(v) = at_least {
-        cmd.args(["--version", v]);
-    }
     let out = cmd.stdin(Stdio::null()).output().map_err(|e| format!("cannot run hc update: {e}"))?;
     let reply: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
     if out.status.success() {

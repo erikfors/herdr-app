@@ -620,12 +620,6 @@ pub struct AppWindow {
     file_events: Option<crate::files::FileEvents>,
     polls: u64,
     /// The downloaded update the frame's pill offers, and the one closed for now.
-    /// What's waiting, in words (`update_label`).
-    update_ready: Option<String>,
-    update_dismissed: Option<String>,
-    core_update_error_dismissed: Option<String>,
-    update_success: bool,
-    update_status: String,
     focus: FocusHandle,
     _tasks: Vec<Task<()>>,
     /// Gives the keyboard back when what had it leaves the screen (`restore_focus`).
@@ -741,11 +735,6 @@ impl AppWindow {
             system_dark: is_dark(window.appearance()),
             file_events,
             polls: 0,
-            update_ready: None,
-            update_dismissed: None,
-            core_update_error_dismissed: None,
-            update_success: false,
-            update_status: String::new(),
             focus: cx.focus_handle(),
             _tasks: Vec::new(),
             _focus_lost: None,
@@ -980,7 +969,6 @@ impl AppWindow {
                 }
             }
         }));
-        Self::note_core(&w.core);
         w.sync(window, cx);
         w.restore_focus(window, cx);
         // The first time the app opens: the frame's welcome (it sets
@@ -993,29 +981,10 @@ impl AppWindow {
             mods::set_shared("space.colors".into(), c);
         }
         let first_install = mods::shared("frame.welcomed").is_none();
-        crate::update_notes::started(first_install);
         if first_install {
             cx.defer_in(window, |this, window, cx| this.open_welcome(window, cx));
-        } else if !crate::update_notes::spotlights().is_empty() {
-            cx.defer_in(window, |this, window, cx| this.open_whats_new(false, window, cx));
-        } else {
-            w.update_success = crate::update_notes::changed();
         }
         w
-    }
-
-    /// After an update: unseen spotlights. Asked for: the pending range, or this version's notes.
-    fn open_whats_new(&mut self, asked: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let notes = if asked { crate::update_notes::notes(crate::update::ready().as_deref()) } else { crate::update_notes::spotlights() };
-        if notes.is_empty() {
-            self.run("app.settings", json!({ "section": "updates" }), window, cx);
-            return;
-        }
-        let viewport = window.viewport_size();
-        let width = 880.0_f32.min((f32::from(viewport.width) / settings::zoom() - 24.0).max(1.0));
-        let height = 760.0_f32.min((f32::from(viewport.height) / settings::zoom() - 24.0).max(1.0));
-        let spec = json!({ "mod": "frame-whatsnew", "kind": "window", "width": width, "height": height, "props": { "notes": notes } });
-        self.open_overlay(mods::new_overlay_id(), spec, window, cx);
     }
 
     fn open_welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1023,17 +992,6 @@ impl AppWindow {
         // each step changes what's behind it, and a click beside it doesn't end it.
         let spec = json!({ "mod": "frame-welcome", "kind": "window", "width": 660, "height": 600 });
         self.open_overlay(mods::new_overlay_id(), spec, window, cx);
-    }
-
-    /// Tells the updater which core this is and who owns it (off the UI thread).
-    fn note_core(core: &Arc<Core>) {
-        let core = core.clone();
-        std::thread::spawn(move || {
-            if let Ok(s) = core.call("server.status", json!({})) {
-                let text = |k: &str| s.get(k).and_then(Value::as_str).map(str::to_owned);
-                crate::update::set_core(text("version").map(|v| v.trim_start_matches("hc ").to_owned()), text("installed_by"));
-            }
-        });
     }
 
     fn reconnected(&mut self, core: Arc<Core>, cx: &mut Context<Self>) {
@@ -1047,7 +1005,6 @@ impl AppWindow {
             slot.pending = None;
             slot.blocked = false;
         }
-        Self::note_core(&core);
         self.core = core.clone();
         self.publish(cx);
         for t in self.terms.values() {
@@ -1149,9 +1106,6 @@ impl AppWindow {
         let settings_changed = s_time.is_none() || s_time != self.watched.settings;
         if settings_changed {
             let loaded = settings::load_person();
-            if let Some(mode) = settings::updates_setting(&loaded) {
-                crate::update::set_mode(mode);
-            }
             match loaded {
                 Ok(p) => {
                     self.option_projection_dirty = true;
@@ -4170,10 +4124,6 @@ impl AppWindow {
                 self.open_welcome(window, cx);
                 return;
             }
-            "app.whats_new" => {
-                self.open_whats_new(true, window, cx);
-                return;
-            }
             "app.palette" => {
                 // Once: a second press closes the palette instead of stacking another.
                 if self.overlays.iter().any(|o| o.id == "palette") {
@@ -4200,25 +4150,7 @@ impl AppWindow {
                 }
                 return;
             }
-            "app.check_updates" | "app.download_update" => {
-                if crate::update::disabled_by_env() {
-                    return self.fail("updates are disabled by HERDR_APP_NO_UPDATE");
-                }
-                let result = if name == "app.check_updates" { crate::update::check_now() } else { crate::update::download() };
-                if let Err(error) = result {
-                    return self.fail(error);
-                }
-            }
             "app.test_notification" => cx.show_system_notification(crate::alert::test_notification()),
-            "app.update_core" => {
-                if crate::update::disabled_by_env() {
-                    return self.fail("updates are disabled by HERDR_APP_NO_UPDATE");
-                }
-                if crate::update::core().ready.is_none() && crate::update::core().error.is_none() {
-                    return self.fail("herdr-core is up to date");
-                }
-                crate::update::update_core();
-            }
             "app.help" => {
                 if self.overlays.iter().any(|o| o.id == "help") {
                     self.close_overlay("help", window, cx);
@@ -4254,23 +4186,8 @@ impl AppWindow {
                 self.write_person(|p| p.zoom = zoom, window, cx);
             }
             "app.quit" => cx.quit(),
-            "app.update" | "app.restart" => {
-                let updating = name == "app.update";
-                if updating {
-                    if crate::update::disabled_by_env() {
-                        return self.fail("updates are disabled by HERDR_APP_NO_UPDATE");
-                    }
-                    match crate::update::apply(crate::update::Apply::Explicit) {
-                        Ok(true) => {}
-                        Ok(false) => return self.fail("no update is ready yet"),
-                        Err(error) => {
-                            let reason = format!("Couldn't replace Herdr's files: {error}.");
-                            return self.fail(if cfg!(windows) { format!("Close Herdr's terminals (or restart Windows) and try again. {reason}") } else { reason });
-                        }
-                    }
-                    self.drain_documents(window, cx);
-                }
-                if !crate::update::relaunch() && !updating {
+            "app.restart" => {
+                if !crate::restart::relaunch() {
                     return self.fail("cannot restart Herdr; close and reopen it to switch");
                 }
                 cx.quit();
@@ -4631,11 +4548,6 @@ impl AppWindow {
             cx.dismiss_system_notification(&format!("{}{id}", self.notification_prefix)).detach();
             return;
         }
-        if id == "core-update-error" {
-            self.core_update_error_dismissed = crate::update::core().error;
-            cx.notify();
-            return;
-        }
         if let Some(k) = self.overlays.iter().find(|o| o.id == id).and_then(|o| o.key.clone()) {
             movable::forget(&self.layout_name, &k);
         }
@@ -4806,18 +4718,6 @@ impl AppWindow {
 
     fn poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.flush_documents(false, window, cx);
-        let ready = Self::update_label();
-        if ready != self.update_ready {
-            self.update_ready = ready;
-            cx.notify();
-        }
-        // The settings screen shows versions and progress: redraw mods when they move.
-        let status = crate::update::status().to_string();
-        if status != self.update_status {
-            reconcile_core_update_error(&mut self.core_update_error_dismissed, &crate::update::core());
-            self.update_status = status;
-            self.refresh_mods(cx);
-        }
         // With file events the disk is only checked now and then, in case one
         // was missed.
         self.polls += 1;
@@ -5740,29 +5640,12 @@ impl AppWindow {
                 }
             }
         }
-        let core = crate::update::core();
-        let update_error = core.error.filter(|error| core.managed.is_none() && self.core_update_error_dismissed.as_ref() != Some(error)).map(|error| {
-            div().flex_none()
-                .max_w(settings::z(540.0)).p(settings::z(12.0)).rounded_lg().bg(c("popover"))
-                .border_1().border_color(c("border")).text_size(settings::z(13.0)).text_color(c("foreground"))
-                .occlude().flex().items_center().gap(settings::z(8.0))
-                .child(div().id("core-update-error").flex_1().min_w_0().cursor_pointer()
-                    .on_click(cx.listener(|this, _, w, cx| this.run("app.settings", json!({ "section": "updates" }), w, cx)))
-                    .child(format!("herdr-core update failed: {error} · Open Updates")))
-                .child(div().id("core-update-error-dismiss").size(settings::z(24.0)).flex_none()
-                    .flex().items_center().justify_center().rounded_full().cursor_pointer()
-                    .text_color(c("dim")).hover(|s| s.bg(c("raised")).text_color(c("foreground"))).child("×")
-                    .on_click(cx.listener(|this, _, w, cx| this.close_overlay("core-update-error", w, cx))))
-        });
-        let (update_error_slot, update_error) = update_error.map(|body| OverlaySlot::new(body, None)).unzip();
-        let (update_pill_slot, update_pill) = self.render_update_pill(cx).map(|body| OverlaySlot::new(body, None)).unzip();
         // The padding gives the cards' shadows room while keeping their positions.
         let shadow = px(16.0);
         windows.push(
             div().absolute().right(inset).bottom(inset)
                 .max_h((viewport.height - inset * 2.0).max(px(0.0)))
                 .flex().flex_col().items_end().gap(gap)
-                .children(update_error_slot)
                 .when(!toasts.is_empty(), |layer| layer.child(
                     div().id(TOAST_STACK_ID).p(shadow).m(-shadow)
                         .min_h_0().overflow_y_scroll().track_scroll(&self.toast_scroll)
@@ -5770,12 +5653,9 @@ impl AppWindow {
                         .flex().flex_col().items_end().gap(gap)
                         .children(toasts.into_iter().rev()),
                 ))
-                .children(update_pill_slot)
                 .into_any_element(),
         );
         windows.extend(overlays);
-        windows.extend(update_error);
-        windows.extend(update_pill);
         windows
     }
 }
@@ -5853,92 +5733,6 @@ impl Element for OverlaySlot {
     fn paint(
         &mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), _: &mut (), _: &mut Window, _: &mut App,
     ) {}
-}
-
-const UPDATE_PILL_HEIGHT: f32 = 34.0;
-
-impl AppWindow {
-    /// "Herdr 0.2.0 is ready · Restart": the frame's, so no layout or mod can hide it.
-    /// What's waiting, in words: the pill shows it until clicked or dismissed.
-    fn update_label() -> Option<String> {
-        let core = crate::update::core();
-        let core = core.ready.filter(|_| !core.updating && core.managed.is_none());
-        let ready = crate::update::ready();
-        let available = crate::update::available_for_notification();
-        match (ready, available, core) {
-            (Some(a), _, Some(c)) => Some(format!("Herdr {a} is ready · herdr-core {c} is available")),
-            (Some(a), _, None) => Some(format!("Herdr {a} is ready")),
-            (None, Some(a), Some(c)) => Some(format!("Herdr {a} and herdr-core {c} are available")),
-            (None, Some(a), None) => Some(format!("Herdr {a} is available")),
-            (None, None, Some(c)) => Some(format!("herdr-core {c} is available")),
-            (None, None, None) => None,
-        }
-    }
-
-    fn render_update_pill(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let app_version = crate::update::ready();
-        let app_ready = app_version.is_some();
-        let success = self.update_ready.is_none() && self.update_success;
-        let label = self.update_ready.clone().or_else(|| success.then(|| format!("Updated to {}", env!("CARGO_PKG_VERSION"))))?;
-        let dismissal = app_version.map(|v| format!("app:{v}")).unwrap_or_else(|| label.clone());
-        if self.update_dismissed.as_ref() == Some(&dismissal) { return None; }
-        let pill = div()
-            .flex_none()
-            .h(settings::z(UPDATE_PILL_HEIGHT))
-            .pl(settings::z(14.0))
-            .pr(settings::z(6.0))
-            .flex()
-            .items_center()
-            .gap(settings::z(10.0))
-            .bg(c("popover"))
-            .border_1()
-            .border_color(c("border"))
-            .rounded_full()
-            .shadow_lg()
-            .occlude()
-            .text_size(settings::z(13.0))
-            .child(div().text_color(c("foreground")).child(label.clone()))
-            .when(app_ready, |pill| pill.child(
-                div()
-                    .id("update-restart")
-                    .h(settings::z(24.0))
-                    .px(settings::z(10.0))
-                    .flex()
-                    .items_center()
-                    .rounded_full()
-                    .cursor_pointer()
-                    .bg(c("accent"))
-                    .text_color(c("accent_foreground"))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .hover(|s| s.opacity(0.9))
-                    .child("Restart")
-                    .on_click(cx.listener(|this, _, w, cx| this.run("app.update", json!({}), w, cx))),
-            ))
-            .child(div().id("update-notes").px(settings::z(6.0)).cursor_pointer().text_color(c("accent"))
-                .child(if app_ready || success { "What changed" } else { "Open Updates" })
-                .on_click(cx.listener(move |this, _, w, cx| {
-                    if success { this.update_success = false; }
-                    this.run("app.settings", json!({ "section": "updates" }), w, cx);
-                })))
-            .child(
-                div()
-                    .id("update-dismiss")
-                    .size(settings::z(24.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .cursor_pointer()
-                    .text_color(c("dim"))
-                    .hover(|s| s.bg(c("raised")).text_color(c("foreground")))
-                    .child("×")
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.update_dismissed = Some(dismissal.clone());
-                        cx.notify();
-                    })),
-            );
-        Some(pill.into_any_element())
-    }
 }
 
 /// A view drawn again only when it changed: a terminal's output then
@@ -6586,12 +6380,6 @@ fn changed_asset_paths(home: &std::path::Path, changed: &[std::path::PathBuf]) -
     paths.into_iter().collect()
 }
 
-fn reconcile_core_update_error(dismissed: &mut Option<String>, core: &crate::update::CoreInfo) {
-    if core.error.as_ref().is_some_and(|error| dismissed.as_ref() != Some(error)) || (!core.updating && core.error.is_none()) {
-        *dismissed = None;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
@@ -6638,28 +6426,6 @@ mod tests {
         };
         assert_eq!(close("hc 0.1.12"), ["new/t1", "old/t1", "old/t2", "old/t3", "t1", "t2"]);
         assert_eq!(close("hc 0.1.13"), ["new/t1", "old/t1", "old/t2", "old/t3", "t1"]);
-    }
-
-    #[test]
-    fn core_error_dismissal_survives_failed_retries_but_resets_after_recovery() {
-        let mut dismissed = Some("connection closed".to_owned());
-        let mut core = crate::update::CoreInfo { updating: true, ..Default::default() };
-        super::reconcile_core_update_error(&mut dismissed, &core);
-        assert!(dismissed.is_some());
-        core.updating = false;
-        core.error = Some("connection closed".into());
-        super::reconcile_core_update_error(&mut dismissed, &core);
-        assert_eq!(dismissed, core.error);
-        core.error = None;
-        super::reconcile_core_update_error(&mut dismissed, &core);
-        assert!(dismissed.is_none());
-        core.error = Some("connection closed".into());
-        super::reconcile_core_update_error(&mut dismissed, &core);
-        assert_ne!(dismissed, core.error);
-        dismissed = core.error.clone();
-        core.error = Some("checksum mismatch".into());
-        super::reconcile_core_update_error(&mut dismissed, &core);
-        assert!(dismissed.is_none());
     }
 
     #[test]
