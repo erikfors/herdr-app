@@ -1173,14 +1173,12 @@ mod tests {
     fn shipped_looks_and_theme_clicks_have_the_same_precedence() {
         use crate::layout::{Node, ThemeChoice};
         let person = Person { font_size: Some(19.0), theme: Some(ThemeChoice::One("moss".into())), ..Person::default() };
-        let main: Node = serde_json::from_str(include_str!("../defaults/layouts/main.json")).unwrap();
-        assert!(main.look.theme.is_none() && main.look.colors.is_none() && main.look.font.is_none() && main.look.font_size.is_none() && main.look.ui_font.is_none());
-        assert_eq!(Settings::compose(&Person::default(), &main.look, true).font_size, 14.0);
-        assert_eq!(main.look.terminal_padding, Some([6.0, 18.0]));
+        let plain: Node = serde_json::from_str(r#"{"id":"root","type":"row","children":[]}"#).unwrap();
+        assert_eq!(Settings::compose(&Person::default(), &plain.look, true).font_size, 14.0);
         let terminals: Node = serde_json::from_str(include_str!("../defaults/layouts/terminals.json")).unwrap();
         assert_eq!(Settings::compose(&person, &terminals.look, true).font_size, 15.0);
-        let main_settings = Settings::compose(&person, &main.look, true);
-        assert_eq!((main_settings.font_size, main_settings.theme.as_str()), (19.0, "moss"));
+        let plain_settings = Settings::compose(&person, &plain.look, true);
+        assert_eq!((plain_settings.font_size, plain_settings.theme.as_str()), (19.0, "moss"));
         let mut terminals = terminals;
         let clicks = crate::layout_sync::State { theme: Some(ThemeChoice::One("ink".into())), ..Default::default() };
         clicks.apply(&mut terminals);

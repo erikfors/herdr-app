@@ -21,9 +21,6 @@ use std::rc::Rc;
 use herdr_shell::action::ShellAction;
 use std::collections::BTreeMap;
 
-/// The reserved shortcut that restores the default layout and keys.
-pub const ESCAPE_HATCH: &str = "ctrl-alt-shift-escape";
-
 /// The shipped keys: prefix-free; plain ctrl+letter always stays with the
 /// program. Herdr uses ctrl+shift (defaults/keys.json).
 pub const DEFAULTS: &str = include_str!("../defaults/keys.json");
@@ -93,7 +90,6 @@ pub fn listing() -> Vec<(String, String, String)> {
             }
         }
     }
-    out.push(("global".into(), ESCAPE_HATCH.into(), "app.reset".into()));
     out
 }
 
@@ -234,10 +230,6 @@ pub fn parse(text: &str, cx: &App) -> Result<Vec<KeyBinding>, String> {
                     continue;
                 }
             }
-            if keys == ESCAPE_HATCH {
-                problems.push(format!("{ESCAPE_HATCH} is reserved for resetting Herdr"));
-                continue;
-            }
             let action: Box<dyn gpui::Action> = if let Binding::Object(value) = action {
                 Box::new(CommandBinding { value: value.clone() })
             } else if string.as_deref() == Some("terminal") {
@@ -276,7 +268,6 @@ pub fn install(bindings: Vec<KeyBinding>, cx: &mut App) {
     cx.bind_keys(kit);
     cx.bind_keys(bindings);
     cx.bind_keys([
-        KeyBinding::new(ESCAPE_HATCH, ShellAction::new("app.reset"), None),
         KeyBinding::new("escape", ShellAction::new("overlay.close"), Some("Overlay")),
     ]);
 }

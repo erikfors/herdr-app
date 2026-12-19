@@ -54,15 +54,15 @@ commands. They're rewritten on every start to match this version.
 
 - Edits apply at once. If a file is invalid, the app keeps the last good
   version and writes why to `<name>.error` (`layout.error`, `keys.error`,
-  `settings.error`, `programs.error`). Check after every edit.
+  `settings.error`, `programs.error`). Check after every edit. A layout that
+  is missing or invalid when it is opened (at start or by `layout.switch`)
+  shows only `layout not found: <name>` or why it failed; no other layout
+  stands in. Fix or restore the file and it shows at once.
 - `herdr-app check <mod folder>` loads a mod once and checks its initial
   description and eager native elements, including virtual lists and motion.
   It does not lay out the mod or run deferred rows, nested renders, or later
   async states. Never call a mod done without a passing check; also try it
   in the app.
-- **Escape hatch:** `ctrl-alt-shift-escape` always works: it sets the shown
-  layout and `keys.json` aside (`*.reset-<time>`) and goes back to the
-  default `main` layout. Nothing can rebind it.
 
 ## Seeing the window
 
@@ -79,7 +79,7 @@ first frame or during GPU recovery it reports an error instead of a PNG.
 
 | File | What it decides | Applied |
 |---|---|---|
-| `layouts/<name>.json` | the window and its whole look: blocks, theme, fonts, backgrounds, pane frames; one file per layout (`main`, `terminals`, any you add) | live |
+| `layouts/<name>.json` | the window and its whole look: blocks, theme, fonts, backgrounds, pane frames; one file per layout (`erik-conversations`, `terminals`, any you add) | live |
 | `keys.json` | what every key does | live |
 | `settings.json` | the person: zoom, sounds, fonts, layout options, worktree directory | live |
 | `mods/<name>/` | panels: small JavaScript programs | live (hot reload) |
@@ -186,8 +186,7 @@ through them, `layout.switch {name}` picks one; `shared("layout")` is the
 shown one's name. Fresh homes in this fork start on `erik-conversations`
 ("Conversations"). Pick a folder with + Create workspace, select spaces on the rail and
 tabs in Chats. Right-click a space to rename it. `erik-workspaces` is a variant of
-Conversations with workspace actions. Switch to `main`
-("Herdr") for the upstream layout and reset fallback. In Conversations,
+Conversations with workspace actions. In Conversations,
 use + Tab for a named group and Edit chat or Shift-click to rename or move a chat. Groups only
 store tab IDs, names and folds on this screen; they never merge histories.
 Create workspace takes a name and optional local folder; blank creates an
@@ -319,8 +318,6 @@ Offline and Connecting override last reports, which are not heartbeats.
 Documents toggles a resizable, read-only Files panel beside the active tab.
 Files with `rememberPreview: true` remembers only the relative filename
 per machine, space and folder. The back arrow clears that choice.
-In `main`, the active tab joins
-the terminal surface, with Files and Changes beside the panes when open.
 `sheet-side` groups spaces by machine and shows agents and their helpers.
 `sheet-tabs` shows tabs, opens the new-tab menu and remembers the Files or
 Changes panel per space. The welcome sets which panels are available in
@@ -328,18 +325,6 @@ shared `"workspace.panels"`. `sheet-pane` draws pane headers. There is no
 status row; the agent count sits in the Agents heading (with how many need
 you when agents are grouped by space), and pane headers
 show their folder's git branch.
-
-Under Settings > Look, Pane gaps sets the space between split panes
-(off, 4, 8 or 12), and Sidebar button chooses whether the button folds
-the sidebar to a rail or hides it. Space marks shows each space as a
-color dot or as a colored square with its first letter or leading emoji,
-also on the rail. Helpers sets whether an agent's helpers start shown or
-folded; a person's own fold per agent is kept across restarts, and a
-helper that needs you always shows. These choices are saved under
-`settings.json`'s `layouts.main` as `pane_gaps`, `sidebar_button`,
-`space_marks` and `helpers`. The sidebar remembers its size, and machine
-groups remember their folds. The Idle section remembers whether it is
-open. Other agent groups fold for the current session.
 
 Herdr also ships `terminals` ("Terminals", with tabs in the title bar and
 a space picker).
@@ -357,13 +342,12 @@ Personal layouts can also use the shipped `spaces`, `agents`, `tabs`,
 
 **Herdr's own layouts and mods are read-only.** They are replaced whole
 on every start. Use settings.json for look (fonts, sizes, theme, colors,
-sounds), where the layout leaves them unset. Herdr (main) has no look of
-its own, so your settings decide it; Terminals brings its own
+sounds), where the layout leaves them unset. Terminals brings its own
 look. The theme picker overrides any layout. To change a shipped layout's
 look beyond that, or its structure/code, clone it and edit the clone:
 
 ```sh
-herdr-app do layout.clone '{"name":"main","as":"my-layout"}'
+herdr-app do layout.clone '{"name":"erik-conversations","as":"my-layout"}'
 herdr-app do mod.clone '{"name":"files","as":"my-files"}'
 ```
 
@@ -640,7 +624,7 @@ layout's look and a block can differ:
   diff's (px at zoom 1); `ui_font`: the mods' (their text sizes are their own,
   in px, and follow zoom). Optional: without them a layout uses settings.json's,
   else Herdr's (JetBrains Mono 14, Geist).
-  Herdr (main) leaves these unset; Terminals sets text size 15.
+  Terminals sets text size 15.
   JetBrains Mono, Geist Mono and Geist ship with Herdr; any installed font
   works (a terminal font the machine lacks falls back to JetBrains Mono).
   A layout brings its own fonts: `.ttf`/`.otf` files in a mod's `fonts/`
@@ -1011,7 +995,7 @@ The main ones:
   `layout.clone {name, as?}` (duplicate, then switch; default `<name>-copy`).
 - App: `mod.clone {name, as?}` (duplicate; default `<name>-copy`), `mod.open {name}` (again: closes it), `overlay.close {id?}`, `app.help` (again: closes it), `app.palette` (again: closes it), `app.settings {section?}` (open or raise the movable Settings window and optionally select a section)
   (sections: `look`, `machines` and `alerts`; Machines lists, updates, renames and removes ssh machines; settings edit the same files you do).
-  `app.welcome`, `app.reset`,
+  `app.welcome`,
   `app.theme {name}`, `app.zoom_in`, `app.zoom_out`, `app.zoom_reset`,
   `app.restart` (restart Herdr; terminals keep running).
   Add a machine opens Your herd by default. Sign in to start a herd, paste an
@@ -1099,7 +1083,7 @@ What's about the user, never a look:
   terminal row height, column width and wheel/trackpad speed, used where the
   layout leaves them unset.
 - `font`, `font_size`, `font_weight`, `font_weight_bold`, `ui_font`: used where
-  the layout doesn't set its own. Herdr (main) leaves these unset. Bigger panels: `zoom`.
+  the layout doesn't set its own. Bigger panels: `zoom`.
 - `font_ligatures`: programming ligatures are off by default; set `true` to
   enable them in terminal fonts such as JetBrains Mono and Fira Code. The cursor
   and background changes (including selections) break ligatures so individual cells stay clear.

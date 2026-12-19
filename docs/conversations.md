@@ -24,8 +24,7 @@ Start-Process $app
 
 Keep this shell for commands. Fresh homes start in Conversations. For an
 existing home, select Conversations in Settings or use
-`& $app do layout.switch --name erik-conversations`. Switch back with
-`& $app do layout.switch --name main`. Neither command closes terminals.
+`& $app do layout.switch --name erik-conversations`. It doesn't close terminals.
 Isolation separates Herdr state, not agent accounts or permissions.
 
 ### Try the UI without compiling Rust

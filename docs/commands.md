@@ -545,12 +545,6 @@ Send a test system notification now.
 
 No arguments.
 
-## `app.reset`
-
-The escape hatch: set the shown layout and keys aside, back to the default screen.
-
-No arguments.
-
 ## `app.theme`
 
 Use a theme (a preset or themes/<name>.json).

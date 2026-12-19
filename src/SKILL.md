@@ -33,7 +33,7 @@ ledger. Proof-losing reloads may confirm native creation, but warn that both
 remembrance categories were skipped and staged preferences were not applied;
 they never reprepare or redispatch.
 Use `space.select` and `tab.select` to show existing sessions; `layout.switch`
-with `name` set to `main` restores the stock view.
+with `name` set to `erik-conversations` restores the stock view.
 
 ## Inspect before acting
 
@@ -201,12 +201,6 @@ those files or the generated guide. The app rewrites them on start.
   that same color to round each pane. The focus line and program fill follow
   the curve. A lone pane still rounds when its frame is hidden.
   An enclosing container cover takes precedence.
-- Herdr (`main`) offers Pane gaps, Sidebar button, Space marks and Helpers
-  in Settings > Look.
-  Pane gaps can be off or 4, 8 or 12 pixels. The sidebar button can fold
-  the sidebar to a narrow rail or hide it. Space marks use colors or letters.
-  Helpers start shown or folded in the agents list, and Herdr remembers your
-  own folds.
 - A layout can declare switches and short choices with root `options`.
   Settings > Look shows them for the active layout. Choices live in
   `settings.json` under `layouts.<layout name>`. Mods read the resolved

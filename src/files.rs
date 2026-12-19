@@ -540,7 +540,7 @@ mod tests {
     fn only_what_people_edit_counts() {
         assert!(watched(Path::new("settings.json")));
         assert!(watched(Path::new("mods/agents/main.js")));
-        assert!(watched(Path::new("layouts/main.json")));
+        assert!(watched(Path::new("layouts/erik-conversations.json")));
         assert!(!watched(Path::new("view.json")));
         assert!(!watched(Path::new("shared.json")));
         assert!(!watched(Path::new("data/x")));
@@ -562,7 +562,7 @@ mod tests {
         assert!(!watched(Path::new("mods/probe/node_modules/x/index.js")));
         assert!(!watched(Path::new("mods/probe/.git/HEAD")));
         assert!(watched(Path::new("mods/probe/mod.json")));
-        assert_eq!(mod_of(Path::new("layouts/main.json")), None);
+        assert_eq!(mod_of(Path::new("layouts/erik-conversations.json")), None);
     }
 
     #[test]

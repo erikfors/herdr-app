@@ -119,12 +119,10 @@ fn launch_failure(record: &Value, output: &str) -> Option<String> {
     Some(if tail.is_empty() { format!("Exit code {code}") } else { format!("Exit code {code}\n{tail}") })
 }
 
-/// The shipped layouts (defaults/layouts): `main` is Herdr's window (spaces
-/// sidebar, tab bar).
+/// The shipped layouts (defaults/layouts); the first is the default.
 const LAYOUTS: &[(&str, &str)] = &[
-    ("main", include_str!("../defaults/layouts/main.json")),
-    ("terminals", include_str!("../defaults/layouts/terminals.json")),
     ("erik-conversations", include_str!("../defaults/layouts/erik-conversations.json")),
+    ("terminals", include_str!("../defaults/layouts/terminals.json")),
     ("erik-workspaces", include_str!("../defaults/layouts/erik-workspaces.json")),
 ];
 
@@ -135,13 +133,12 @@ pub fn shipped_layouts() -> Vec<&'static str> {
     LAYOUTS.iter().map(|(n, _)| *n).collect()
 }
 
-fn shipped_layout(name: &str) -> &'static str {
-    LAYOUTS.iter().find(|(n, _)| *n == name).unwrap_or(&LAYOUTS[0]).1
-}
+const DEFAULT_LAYOUT: &str = LAYOUTS[0].0;
 
-/// A layout as shipped (main for names Herdr doesn't ship).
+/// A shipped layout as shipped.
 fn default_layout(name: &str) -> Node {
-    serde_json::from_str(shipped_layout(name)).expect("defaults/layouts are valid")
+    let (_, text) = LAYOUTS.iter().find(|(n, _)| *n == name).expect("a shipped layout");
+    serde_json::from_str(text).expect("defaults/layouts are valid")
 }
 
 /// `Name key = value`, built rather than parsed: gpui's parser never returns
@@ -157,7 +154,7 @@ fn layout_path(name: &str) -> PathBuf {
     file(&format!("layouts/{name}.json"))
 }
 
-/// Layout names on disk, in order: main first, then the rest alphabetically.
+/// Layout names on disk, in order: the default first, then the rest alphabetically.
 /// A layout whose mods are gone (Zen after the update) isn't offered;
 /// `layout.switch {name}` still reaches it.
 pub(crate) fn layout_names() -> Vec<String> {
@@ -168,7 +165,7 @@ pub(crate) fn layout_names() -> Vec<String> {
         .filter_map(|e| e.file_name().to_str()?.strip_suffix(".json").map(str::to_owned))
         .filter(|n| missing_mods(n).is_empty())
         .collect();
-    names.sort_by_key(|n| (n != "main", n.clone()));
+    names.sort_by_key(|n| (n != DEFAULT_LAYOUT, n.clone()));
     names
 }
 
@@ -524,9 +521,11 @@ pub struct AppWindow {
     option_projection_dirty: bool,
     written_state: String,
     picked_theme: Option<crate::layout::ThemeChoice>,
-    /// Whether the shown layout's file read and parsed (or is simply
-    /// missing): a broken one is never written over.
+    /// Whether the shown layout's file read and parsed: a missing or broken
+    /// one is never written over.
     layout_file_ok: bool,
+    /// Why the shown layout couldn't load; shown instead of the window.
+    layout_problem: Option<String>,
     written_view: String,
     person: settings::Person,
     notification_prefix: String,
@@ -619,8 +618,8 @@ impl AppWindow {
             load_recovery: None,
             failed_loads: HashSet::new(),
             mod_stamps: RefCell::new(HashMap::new()),
-            chrome: default_layout("main"),
-            layout_name: "main".into(),
+            chrome: default_layout(DEFAULT_LAYOUT),
+            layout_name: DEFAULT_LAYOUT.into(),
             agent: None,
             agent_focused: None,
             swapped: HashMap::new(),
@@ -651,12 +650,13 @@ impl AppWindow {
             hidden_fit: Default::default(),
             drag: None,
             written_layout: String::new(),
-            file_chrome: default_layout("main"),
+            file_chrome: default_layout(DEFAULT_LAYOUT),
             option_projection: None,
             option_projection_dirty: false,
             written_state: String::new(),
             picked_theme: None,
             layout_file_ok: true,
+            layout_problem: None,
             written_view: String::new(),
             person: settings::Person::default(),
             notification_prefix: format!("herdr-app/{:x}/", SystemTime::UNIX_EPOCH.elapsed().unwrap_or_default().as_nanos()),
@@ -734,19 +734,11 @@ impl AppWindow {
         });
         settings::install_themes();
         crate::programs::install_icons();
-        let fresh = !layout_path("main").exists() && mods::shared("layout").is_none();
         install_layouts();
-        if fresh && layout_path("erik-conversations").exists() {
-            mods::set_shared("layout".into(), json!("erik-conversations"));
-        }
-        let missing = w.load_initial_layout(window, cx);
+        w.load_initial_layout(window, cx);
         w.publish(cx);
         w.publish_layout_options();
         w.show_layout_notes(window, cx);
-        if let Some((n, gone)) = missing {
-            let note = json!({ "title": format!("{n} needs mods that aren't here"), "body": format!("Showing Herdr instead. Missing: {}. Your {n} layout file is still there.", gone.join(", ")), "level": "info", "timeout": 12000 });
-            w.open_overlay(mods::new_overlay_id(), json!({ "kind": "toast", "notification": note }), window, cx);
-        }
 
         w._tasks.push(cx.spawn_in(window, async move |this, cx| {
             loop {
@@ -1123,16 +1115,13 @@ impl AppWindow {
         }
     }
 
-    fn load_initial_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<(String, Vec<String>)> {
-        let name = mods::shared("layout").and_then(|v| v.as_str().map(str::to_owned)).filter(|n| layout_path(n).exists());
-        // A layout whose mods are gone starts on Herdr's instead of a wall of errors.
-        let gone = name.as_deref().map(missing_mods).unwrap_or_default();
-        self.load_layout(if gone.is_empty() { name.as_deref().unwrap_or("main") } else { "main" });
+    fn load_initial_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = mods::shared("layout").and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_else(|| DEFAULT_LAYOUT.into());
+        self.load_layout(&name);
         // Prepare the look without mounting mods. The first sync uses these
         // options and the saved clicks on the selected layout.
         self.read_config(cx);
         self.apply_look(window, cx);
-        name.filter(|_| !gone.is_empty()).map(|name| (name, gone))
     }
 
     fn reset_divider_interaction(&mut self) {
@@ -1142,43 +1131,45 @@ impl AppWindow {
         self.divider_hover_epoch += 1;
     }
 
-    /// Makes `name` the shown layout (its file, or its default if missing or
-    /// broken), with the person's clicks on it.
+    /// Makes `name` the shown layout (its file), with the person's clicks on
+    /// it. A missing or broken file shows only why, and is never written to
+    /// (nor its clicks) until it's fixed.
     fn load_layout(&mut self, name: &str) {
         self.reset_divider_interaction();
         self.layout_name = name.to_owned();
         self.failed_link_enrollments.clear();
         self.written_layout.clear();
-        let mut from_file = false;
-        // A file that's there but broken or unreadable is shown as shipped for
-        // now and never written to (nor its clicks) until it's fixed.
-        self.layout_file_ok = true;
-        let mut chrome = match std::fs::read_to_string(layout_path(name)) {
+        self.layout_file_ok = false;
+        let loaded = match std::fs::read_to_string(layout_path(name)) {
             Ok(text) => match serde_json::from_str::<Node>(&text) {
                 Ok(n) => {
                     self.written_layout = text;
-                    from_file = true;
                     self.report_skipped_layout_options(&n);
-                    n
+                    Ok(n)
                 }
                 Err(e) => {
                     self.report_layout(&e.to_string());
-                    self.layout_file_ok = false;
-                    default_layout(name)
+                    Err(format!("layout {name} failed to load: {e}"))
                 }
             },
-            Err(e) => {
-                self.layout_file_ok = e.kind() == std::io::ErrorKind::NotFound;
-                default_layout(name)
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(format!("layout not found: {name}")),
+            Err(e) => Err(format!("layout {name} failed to load: {e}")),
+        };
+        let mut chrome = match loaded {
+            Ok(mut n) => {
+                self.layout_file_ok = true;
+                self.layout_problem = None;
+                self.keep_ids(&mut n);
+                n
+            }
+            Err(problem) => {
+                tracing::warn!("{problem}");
+                self.layout_problem = Some(problem);
+                Node::container("root", Axis::Row, vec![])
             }
         };
-        if from_file {
-            self.keep_ids(&mut chrome);
-        } else {
-            fill_ids(&mut chrome, &mut self.model);
-        }
         self.file_chrome = chrome.clone();
-        let mut state = read_state(name);
+        let mut state = if self.layout_file_ok { read_state(name) } else { layout_sync::State::default() };
         if self.layout_file_ok {
             // Clicks on fields the file changed since (an edit while the app
             // was closed or another layout showed, an update) give way.
@@ -1263,10 +1254,11 @@ impl AppWindow {
                 self.written_layout = text;
                 let was_broken = !self.layout_file_ok;
                 self.layout_file_ok = true;
+                self.layout_problem = None;
                 self.keep_ids(&mut n);
                 // What the file now sets on purpose wins over a click on it.
                 // Coming back from a broken file, the clicks are the saved ones
-                // (what showed meanwhile was only the shipped stand-in).
+                // (meanwhile only the problem showed).
                 let state = if was_broken {
                     let mut s = read_state(&self.layout_name);
                     s.forget_since_saved(&n);
@@ -1290,6 +1282,9 @@ impl AppWindow {
             Err(e) => {
                 self.written_layout = text;
                 self.layout_file_ok = false;
+                if self.layout_problem.is_some() {
+                    self.layout_problem = Some(format!("layout {} failed to load: {e}", self.layout_name));
+                }
                 self.report_layout(&e.to_string());
             }
         }
@@ -3994,6 +3989,7 @@ impl AppWindow {
                     }
                     self.written_layout = text;
                     self.layout_file_ok = true;
+                    self.layout_problem = None;
                     self.reset_divider_interaction();
                     self.report_skipped_layout_options(&n);
                     self.file_chrome = n.clone();
@@ -4118,7 +4114,6 @@ impl AppWindow {
                 }
                 return;
             }
-            "app.reset" => self.reset(window, cx),
             "app.theme" => {
                 let name = Self::arg(a, "name").unwrap_or_default().to_owned();
                 if !settings::theme_exists(&name) {
@@ -4534,30 +4529,6 @@ impl AppWindow {
         }
     }
 
-    /// The escape hatch: set the files aside and go back to the default screen.
-    fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let layout = format!("layouts/{}.json", self.layout_name);
-        for name in [layout.as_str(), "keys.json"] {
-            if file(name).exists() {
-                let _ = std::fs::rename(file(name), aside(&file(name), "reset"));
-            }
-        }
-        let _ = std::fs::remove_file(state_path(&self.layout_name));
-        tracing::warn!("escape hatch: {layout} and keys.json set aside as *.reset-<time>");
-        self.watched.keys = None;
-        install_layouts();
-        self.drop_layout_copies(window, cx);
-        self.load_layout("main");
-        self.apply_look(window, cx);
-        self.focused_pane = None;
-        self.agent_focused = None;
-        let ids: Vec<String> = self.overlays.iter().map(|o| o.id.clone()).collect();
-        for id in ids {
-            self.close_overlay(&id, window, cx);
-        }
-        self.show_layout_notes(window, cx);
-        self.reload_config(window, cx);
-    }
 
     fn handle(&mut self, req: Request, window: &mut Window, cx: &mut Context<Self>) {
         match req {
@@ -6188,7 +6159,10 @@ impl Render for AppWindow {
         let mut rendered_dividers = HashSet::new();
         let background = c("background");
         let scope = corners::Scope::root(self.chrome.window_blur, background);
-        let tree = self.render_node(self.shown_chrome(), &focused, None, scope, &mut rendered_dividers, cx);
+        let tree = match &self.layout_problem {
+            Some(problem) => div().size_full().flex().items_center().justify_center().child(problem.clone()).into_any_element(),
+            None => self.render_node(self.shown_chrome(), &focused, None, scope, &mut rendered_dividers, cx),
+        };
         let tree = self.window_frame(tree, window, cx);
         let overlays = self.render_overlays(window.viewport_size(), &mut rendered_dividers, cx);
         // GPUI drops a removed handle without sending its hover-leave callback.
@@ -6840,7 +6814,7 @@ mod tests {
 
     #[test]
     fn terminal_menu_is_a_root_layout_choice_that_roundtrips() {
-        let mut root = super::default_layout("main");
+        let mut root = super::default_layout("erik-conversations");
         assert_eq!(root.terminal_menu, None);
         assert!(serde_json::to_value(&root).unwrap().get("terminal_menu").is_none());
         root.terminal_menu = Some("personal-menu".into());
@@ -7040,27 +7014,27 @@ mod tests {
                 "set":{"on":{"root":{"padding":6}}}}}
         });
         let (view, cx) = open_window(cx, "unused", "export default () => null;", json!({"id":"test","type":"row","children":[]}));
-        std::fs::write(super::layout_path("main"), authored.to_string()).unwrap();
-        let path = super::state_path("main");
+        std::fs::write(super::layout_path("personal"), authored.to_string()).unwrap();
+        let path = super::state_path("personal");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(crate::settings::path(), r#"{"layouts":{"main":{"compact":true}}}"#).unwrap();
+        std::fs::write(crate::settings::path(), r#"{"layouts":{"personal":{"compact":true}}}"#).unwrap();
         let mut old = authored.clone();
         old.as_object_mut().unwrap().remove("options");
         for saved in [old, authored.clone()] {
             std::fs::write(&path, json!({"file":saved,"nodes":{"sidebar":{"size":{"px":44}}}}).to_string()).unwrap();
             view.update_in(cx, |this, window, cx| {
                 let fallback: super::Node = serde_json::from_value(authored.clone()).unwrap();
-                this.layout_name = "main".into();
+                this.layout_name = "personal".into();
                 this.file_chrome = fallback.clone();
                 this.chrome = fallback;
                 this.option_projection = None;
                 this.written_state.clear();
                 this.watched.settings = None;
-                crate::mods::set_shared("layout".into(), json!("main"));
-                assert!(this.load_initial_layout(window, cx).is_none());
+                crate::mods::set_shared("layout".into(), json!("personal"));
+                this.load_initial_layout(window, cx);
                 assert_eq!(this.shown_chrome().find("sidebar").unwrap().size, Some(super::Span::Px { px: 44.0 }));
                 assert!(this.shown_chrome().padding.is_some());
-                assert!(super::read_state("main").nodes.contains_key("sidebar"));
+                assert!(super::read_state("personal").nodes.contains_key("sidebar"));
             });
         }
     }
@@ -7379,7 +7353,7 @@ export default class Probe extends View {
             (tree, clicks)
         };
 
-        for name in ["test", "main"] {
+        for name in ["test", "terminals"] {
             for gap in ["off", "4", "6"] {
                 for meter in [false, true] {
                     for command in ["unchanged", "background", "hide-detail"] {
@@ -7442,10 +7416,10 @@ export default class Probe extends View {
             assert_eq!(serde_json::to_value(this.shown_chrome()).unwrap()["children"][0]["content"]["pane"]["gap"], 6.0);
         });
 
-        seed(cx, "main", true, "6", true);
-        view.update_in(cx, |this, window, cx| this.run("layout.reset", json!({"name":"main"}), window, cx));
-        assert_eq!(std::fs::read_to_string(super::layout_path("main")).unwrap(), include_str!("../defaults/layouts/main.json"));
-        assert!(!super::state_path("main").exists());
+        seed(cx, "terminals", true, "6", true);
+        view.update_in(cx, |this, window, cx| this.run("layout.reset", json!({"name":"terminals"}), window, cx));
+        assert_eq!(std::fs::read_to_string(super::layout_path("terminals")).unwrap(), include_str!("../defaults/layouts/terminals.json"));
+        assert!(!super::state_path("terminals").exists());
     }
 
     #[test]
@@ -7640,11 +7614,11 @@ export default class TestSettings extends Settings {
         cx.update(|window, cx| view.update(cx, |this, cx| this.check_layout_file(window, cx)));
         assert!(!settings_order(cx));
 
-        let shipped = super::layout_path("main");
+        let shipped = super::layout_path("terminals");
         let shipped_text = source.replace(r#""default":false,"set""#, r#""default":true,"set""#);
         std::fs::write(&shipped, &shipped_text).unwrap();
         cx.update(|window, cx| view.update(cx, |this, cx| {
-            this.switch_layout(Some("main"), window, cx);
+            this.switch_layout(Some("terminals"), window, cx);
             assert_eq!(serde_json::to_value(this.shown_chrome()).unwrap()["padding"], 6.0);
         }));
         round_trip(cx);
@@ -10025,12 +9999,48 @@ export default class Probe extends View { render() { return div().child("probe")
 
     #[test]
     fn toast_is_a_root_layout_choice_that_roundtrips() {
-        let mut root = super::default_layout("main");
+        let mut root = super::default_layout("erik-conversations");
         assert_eq!(root.toast, None);
         assert!(serde_json::to_value(&root).unwrap().get("toast").is_none());
         root.toast = Some("system-toast".into());
         let restored: super::Node = serde_json::from_value(serde_json::to_value(&root).unwrap()).unwrap();
         assert_eq!(restored.toast.as_deref(), Some("system-toast"));
+    }
+
+    #[test]
+    fn a_missing_or_broken_layout_shows_only_its_problem() {
+        in_own_process("missing_layout_problem");
+    }
+
+    #[gpui::test]
+    fn missing_layout_problem(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("missing_layout_problem") {
+            return;
+        }
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"root","type":"row","children":[]}));
+        std::fs::write(super::layout_path("broken"), "{").unwrap();
+        view.update_in(cx, |this, window, cx| {
+            this.load_layout("gone");
+            this.sync(window, cx);
+            assert_eq!(this.layout_problem.as_deref(), Some("layout not found: gone"));
+            assert_eq!(this.layout_name, "gone");
+            assert!(this.chrome.children().is_empty());
+            this.save();
+            assert!(!super::layout_path("gone").exists() && !super::state_path("gone").exists());
+            this.load_layout("broken");
+            assert!(this.layout_problem.as_deref().unwrap().starts_with("layout broken failed to load:"));
+            this.load_layout("test");
+            assert_eq!(this.layout_problem, None);
+        });
+        cx.run_until_parked();
+        std::fs::write(super::layout_path("broken"), r#"{"id":"fixed","type":"row","children":[]}"#).unwrap();
+        view.update_in(cx, |this, window, cx| {
+            this.load_layout("broken");
+            assert_eq!(this.layout_problem, None);
+            assert_eq!(this.chrome.id, "fixed");
+            this.sync(window, cx);
+        });
     }
 
     #[test]
@@ -10190,9 +10200,6 @@ export default class Probe extends View { render() { return div().child("probe")
         let conversations = super::default_layout("erik-conversations");
         assert!(conversations.find("rail").is_some() && conversations.find("sidebar").is_some());
         assert!(matches!(conversations.find("main").and_then(|n| n.content()), Some(super::Content::Context { .. })));
-        let main = super::default_layout("main");
-        assert!(main.find("main").is_some() && main.find("sidebar").is_some());
-        assert!(main.walk().iter().any(|n| matches!(n.content(), Some(super::Content::Context { .. }))));
         let terminals = super::default_layout("terminals");
         assert!(terminals.find("tabs").is_some());
         assert!(matches!(terminals.find("main").and_then(|n| n.content()), Some(super::Content::Context { .. })));
