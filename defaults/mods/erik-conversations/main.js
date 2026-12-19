@@ -6,13 +6,15 @@ import { ChatMenu, openChatMenu, chatTarget, editDialogSize, nameDialogSize } fr
 import { ChatTreePanel, openTreeControl } from "./tree-panel.js";
 import { ChatMcpPanel, openChatMcp } from "./chat-mcp.js";
 import { isUnread, openUnreadChat, reconcileUnread } from "./unread.js";
-import { ChatLauncher, reconcileChatLaunches, hasLaunchProfileAdapter, captureChatLaunchContext, chatLaunchFolderArgs, chatLaunchFocus, openNewChat, newChatEntry, currentNewChat } from "./chat-launcher.js";
+import { ChatLauncher, registerChatLaunchObserver, reconcileChatLaunches, hasLaunchProfileAdapter, captureChatLaunchContext, chatLaunchFolderArgs, chatLaunchFocus, openNewChat, newChatEntry, currentNewChat } from "./chat-launcher.js";
 import { reconcileChatTitles, chatDisplayTitle } from "./chat-titles.js";
 import { ChatSettingsEditor } from "./chat-settings.js";
 import { initializeNativeChatLauncher } from "./native-chat-launch.js";
 import { uiWindow, uiButton, uiSection, uiFooter } from "./ui.js";
+import { chatTabs, isEmptyPlaceholder, closeEmptyPlaceholders } from "./empty-workspace.js";
 
 const workspaceMod = { mod: "erik-conversations" };
+registerChatLaunchObserver(closeEmptyPlaceholders);
 const colors = () => /** @type {Record<string, `#${string}`>} */ (theme());
 const priority = states => ["blocked", "error", "done", "working", "idle"].find(s => states.includes(s));
 const seenKey = (tab, child) => `erik-conversations.seen.${JSON.stringify([tab, child.address])}`;
@@ -354,6 +356,7 @@ export default class Conversations extends View {
     initializeNativeChatLauncher();
     this.expanded = new Set();
     const p = props();
+    if (p?.emptyWorkspace) { this.emptyWorkspace = true; return; }
     if (p?.newChat) {
       const entry = newChatEntry(p.newChat, p.overlay);
       // A window left from an earlier run has no captured context: close it.
@@ -405,7 +408,7 @@ export default class Conversations extends View {
     const space = spaces().find(s => s.active);
     if (command === "new-chat" && space) return this.newChat(space, cx);
     if (command === "advanced") return currentNewChat()?.openAdvanced(cx);
-    const tab = space?.tabs.find(t => t.active);
+    const tab = space?.tabs.find(t => t.active && !isEmptyPlaceholder(t));
     if (!tab) return;
     if (command === "chat-menu") return openChatMenu(workspaceMod.mod, space, tab, "pointer");
     if (command === "mcp") return openChatMcp(workspaceMod.mod, chatTarget(space, tab));
@@ -544,7 +547,7 @@ export default class Conversations extends View {
     const section = (id, title) => v_flex().id(id).flex_1().min_h(0).gap(8).overflow_y_scrollbar()
       .child(div().text_size(12).font_semibold().text_color(t.muted).child(title));
     const work = section("workspaces", "WORKSPACES")
-      .children(all.filter(s => !workspaceHidden(s)).map(s => this.source(tile(`space-${s.id}`, s.name, attention(s, s.tabs, connections.get(s.machine), report),
+      .children(all.filter(s => !workspaceHidden(s)).map(s => this.source(tile(`space-${s.id}`, s.name, attention(s, chatTabs(s), connections.get(s.machine), report),
         s.active, () => run("space.select", { id: s.id })), "space", s.id, e => ({ kind: "space", id: s.id, zone: zone(e, false) }))
         .tooltip(`${s.name}  ${s.machine ?? "Local"}  ${workspaceRoot(s) || "No assigned root"}`)
         .on_mouse_down("right", (e, cx) => {
@@ -555,7 +558,7 @@ export default class Conversations extends View {
       .when(all.some(workspaceHidden), el => el.child(button("hidden-spaces",
         `Hidden workspaces (${all.filter(workspaceHidden).length})`, () => openWorkspacePanel(workspaceMod.mod, "hidden"))
         .tooltip("Hidden on this desktop. Sessions keep running.")
-        .children(all.filter(workspaceHidden).map(s => attention(s, s.tabs, connections.get(s.machine), report)))));
+        .children(all.filter(workspaceHidden).map(s => attention(s, chatTabs(s), connections.get(s.machine), report)))));
     column.child(work.on_window_mouse_up("left", (_e, cx) => this.release(cx, all, null)).on_mouse_move(this.backdrop()));
     if (!space) return column;
     const agents = section("agents", "AGENTS").border_t(1).border_color(t.border).pt(12);
@@ -652,6 +655,11 @@ export default class Conversations extends View {
   }
 
   render(cx) {
+    if (this.emptyWorkspace) {
+      const t = colors();
+      return v_flex().size_full().items_center().justify_center().bg(t.background).text_size(13)
+        .text_color(t.muted).child("No chats in this workspace");
+    }
     if (this.chatLauncher) {
       reconcileChatLaunches(cx);
       this.chatLauncher.reconcile();
@@ -711,7 +719,7 @@ export default class Conversations extends View {
           openWorkspacePanel(workspaceMod.mod, "paths", space, space.tabs.find(t => t.active)?.id))))
         .when(Boolean(space && workspaceHidden(space)), el => el.child(button("show-workspace", "Show workspace",
           () => setWorkspaceHidden(space, false))))
-        .children((space?.tabs ?? []).filter(tab => tab.active).map(tab =>
+        .children((space ? chatTabs(space) : []).filter(tab => tab.active).map(tab =>
           button(`move-${tab.id}`, "Edit chat", () => dialog(space, { tab: tab.id }))))
         .child(button("documents", "Documents", () => run("layout.toggle", { id: "documents" })))
         .child(button("settings", "Settings", () => run("app.settings")));
@@ -786,6 +794,6 @@ export default class Conversations extends View {
       list.child(wrapper);
       if (g.folded) list.child(div().mx(9).h(3).flex_none().rounded(2).bg(edge).opacity(0.5));
     }
-    return list.children(space.tabs.filter(tab => !grouped.has(tab.id)).map(row));
+    return list.children(chatTabs(space).filter(tab => !grouped.has(tab.id)).map(row));
   }
 }

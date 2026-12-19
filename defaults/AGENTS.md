@@ -306,8 +306,9 @@ Close, Stop and Force stop act on the chat and its subagents (every live
 descendant through core parent links, wherever their panes are). Each asks
 once in a small dialog; Esc cancels, Enter confirms. Stop interrupts each
 member; Force stop ends them, so the chat may close. Close ends the subagents,
-then closes the tab; closing a workspace's last chat opens a fresh tab first
-so the workspace stays. A chat that is gone or on an offline machine is left
+then closes the tab; closing a workspace's last chat leaves the workspace
+empty (a hidden placeholder tab keeps it, with no terminal). New workspaces
+start empty too. A chat that is gone or on an offline machine is left
 alone with one short line; other offline machines never block it.
 The sidebar also takes mod commands, which act on the selected chat and can be
 bound to keys: `erik-conversations.new-chat`, `.advanced`, `.chat-menu`,

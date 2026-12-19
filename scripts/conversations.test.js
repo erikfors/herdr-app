@@ -166,7 +166,7 @@ test("Close asks once, then ends the chat's subagents and closes its tab", async
   assert.ok(panel.closed);
 });
 
-test("closing a workspace's last chat keeps the workspace open", async () => {
+test("closing a workspace's last chat leaves it empty, without starting another chat", async () => {
   // Like the app, tab.new only adds the tab a moment later.
   const f = chatControlFixture({ tabs: [{ id: "target", active: true }], run: (space, calls, name, args) => {
     calls.push([name, args, space.tabs.length]);
@@ -176,9 +176,34 @@ test("closing a workspace's last chat keeps the workspace open", async () => {
   const panel = f.dialog("close");
   await panel.click("tree-execute"); await panel.idle();
   for (let i = 0; i < 5; i++) await panel.settle();
-  assert.deepEqual(f.calls.slice(-2), [["tab.new", { space: "s", focus: false }, 1],
+  assert.deepEqual(f.calls.slice(-2), [["tab.new", { space: "s", mod: "erik-conversations", props: { emptyWorkspace: true }, focus: false }, 1],
     ["tab.close", { id: "target", confirmed: true }, 2]]);
   assert.ok(panel.closed);
+});
+
+test("an empty workspace shows no chats, and its placeholder is never a chat target", async () => {
+  const calls = [], queue = ["close-chat", "chat-menu"];
+  const space = { id: "s", machine: null, active: true, tabs: [{ id: "empty", name: "1", active: true }] };
+  const host = { panes: () => [{ pane: "p", tab: "empty", terminal: null, mod: "erik-conversations", title: "erik-conversations" }],
+    nextCommand: () => queue.length ? Promise.resolve(queue.shift()) : new Promise(() => {}) };
+  const ui = mount(null, [space], calls, new Map(), host);
+  await ui.settle(); await ui.settle(); await ui.settle();
+  assert.ok(!ui.has("chat-empty"));
+  assert.deepEqual(calls, []);
+  const rail = mount({ part: "rail" }, [space], calls, new Map(), host);
+  assert.ok(!rail.text.some(text => /unknown/i.test(text)));
+  space.tabs.push({ id: "real", name: "Real chat" });
+  assert.ok(mount(null, [space], calls, new Map(), host).has("chat-real"));
+});
+
+test("an empty workspace's placeholder tab shows an empty state and leaves chat commands to the list", async () => {
+  const calls = [], queue = ["new-chat"];
+  const space = { id: "s", machine: null, active: true, tabs: [{ id: "empty", name: "1", active: true }] };
+  const ui = mount({ emptyWorkspace: true }, [space], calls, new Map(),
+    { nextCommand: () => queue.length ? Promise.resolve(queue.shift()) : new Promise(() => {}) });
+  await ui.settle(); await ui.settle();
+  assert.deepEqual(ui.text, ["No chats in this workspace"]);
+  assert.deepEqual(queue, ["new-chat"]);
 });
 
 test("Stop interrupts the chat and every subagent; Force stop ends them", async () => {
@@ -2732,7 +2757,7 @@ test("offline and stale workspace menus never rename, edit or remove the wrong t
   assert.deepEqual(calls, []);
 });
 
-test("a folderless workspace binds its unassigned root after reload without another launch", async () => {
+test("a new folderless workspace starts empty and binds its unassigned root after reload without another launch", async () => {
   const calls = [], store = new Map(), spaces = [];
   mount({ part: "rail" }, spaces, calls, store).click("add-space");
   const form = mount(calls.pop().props, spaces, calls, store);
@@ -2747,13 +2772,23 @@ test("a folderless workspace binds its unassigned root after reload without anot
   const space = { id: "new", name: "Notes", machine: null, active: true,
     tabs: [{ id: "initial", name: launch.tab, named: true, active: true }] };
   spaces.push(space);
-  mount({ part: "rail" }, spaces, calls, store);
-  mount({ part: "rail" }, spaces, calls, store);
+  const placeholders = [];
+  const host = { panes: () => placeholders };
+  mount({ part: "rail" }, spaces, calls, store, host);
+  mount({ part: "rail" }, spaces, calls, store, host);
   assert.equal(store.get(workspaceKey(space)).root, null);
-  assert.deepEqual(calls.at(-1), ["tab.rename", { id: "initial", name: "" }]);
+  assert.deepEqual(calls.filter(c => c[0] === "tab.new"),
+    [["tab.new", { space: "new", mod: "erik-conversations", props: { emptyWorkspace: true }, focus: false }]],
+    "a new workspace starts empty");
+  space.tabs.push({ id: "empty", name: "2", named: false });
+  placeholders.push({ pane: "e", tab: "empty", terminal: null, mod: "erik-conversations", title: "erik-conversations" });
+  mount({ part: "rail" }, spaces, calls, store, host);
+  assert.deepEqual(calls.at(-1), ["tab.close", { id: "initial", confirmed: true }]);
+  space.tabs.shift();
   assert.equal(calls.filter(c => c[0] === "space.new").length, 1);
   assert.equal(store.get("erik-conversations.workspace-launches").length, 0);
-  const chats = mount(null, spaces, calls, store);
+  const chats = mount(null, spaces, calls, store, host);
+  assert.ok(!chats.has("chat-empty"));
   chats.click("new-chat"); await chats.settle(); chats.click("shell");
   assert.equal(calls.at(-1)[0], "tab.new");
   assert.equal(calls.at(-1)[1].space, "new");
@@ -2971,7 +3006,7 @@ function titleProfileFixture() {
 
 async function titleFixture(options = {}) {
   const calls = [], store = options.store ?? new Map();
-  const space = { id: "s", machine: null, active: true, tabs: [] };
+  const space = { id: "s", machine: null, active: true, tabs: options.tabs ?? [] };
   const all = [space];
   const pane = { pane: "p", tab: "new", terminal: "t", title: "Copilot", program: { key: "copilot" } };
   const terminal = { address: "t", state: "live", pid: 41, argv: ["copilot"], title: "Copilot", program: { key: "copilot" } };
@@ -2998,6 +3033,13 @@ async function titleFixture(options = {}) {
   return { ui, open, space, all, tab, pane, terminal, agent, calls, store, host,
     title(value) { pane.title = terminal.title = agent.title = value; } };
 }
+
+test("starting a chat in an empty workspace removes its placeholder", async () => {
+  const placeholder = { pane: "e", tab: "empty", terminal: null, mod: "erik-conversations", title: "erik-conversations" };
+  const f = await titleFixture({ tabs: [{ id: "empty", name: "1", named: false, index: 1, panes: 1, active: true }],
+    host: { panes: () => [placeholder] } });
+  assert.deepEqual(f.calls.filter(([cmd]) => cmd === "tab.close"), [["tab.close", { id: "empty", confirmed: true }]]);
+});
 
 test("runtime title: generic, correlation and inconsistent observations retain fallback", async () => {
   const f = await titleFixture();
@@ -3376,7 +3418,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   };
   const moduleExports = overrides.moduleExports ?? {};
   if (mod === "erik-conversations" && !overrides.moduleExports) {
-    for (const file of ["ui.js", "profile-helpers.js", "workspace-actions.js", "chat-settings.js", "chat-launcher.js", "chat-titles.js",
+    for (const file of ["ui.js", "empty-workspace.js", "profile-helpers.js", "workspace-actions.js", "chat-settings.js", "chat-launcher.js", "chat-titles.js",
       "unread.js", "tree-controls.js", "tree-panel.js", "chat-mcp.js", "chat-menu.js",
       ...(overrides.nativeProfiles ? ["native-chat-launch.js"] : [])]) {
       const module = read(`mods/erik-conversations/${file}`);
