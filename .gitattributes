@@ -1,0 +1,3 @@
+# Script tests and embedded mods parse these files expecting LF line endings.
+*.js text eol=lf
+*.ts text eol=lf

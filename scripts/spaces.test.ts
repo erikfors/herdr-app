@@ -55,7 +55,7 @@ test("git grouping reads refs for normal, detached, unborn and bare worktrees", 
   // Git answers with real paths, and the temp folder is behind a link on macOS (/var -> /private/var).
   const root = realpathSync(mkdtempSync(join(tmpdir(), "herdr-spaces-")));
   const git = (cwd: string, ...args: string[]) => {
-    const result = Bun.spawnSync(["git", ...args], { cwd, env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com" } });
+    const result = Bun.spawnSync(["git", "-c", "safe.bareRepository=all", ...args], { cwd, env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com" } });
     if (result.exitCode) throw new Error(result.stderr.toString());
     return result.stdout.toString().trim();
   };
@@ -63,6 +63,8 @@ test("git grouping reads refs for normal, detached, unborn and bare worktrees", 
     const result = Bun.spawnSync(["git", ...args], { cwd });
     return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
   };
+  // git prints absolute paths with forward slashes, also on Windows.
+  const gitPath = (path: string) => path.replaceAll("\\", "/");
   const h = harness([], new Map(), [], execGit);
   Object.assign(h.view, { git: {}, checked: {}, unsure: new Set() });
   h.view.watch = () => {};
@@ -87,7 +89,7 @@ test("git grouping reads refs for normal, detached, unborn and bare worktrees", 
     expect(await check(repo)).toMatchObject({ name: "repo", branch: "main", ahead: 1, behind: 1, linked: false });
     const tree = join(root, "tree");
     git(repo, "worktree", "add", "-b", "topic", tree);
-    expect(await check(tree)).toMatchObject({ branch: "topic", ahead: 0, behind: 0, linked: true, repo: JSON.stringify([null, join(repo, ".git")]) });
+    expect(await check(tree)).toMatchObject({ branch: "topic", ahead: 0, behind: 0, linked: true, repo: JSON.stringify([null, gitPath(join(repo, ".git"))]) });
     git(tree, "checkout", "--detach");
     expect(await check(tree)).toMatchObject({ branch: "(detached)", ahead: 0, behind: 0 });
     expect(await check(root)).toBeNull();
@@ -96,12 +98,12 @@ test("git grouping reads refs for normal, detached, unborn and bare worktrees", 
     git(root, "clone", "--bare", repo, bare);
     expect(await check(bare)).toBeNull();
     git(bare, "worktree", "add", "-b", "bare-topic", bareTree);
-    expect(await check(bareTree)).toMatchObject({ name: "bare", branch: "bare-topic", linked: true, repo: JSON.stringify([null, bare]) });
+    expect(await check(bareTree)).toMatchObject({ name: "bare", branch: "bare-topic", linked: true, repo: JSON.stringify([null, gitPath(bare)]) });
     // A bare repo hidden beside its worktrees (<project>/.bare) is named after its project.
     const project = join(root, "project"), hidden = join(project, ".bare"), projectTree = join(project, "topic");
     git(root, "clone", "--bare", repo, hidden);
     git(hidden, "worktree", "add", "-b", "project-topic", projectTree);
-    expect(await check(projectTree)).toMatchObject({ name: "project", branch: "project-topic", linked: true, repo: JSON.stringify([null, hidden]) });
+    expect(await check(projectTree)).toMatchObject({ name: "project", branch: "project-topic", linked: true, repo: JSON.stringify([null, gitPath(hidden)]) });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
