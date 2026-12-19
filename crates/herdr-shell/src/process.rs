@@ -400,6 +400,11 @@ mod tests {
     }
 
     #[cfg(windows)]
+    fn system_root() -> String {
+        std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())
+    }
+
+    #[cfg(windows)]
     #[test]
     fn windows_timeout_terminates_the_job() {
         let started = Instant::now();
@@ -408,7 +413,8 @@ mod tests {
             &[
                 "/D".into(),
                 "/C".into(),
-                "ping.exe -n 20 127.0.0.1 >NUL".into(),
+                // No environment reaches the child, so no PATH: name ping in full.
+                format!(r"{}\System32\ping.exe -n 20 127.0.0.1 >NUL", system_root()),
             ],
             Limits::for_test(Duration::from_millis(100), 1024),
             Cancellation::new(),
@@ -430,7 +436,8 @@ mod tests {
             &[
                 "/D".into(),
                 "/C".into(),
-                "ping.exe -n 20 127.0.0.1 >NUL".into(),
+                // No environment reaches the child, so no PATH: name ping in full.
+                format!(r"{}\System32\ping.exe -n 20 127.0.0.1 >NUL", system_root()),
             ],
             Limits::for_test(Duration::from_secs(2), 1024),
             cancellation,
