@@ -2748,6 +2748,22 @@ test("a workspace keeps one Terminal: it adopts a plain shell tab and closes idl
     [JSON.stringify(["tab.close", { id: "extra", confirmed: true }])], "only the idle duplicate closes");
 });
 
+test("a spare Terminal is closed and a placeholder renamed once, however often the list redraws before Herdr catches up", async () => {
+  const calls = [], store = new Map();
+  const space = { id: "d", machine: null, active: true, tabs: [{ id: "extra", name: "Terminal", named: true },
+    { id: "bound", name: "Terminal", named: true }, { id: "chat", name: "Chat pending one", named: true }] };
+  store.set(`erik-conversations.workspace-terminal.${JSON.stringify([null, "d"])}`, { tab: "bound" });
+  store.set(`erik-conversations.chat-name.v1.${JSON.stringify([null, "d", "chat"])}`,
+    { schemaVersion: 1, token: "Chat pending one", title: "Some nice to haves" });
+  const shell = tab => ({ pane: `p-${tab}`, tab, terminal: `t-${tab}`, program: { key: "shell" } });
+  const ui = mount(null, [space], calls, store, { workspaceTerminals: true, launchProfiles: profileFixture(),
+    panes: () => [shell("extra"), shell("bound"), { pane: "w", tab: "chat", terminal: "w", program: { key: "copilot" } }] });
+  await ui.settle();
+  await ui.settle();
+  assert.deepEqual(calls.filter(c => c[0] === "tab.close"), [["tab.close", { id: "extra", confirmed: true }]]);
+  assert.deepEqual(calls.filter(c => c[0] === "tab.rename"), [["tab.rename", { id: "chat", name: "Some nice to haves" }]]);
+});
+
 test("a native workspace's first tab waits for its shell before a Terminal is opened beside it", () => {
   const calls = [], store = new Map();
   const space = { id: "n", machine: null, active: true, tabs: [{ id: "first", named: false, name: "1" }] };
