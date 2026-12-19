@@ -223,8 +223,9 @@ function listRight(node, mod) {
   return null;
 }
 
-// The box sizes to its content; this is its usual height, for centring.
-const launcherHeight = 360;
+// Windows size to their content; these are their usual heights, for centring.
+const launcherHeight = 360, advancedHeight = 600;
+const centredY = (viewport, height, zoom) => Math.round(Math.max(16 * zoom, (viewport.height - height * zoom) / 2));
 
 export function newChatPlacement(mod) {
   const zoom = settings()?.zoom ?? 1;
@@ -235,7 +236,7 @@ export function newChatPlacement(mod) {
   if (free < width + 32 * zoom) return { width: launcherWidth };
   return { width: launcherWidth, at: {
     x: Math.round(left + Math.max(24 * zoom, (free - width) * 0.4)),
-    y: Math.round(Math.max(16 * zoom, (viewport.height - launcherHeight * zoom) / 2)),
+    y: centredY(viewport, launcherHeight, zoom),
   } };
 }
 
@@ -252,20 +253,19 @@ export function openNewChat(mod, space) {
   }
   const id = `new-chat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   const placement = newChatPlacement(mod);
-  launchers.set(id, { captured: captureChatLaunchContext(space), overlay: null, placement });
+  launchers.set(id, { captured: captureChatLaunchContext(space), overlay: null, placement, mod });
   openLauncher = id;
   return openOverlay({ mod, kind: "window", frame: "none", ...placement, props: { newChat: id } });
 }
 
 // Advanced settings goes right of the New chat box, else left of it, else over it;
 // never over the chat list. Like the box, it centres on its usual height.
-const advancedHeight = 600;
-function advancedPlacement(placement) {
+function advancedPlacement(placement, mod) {
   const viewport = globalThis.window?.viewport_size?.();
-  const list = listRight(layout(), "erik-conversations");
+  const list = listRight(layout(), mod);
   if (!placement?.at || !viewport || list == null) return {};
   const zoom = settings()?.zoom ?? 1, gap = 12 * zoom, width = advancedWidth * zoom;
-  const y = Math.round(Math.max(16 * zoom, (viewport.height - advancedHeight * zoom) / 2));
+  const y = centredY(viewport, advancedHeight, zoom);
   const right = placement.at.x + launcherWidth * zoom + gap;
   if (right + width <= viewport.width) return { at: { x: Math.round(right), y } };
   const left = placement.at.x - gap - width;
@@ -312,6 +312,7 @@ export class ChatLauncher {
     this.overlay = overlay;
     entry.launcher = this;
     this.placement = entry.placement ?? {};
+    this.mod = entry.mod;
     this.adapter = profileAdapter;
     this.nativeDispatch = dispatchNativeProfiles;
     this.advancedSettingsOpener = advancedSettingsOpener;
@@ -386,7 +387,7 @@ export class ChatLauncher {
           // Only the result crosses views; this task retains ownership of redraws.
           const draft = await new Promise(resolve => {
             this.finishSettings = resolve;
-            openChatSettings(this.settings, captureChatLaunchContext, resolve, advancedPlacement(this.placement));
+            openChatSettings(this.settings, captureChatLaunchContext, resolve, advancedPlacement(this.placement, this.mod));
           });
           if (!draft || this.closed || this.state !== "editing") return;
           this.captured = draft.captured;

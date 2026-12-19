@@ -116,7 +116,7 @@ export class ChatSettingsEditor {
   apply(cx) {
     const draft = this.draft;
     if (this.closed || this.busy || draft.loading || draft.error || !draft.view) return;
-    if (!this.saveDefaults) {
+    if (!this.saveDefaults || !writableGroups(draft.view, this.fields).length) {
       this.entry.apply(draft);
       return this.dismiss();
     }
