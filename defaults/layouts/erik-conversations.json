@@ -6,7 +6,7 @@
     "background": "#10111e", "chrome": "#18192a", "surface": "#18192a",
     "border": "#33334b", "selected": "#1f3266", "hover": "#283a6e",
     "foreground": "#eff1fa", "muted": "#a8aec4", "accent": "#5c9bff",
-    "working": "#59e39c", "blocked": "#ffdc5a", "done": "#4aa8ff", "ansi1": "#ff818a"
+    "working": "#a8f0c6", "blocked": "#ffdc5a", "done": "#4aa8ff", "ansi1": "#ff818a"
   },
   "background": "chrome", "resizable": false, "terminal_padding": [8, 12],
   "children": [

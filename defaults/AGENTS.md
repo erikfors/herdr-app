@@ -191,7 +191,9 @@ use + Tab for a named, colored tab and Edit chat or Shift-click to rename or mov
 on the rail to reorder them within their machine. Drag a chat above or below another to reorder it
 (beside a chat in a tab joins that tab), onto a loose chat to name a new tab of both, onto a
 tab header to join it, or onto empty list space to take it out of its tab; drag tab headers to reorder
-tabs. These tabs only store chat IDs, names and folds on this screen; they never merge histories.
+tabs. The dragged item's name follows the pointer. Agents in Base follow the window's tab order. A
+folded tab shows its lead chat and counts on one line (press it to unfold).
+These tabs only store chat IDs, names and folds on this screen; they never merge histories.
 Create workspace takes a name and optional local folder; blank creates an
 unassigned root with a home-directory shell. Right-click a workspace without
 selecting it to rename, edit its path, hide or remove it. Hide is desktop-only
@@ -327,7 +329,8 @@ Hidden children use `herdr.seen` when available, otherwise the last turn
 opened here, falling back to the reported state before the first peek.
 Workspace and tab totals count chats by their most urgent report:
 yellow pulse (blocked), red (error), blue (unseen completion, not necessarily
-success), green grid and a green wash on the chat (working). Idle and chats with
+success; a chat marked unread gets the same blue wash), light green grid and a faint green
+wash on the chat (working). Idle and chats with
 no report (plain terminals) have no marker.
 The session strip sits below the native terminal; the CLI owns its prompt.
 Offline and Connecting override last reports, which are not heartbeats.

@@ -529,15 +529,13 @@ export class ChatLauncher {
       })
       .child(Input.new(this.title).h(34).px(10).rounded(6).border_1().border_color(t.border).bg(t.input ?? t.background));
     const setup = uiSection(null, h_flex().gap(16).tooltip(`Machine: ${this.context.machine ?? "this computer"}`)
-      .child(pair("Agent", agent)).child(pair("Project", this.workspaceName)));
+      .child(pair("Agent", agent)).child(pair("Project", this.workspaceName)),
+    draft && h_flex().gap(10).items_start()
+      .child(uiDropdown(draft, "chat-model", "Model", view?.model,
+        view?.model?.value ?? draft.edits.model, (value, cx) => draft.change("model", value, cx), editing))
+      .child(uiDropdown(draft, "chat-reasoning", "Reasoning", view?.reasoning,
+        view?.reasoning?.value ?? draft.edits.reasoning, (value, cx) => draft.change("reasoning", value, cx), editing)));
     card.child(setup);
-    if (draft) {
-      setup.child(h_flex().gap(10).items_start()
-        .child(uiDropdown(draft, "chat-model", "Model", view?.model,
-          view?.model?.value ?? draft.edits.model, (value, cx) => draft.change("model", value, cx), editing))
-        .child(uiDropdown(draft, "chat-reasoning", "Reasoning", view?.reasoning,
-          view?.reasoning?.value ?? draft.edits.reasoning, (value, cx) => draft.change("reasoning", value, cx), editing)));
-    }
     card.child(h_flex().items_center().justify_between().gap(10)
       .child(uiCheckbox("chat-remember-model", "Remember model", this.rememberModel, (value, cx) => {
         if (this.state !== "editing") return;
@@ -551,10 +549,16 @@ export class ChatLauncher {
           .tooltip(line.tip).child(line.text));
       }));
     const error = draft?.error ?? this.error;
-    if (error) card.child(h_flex().gap(8).items_center()
+    // A closed message stays closed until it goes away; the next one shows again.
+    if (!error) this.dismissedError = null;
+    if (error && error !== this.dismissedError) card.child(h_flex().gap(8).items_center()
       .child(div().flex_1().min_w(0).child(uiError(error)))
-      .when(Boolean(draft?.error), el => el.child(uiButton("chat-settings-retry", "Retry", cx =>
-        cx.spawn(async cx => { await this.refreshSettings(); if (!this.closed) cx.notify(); }), "link"))));
+      .when(Boolean(draft?.error), el => el.child(uiButton("chat-settings-retry", "Retry", cx => {
+        this.dismissedError = null;
+        return cx.spawn(async cx => { await this.refreshSettings(); if (!this.closed) cx.notify(); });
+      }, "link")))
+      .child(uiButton("chat-error-dismiss", "\u00d7", cx => { this.dismissedError = error; cx.notify(); }, "link")
+        .tooltip("Close this message")));
     return card.child(uiFooter(
       uiButton("chat-advanced-settings", "Advanced settings", cx => this.openAdvanced(cx), "link",
         this.state === "editing" && Boolean(draft || this.advancedSettingsOpener)),

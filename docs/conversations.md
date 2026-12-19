@@ -356,14 +356,19 @@ to reorder it within its machine; drag a chat to the top or bottom edge of
 another chat to place it there (beside a chat in a tab joins that tab), onto
 the middle of a loose chat to name a new tab holding both, onto a tab
 header to join it, or onto empty list space to take it out of its tab. Drag a tab
-header onto another to reorder tabs. Use **Menu** for native commands; Ctrl+Shift+B
+header onto another to reorder tabs. While you drag, the item's name follows the
+pointer. Agents in Base keep the window's tab order, so dragging one beside another
+moves it. A folded tab is a stack: the lead chat and its counts on one line (press
+it to unfold) with two edges peeking below. Use **Menu** for native commands; Ctrl+Shift+B
 toggles Chats. Drag the divider after opening **Documents**.
 
 The bottom strip belongs to the native terminal. The CLI positions its
-own prompt. Green grid and a green wash = working, yellow pulse = blocked,
-blue = unseen completion and red = error. Counts summarize chats, not
+own prompt. Light green grid and a faint green wash = working, yellow pulse = blocked,
+blue = unseen completion or marked unread, red = error. Counts summarize chats, not
 processes. Idle and unreported chats (plain terminals) are unmarked;
-disconnected sessions show Offline or Connecting.
+disconnected sessions show Offline or Connecting. If a New chat, Advanced settings,
+MCP servers or Stop window fails to draw, it shows the error with a Close button, and
+a setup error inside New chat closes with its ×.
 
 **Agents** opens a direct conversation in the current workspace. The
 shortcut selects the same native tab by ID even after a rename, rather than
