@@ -752,7 +752,7 @@ export default class Conversations extends View {
           .children(Array.from(presets, ([key, preset]) => choice(key, `${preset.role} / ${preset.name}`)))
           .child(choice("shell", "Terminal")));
       });
-    // The workspace's own group: its Terminal (never closed) and the agents opened here (closable).
+    // The workspace's Base tab: its terminal (never closed) and the agents opened here (closable).
     const terminal = workspaceTerminal(space), roles = new Map();
     for (const [key, preset] of shortcuts(space)) {
       const tab = directTab(space, key);
@@ -765,7 +765,7 @@ export default class Conversations extends View {
     const wrappers = [...groups];
     if (terminal || roles.size) {
       const foldKey = `erik-conversations.fold.${space.id}.terminal`;
-      wrappers.unshift({ id: "terminal", name: "Terminal", tint: 3, folded: shared(foldKey) === true, foldKey,
+      wrappers.unshift({ id: "terminal", name: "Base", tint: 3, folded: shared(foldKey) === true, foldKey,
         members: [...(terminal ? [terminal.id] : []), ...roles.keys()] });
     }
     const terminalRow = tab => button("workspace-terminal", ">_  Terminal", () => openUnreadChat(space, tab))

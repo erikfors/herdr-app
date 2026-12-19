@@ -272,7 +272,7 @@ policy; unknown policy is requested-policy-unverified, not connected/healthy.
 Plugin switches remain unsupported without isolated-launch proof.
 Additional MCP configuration augments configuration, never acts as an allowlist.
 Agents selects the workspace's direct tab by ID or launches it on first use;
-it is listed in the workspace's Terminal group, and after Close the shortcut starts a fresh one.
+it opens in the workspace's Base tab, and after Close the shortcut starts a fresh one.
 Pending launches are matched on workspace updates, including after reload.
 Draft launch proof (the original service and prepared snapshot) stays in RAM;
 raw snapshots, argv, executables and launch folders are never saved in its ledger.
@@ -308,9 +308,9 @@ descendant through core parent links, wherever their panes are). Each asks
 once in a small dialog; Esc cancels, Enter confirms. Stop interrupts each
 member; Force stop ends them, so the chat may close. Close ends the subagents,
 then closes the tab; closing or force stopping a workspace's last chat leaves
-the workspace with its Terminal tab. Every workspace keeps one Terminal tab,
-shown first in a collapsible Terminal group above its chats (with the agents
-opened there) and never counted as a chat; new workspaces start
+the workspace with its terminal. Every workspace keeps one terminal, shown first
+in a collapsible Base tab above its chats (with the agents opened there) and
+never counted as a chat; new workspaces start
 with only it. A chat that is gone or on an offline machine is left
 alone with one short line; other offline machines never block it.
 The sidebar also takes mod commands, which act on the selected chat and can be
