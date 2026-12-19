@@ -108,9 +108,7 @@ jobs:
         with:
           bun-version: 1.4.4
       - name: Test Bun scripts
-        run: |
-          bun install --frozen-lockfile
-          bun run test:scripts
+        run: bun run test:scripts
       - name: Check documentation
         run: |
           bun test scripts/docs.test.ts

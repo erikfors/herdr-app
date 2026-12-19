@@ -135,7 +135,7 @@ The menu's MCP servers… list is read-only; changes for new chats go through
 Advanced settings.
 The conditional native-input proposal is on
 [#15](https://github.com/erikfors/herdr-app/issues/15#issuecomment-7828718984);
-it has no maintainer approval yet and is separate from the shared validation freeze.
+it is not implemented and is separate from the shared validation freeze.
 
 The `settingsBinding` option on `configureChatLauncher` supplies a
 UI projection, not a second profile contract. `describe(captured, edits)` returns
@@ -361,14 +361,14 @@ the previous conversation or close its terminal.
 
 ## Updating the fork
 
-`origin` is the personal fork; `upstream` is herdrdev. On a clean sync
-branch from the fork, fetch upstream, merge `upstream/master`, update
-submodules to the recorded commits and inspect the layout registration
-and fresh-home choice in `src/window.rs`, the namespaced layout/mod,
-and Files' opt-in preview persistence. Keep the API locks and upstream
-notices intact. Never update by editing installed copies. Stock binaries
-can remove layouts no longer shipped; use separate homes. No release,
-branding or update-channel change is part of this workflow.
+`origin` is the personal fork; there is no `upstream` remote. To take a
+specific change from herdrdev, fetch it by URL and cherry-pick it on a
+branch from the fork:
+`git fetch https://github.com/herdrdev/herdr-app.git master` then
+`git cherry-pick <commit>`. Never merge upstream wholesale: this fork
+removed release, update, telemetry, macOS and Linux code. Never update by
+editing installed copies. Stock binaries can remove layouts no longer
+shipped; use separate homes.
 
 Run `just check` with Bun installed and `& $app check` on each changed
 mod folder. In the same trial home before and after rebuilding, compare
