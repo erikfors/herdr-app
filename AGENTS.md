@@ -53,6 +53,9 @@ remote Linux machines are still supported as places to run herdr-core.
 ## Building and testing
 
 `just build`, `just test` (what CI runs), `just check` (the tests).
+They need `just`, Bun 1.4.4 and Git's `sh` on PATH (some script tests skip
+without `sh`). A local failure CI doesn't show is a bug to fix or track in #38,
+not a baseline.
 `just install` builds and installs the desktop app into
 `%LOCALAPPDATA%\Programs\herdr-app` and the Start menu; quit and reopen
 Herdr to use the new build.
