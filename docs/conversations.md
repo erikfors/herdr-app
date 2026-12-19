@@ -204,21 +204,30 @@ Configured state and staged enable/disable requests are distinct from policy
 clearance and connectivity: unknown policy stays unknown, and health stays null.
 The summary counts selected intent and detected entries, flags partial unknowns,
 and discloses all detected names/statuses on hover, focus and accessibility labels.
-Plugins remain informational; known blocked/required MCP restrictions stay locked.
+Plugins and built-in MCPs are not shown in setup (no isolated per-chat switch is
+proven for plugins, and built-ins only offer an all-or-nothing disable); known
+blocked/required MCP restrictions stay locked.
 Failed or incomplete metadata never becomes an empty or healthy catalog.
-Advanced uses the source action permissions for per-chat MCP enable/disable
-requests and the help-proven builtin-disable capability. Each choice's `intent`
+Advanced shows each listed MCP as an On/Off switch using the source action
+permissions; switching back to its configured state drops that request, and
+requests for undetected, built-in or plugin entries are dropped before launch so
+they can never block Start. Each choice's `intent`
 is a detached canonical ID-only connection intent; the presentation binding
 receives it as `edits.connections`, independently of Remember model. Choice
-inheritance removes only that row's override; “Inherit runtime connections”
+inheritance removes only that row's override; **Reset**
 stages canonical null for the whole connection selection. Conflicting builtin
 requests, ambiguous identities and source-reported preset conflicts remain
 unavailable; final preparation validation still belongs to the producer.
 Unavailable selected IDs remain explicit, labeled unavailable placeholders rather
 than invented discoveries. Inherit-only row choices and the global null reset stay
 reachable through Advanced even after failed/unsupported discovery; resetting
-does not claim the catalog recovered. Model/reasoning inheritance likewise remains
-selectable with unavailable metadata. Nothing is cleared merely by opening setup.
+does not claim the catalog recovered. Model and Reasoning offer no Default or Auto:
+setup picks the project's saved or remembered model, else the agent's last-started
+model and reasoning (`erik-conversations.last-model.v1`), else the first available
+model with Medium reasoning when offered, and Start always passes that model
+explicitly so administrator-managed overrides cannot replace it. Model and
+reasoning picks reproject the loaded description without re-reading the agent.
+Nothing is cleared merely by opening setup.
 Project-default saving stays unavailable until the real #33 writer binding is connected.
 No service import, native binding, persistence operation or production activation
 is added by this projection; its current tests use only canonical fictional inputs.
@@ -341,14 +350,20 @@ collapse it. Select an indented subagent to peek at its terminal
 or focus its pane. Only live children reported by core appear here, not
 private tasks internal to a CLI. **+ Tab** creates a colored group by name.
 **Edit chat** (or Shift-click a chat) renames or moves it, including back to
-Standalone. Native space and tab order determine row order
-within each section. Use **Menu** for native commands; Ctrl+Shift+B
+no group. Native space and tab order determine row order
+within each section, and dragging changes them: drag a workspace on the rail
+to reorder it within its machine; drag a chat to the top or bottom edge of
+another chat to place it there (beside a grouped chat joins that group), onto
+the middle of a loose chat to name a new group holding both, onto a group
+header to join it, or onto empty list space to leave its group. Drag a group
+header onto another to reorder groups. Use **Menu** for native commands; Ctrl+Shift+B
 toggles Chats. Drag the divider after opening **Documents**.
 
 The bottom strip belongs to the native terminal. The CLI positions its
-own prompt. Green grid = working, yellow pulse = blocked, blue = unseen
-completion and red = error. Counts summarize chats, not processes. Idle
-is unmarked; unknown or disconnected sessions are not assumed idle.
+own prompt. Green grid and a green wash = working, yellow pulse = blocked,
+blue = unseen completion and red = error. Counts summarize chats, not
+processes. Idle and unreported chats (plain terminals) are unmarked;
+disconnected sessions show Offline or Connecting.
 
 **Agents** opens a direct conversation in the current workspace. The
 shortcut selects the same native tab by ID even after a rename, rather than

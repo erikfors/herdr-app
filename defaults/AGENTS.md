@@ -187,8 +187,11 @@ shown one's name. Fresh homes in this fork start on `erik-conversations`
 ("Conversations"). Pick a folder with + Create workspace, select spaces on the rail and
 tabs in Chats. Right-click a space to rename it. Switch to `main`
 ("Herdr") for the upstream layout and reset fallback. In Conversations,
-use + Tab for a named group and Edit chat or Shift-click to rename or move a chat. Groups only
-store tab IDs, names and folds on this screen; they never merge histories.
+use + Tab for a named group and Edit chat or Shift-click to rename or move a chat. Drag workspaces
+on the rail to reorder them within their machine. Drag a chat above or below another to reorder it
+(beside a grouped chat joins that group), onto a loose chat to name a new group of both, onto a
+group header to join it, or onto empty list space to leave its group; drag group headers to reorder
+groups. Groups only store tab IDs, names and folds on this screen; they never merge histories.
 Create workspace takes a name and optional local folder; blank creates an
 unassigned root with a home-directory shell. Right-click a workspace without
 selecting it to rename, edit its path, hide or remove it. Hide is desktop-only
@@ -211,7 +214,11 @@ rather than retargeting it. See `docs/conversations.md` in the source checkout f
 the setup contract and its separate inactive features.
 Setup is title-first with read-only agent/project context and no folder controls.
 Remember model includes its dependent reasoning only; connections remember
-independently through the profile engine. A source-only UI projection renders
+independently through the profile engine. Model and Reasoning never offer
+Default or Auto: a new chat starts on the project's saved or remembered pick,
+else the model and reasoning that agent last started with, else the first
+available model (reasoning Medium when offered). Start always passes that
+model explicitly, so administrator-managed model overrides don't replace it. A source-only UI projection renders
 supplied model/reasoning choices and connection counts/names, with names also
 available on keyboard focus. Its separate Advanced dialog edits the draft;
 Apply is temporary, Cancel discards edits, and an explicit project-default save
@@ -219,9 +226,10 @@ uses the binding's selected fields. Model fields are opt-in for that save.
 `chat-profile-view.js` projects canonical v1 descriptions without retaining runtime
 paths/argv. Its caller keeps the original description and service identity outside
 the view DTO. Connection entries/counts now follow the canonical #34 contract:
-opaque-ID requests are not policy clearance or health; plugins are informational
-and blocked/required MCP restrictions stay locked. Advanced stages per-chat MCP
-requests without changing global configuration or depending on Remember model.
+opaque-ID requests are not policy clearance or health; plugins and built-in MCPs
+are not listed in New chat or Advanced, and blocked/required MCP restrictions stay
+locked. Advanced shows each MCP as an On/Off switch staging a per-chat request
+without changing global configuration or depending on Remember model; Reset clears them.
 Unavailable selections stay visible; explicit runtime-inheritance reset remains
 available when discovery fails, without silently clearing intent.
 The native UI binding uses the real profile writer. Autopilot belongs only in
@@ -312,7 +320,8 @@ Hidden children use `herdr.seen` when available, otherwise the last turn
 opened here, falling back to the reported state before the first peek.
 Workspace and group totals count chats by their most urgent report:
 yellow pulse (blocked), red (error), blue (unseen completion, not necessarily
-success), green grid (working). Idle has no marker. Unknown means no report.
+success), green grid and a green wash on the chat (working). Idle and chats with
+no report (plain terminals) have no marker.
 The session strip sits below the native terminal; the CLI owns its prompt.
 Offline and Connecting override last reports, which are not heartbeats.
 Documents toggles a resizable, read-only Files panel beside the active tab.
