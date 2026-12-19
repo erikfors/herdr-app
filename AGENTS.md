@@ -40,6 +40,11 @@ original byte-for-byte are upgraded to the current defaults. Edited keys
 files are never replaced. Keep earlier originals in `src/keys/shipped/`
 when changing defaults.
 
+Erik's own layouts and mods (`erik-*`) live in `defaults/`: the repo is the
+source of truth. Change them there and reinstall; never edit the installed
+copies under the app home, or the next start moves them aside as
+`<name>-edited`.
+
 ## Windows only
 
 This build targets Windows. Don't add macOS or Linux code paths. WSL and

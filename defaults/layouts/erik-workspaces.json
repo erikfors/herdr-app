@@ -1,9 +1,5 @@
 {
   "id": "root",
-  "cloned_from": {
-    "name": "erik-conversations",
-    "version": "0.1.21"
-  },
   "type": "column",
   "children": [
     {
