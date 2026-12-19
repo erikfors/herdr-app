@@ -1,10 +1,14 @@
+import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
-import { spaces, panes, terminals, machines, knownAgents, run, theme, shared, setShared, focused } from "herdr";
+import { spaces, panes, terminals, machines, knownAgents, run, theme, shared, setShared, focused, openOverlay, closeOverlay, layout, settings, notify } from "herdr";
 import { workspaceLaunchFolder, validateWorkspaceFolder } from "./workspace-actions.js";
-import { configureChatSettings, chatSettingsBinding, ChatSettingsDraft, settingsButton, settingsToggle, settingsChoice, connectionSummary, openChatSettings } from "./chat-settings.js";
+import { configureChatSettings, chatSettingsBinding, ChatSettingsDraft, openChatSettings, advancedWidth } from "./chat-settings.js";
+import { uiButton, uiCheckbox, uiDropdown, uiLabel, uiError, uiWindow, uiFooter } from "./ui.js";
 import { describeLegacyChatProfile } from "./chat-profile-binding.js";
+import { formatProfileError } from "./profile-helpers.js";
 
 let profileAdapter = null;
+let dispatchNativeProfiles = false;
 let advancedSettingsOpener = null;
 const launchObservers = new Set();
 
@@ -13,6 +17,7 @@ export function registerChatLaunchObserver(listener) { launchObservers.add(liste
 // The profile lane installs its implemented adapter here; no local substitute.
 export function configureChatLauncher(adapter, options = {}) {
   profileAdapter = adapter;
+  dispatchNativeProfiles = options.nativeDispatch === true;
   advancedSettingsOpener = typeof options.openAdvancedSettings === "function" ? options.openAdvancedSettings : null;
   configureChatSettings(options.settingsBinding);
 }
@@ -51,25 +56,33 @@ export function chatLaunchFocus(captured, target) {
     (!captured.focus || ["space", "tab", "pane", "terminal", "shown", "agent"].every(key => captured.focus[key] === now?.[key]));
 }
 
-function button(id, label, action) {
-  const t = theme();
-  return h_flex().id(id).h(32).px(8).items_center().rounded(6).cursor_pointer()
-    .hover(s => s.bg(t.hover)).on_click(action).child(label);
-}
-
 const ready = context => machines().some(m => m.name === context.machine && m.layout === "ready");
 const launchKey = context => `erik-conversations.chat-launch.v1.${JSON.stringify([context.machine, context.workspaceId])}`;
 const saving = new Set();
 // The original service and prepared snapshot are transient proof, never shared state.
 const launchProofs = new Map();
+const nativeReceipts = new WeakMap();
 const proofKey = (context, token) => JSON.stringify([context.machine, context.workspaceId, token]);
-const remembranceFailure = "Chat created; profile remembrance failed. Staged preferences may not have been applied. Do not launch again.";
-const proofLoss = "Chat created, but launch proof was lost after reload. Model and connection remembrance were skipped; staged preferences were not applied. Do not launch again.";
+const nameKey = (context, tab) => `erik-conversations.chat-name.v1.${JSON.stringify([context.machine, context.workspaceId, tab])}`;
+const remembranceFailure = "Chat started, but its model choice wasn't saved.";
+const proofLoss = "Chat started, but its setup wasn't saved after the restart.";
+const warnOnce = title => { try { notify({ title, level: "warning" }); } catch { /* Toasts are best effort. */ } };
 const ledgerFields = new Set(["schemaVersion", "status", "token", "title", "agentKey",
-  "beforeTerminals", "before", "tab", "requiresProof", "error", "snapshot"]);
+  "beforeTerminals", "before", "tab", "requiresProof", "error", "snapshot", "canonical"]);
 function terminalBaseline() {
   const ids = [...new Set([...terminals().map(t => t.address), ...panes().map(p => p.terminal).filter(Boolean)])];
   return ids.length <= 512 && ids.every(id => typeof id === "string" && id.length > 0 && id.length <= 512) ? ids : null;
+}
+
+export function verifyNativeProfileLaunch(snapshot, native) {
+  const proof = nativeReceipts.get(snapshot);
+  if (!proof || JSON.stringify(proof.native) !== JSON.stringify(native) ||
+      !ready({ machine: snapshot.target.machine })) return false;
+  const space = spaces().find(s => s.id === native.workspace && (s.machine ?? null) === native.machine);
+  return Boolean(space?.tabs.some(t => t.id === native.tabId) &&
+    panes().some(p => p.tab === native.tabId && p.terminal === proof.terminal) &&
+    terminals().some(t => t.address === proof.terminal && t.created_ms === proof.created &&
+      ["live", "running"].includes(t.state)));
 }
 
 function pendingLaunch(context) {
@@ -78,6 +91,7 @@ function pendingLaunch(context) {
   if (value.schemaVersion !== 1 || typeof value.token !== "string" || !value.token.startsWith("Chat pending ") ||
       typeof value.title !== "string" || !Array.isArray(value.before) || !value.before.every(id => typeof id === "string") ||
       Object.keys(value).some(key => !ledgerFields.has(key)) ||
+      (value.canonical !== undefined && typeof value.canonical !== "boolean") ||
       (value.requiresProof !== undefined && typeof value.requiresProof !== "boolean") ||
       (value.agentKey != null && typeof value.agentKey !== "string") ||
       (value.beforeTerminals != null && (!Array.isArray(value.beforeTerminals) ||
@@ -90,6 +104,7 @@ function pendingLaunch(context) {
     requiresProof: value.requiresProof ?? Boolean(value.snapshot),
   };
   if (typeof value.tab === "string") safe.tab = value.tab;
+  if (value.canonical !== undefined) safe.canonical = value.canonical;
   if (value.agentKey != null) safe.agentKey = value.agentKey;
   if (value.beforeTerminals != null) safe.beforeTerminals = value.beforeTerminals;
   if (value.status === "remember-failed") safe.error = remembranceFailure;
@@ -100,19 +115,17 @@ function pendingLaunch(context) {
 
 export function chatLaunchTitle(space, tab) {
   if (!profileAdapter) return null;
+  const context = { machine: space.machine ?? null, workspaceId: space.id };
+  const name = shared(nameKey(context, tab.id));
+  if (name?.schemaVersion === 1 && typeof name.token === "string" && name.token.startsWith("Chat pending ") &&
+      typeof name.title === "string" && tab.named && tab.name === name.token)
+    return name.title || `Chat ${tab.index}`;
   try {
-    const launch = pendingLaunch({ machine: space.machine ?? null, workspaceId: space.id });
+    const launch = pendingLaunch(context);
     if (launch?.tab === tab.id && tab.named && tab.name === launch.token)
       return launch.title || `Chat ${tab.index}`;
   } catch { /* Unknown bookkeeping must not hide an existing manual title. */ }
   return null;
-}
-
-export function chatLaunchWarning(space) {
-  if (!profileAdapter && !launchProofs.size) return null;
-  try {
-    return pendingLaunch({ machine: space.machine ?? null, workspaceId: space.id })?.error ?? null;
-  } catch { return null; }
 }
 
 export function reconcileChatLaunches(cx) {
@@ -138,61 +151,192 @@ export function reconcileChatLaunches(cx) {
     }
     const tab = space.tabs.find(t => t.id === launch.tab);
     if (!tab) continue;
-    if (tab.named && tab.name === launch.token) run("tab.rename", { id: tab.id, name: launch.title });
+    const key = proofKey(context, launch.token), proof = launchProofs.get(key);
+    if (launch.canonical) {
+      // Keep native correlation immutable; a queued rename could overwrite a later manual name.
+      if (shared(nameKey(context, tab.id)) == null)
+        setShared(nameKey(context, tab.id), { schemaVersion: 1, token: launch.token, title: launch.title });
+    } else if (tab.named && tab.name === launch.token) run("tab.rename", { id: tab.id, name: launch.title });
     if (!launch.requiresProof) {
       setShared(launchKey(context), { ...launch, status: "completed" });
       continue;
     }
     const identity = JSON.stringify([context.machine, context.workspaceId, tab.id, launch.token]);
-    const key = proofKey(context, launch.token), proof = launchProofs.get(key);
     if (!proof) {
       setShared(launchKey(context), { ...launch, status: "proof-lost", error: proofLoss });
+      warnOnce(proofLoss);
       continue;
+    }
+    let native;
+    if (proof.canonical) {
+      const candidates = panes().filter(p => p.tab === tab.id && p.terminal &&
+        !launch.beforeTerminals?.includes(p.terminal));
+      if (candidates.length !== 1) continue;
+      const terminal = terminals().find(t => t.address === candidates[0].terminal &&
+        ["live", "running"].includes(t.state) && Number.isSafeInteger(t.created_ms));
+      if (!terminal) continue;
+      native = { source: "native-reconciliation", status: "created",
+        attemptId: proof.snapshot.attemptId, machine: context.machine,
+        workspace: context.workspaceId, tabId: tab.id };
+      nativeReceipts.set(proof.snapshot, { native, terminal: terminal.address, created: terminal.created_ms });
     }
     if (saving.has(identity)) continue;
     saving.add(identity);
     cx.spawn(async cx => {
       try {
-        const result = await proof.adapter.recordSuccessfulProfileLaunch(context, {
-          launchId: identity, snapshot: proof.snapshot,
-        });
+        const result = await (proof.canonical
+          ? proof.adapter.recordSuccessfulProfileLaunch({ snapshot: proof.snapshot, native })
+          : proof.adapter.recordSuccessfulProfileLaunch(context, { launchId: identity, snapshot: proof.snapshot }));
         if (!result.ok) throw new Error(remembranceFailure);
         setShared(launchKey(context), { ...launch, status: "completed" });
       } catch {
         setShared(launchKey(context), { ...launch, status: "remember-failed",
           error: remembranceFailure });
-      } finally { saving.delete(identity); launchProofs.delete(key); cx.notify(); }
+        warnOnce(remembranceFailure);
+      } finally {
+        nativeReceipts.delete(proof.snapshot);
+        saving.delete(identity); launchProofs.delete(key); cx.notify();
+      }
     });
   }
 }
 
+// Where the New chat window goes: right of the chat list, a little left of
+// centre in the space that remains, so the list stays visible.
+const launcherWidth = 460;
+function listRight(node, mod) {
+  if (!node || node.hidden) return null;
+  if (node.type === "block")
+    return node.content?.mod === mod && !node.content?.props?.part && Number.isFinite(node.size?.px) ? node.size.px : null;
+  const children = (node.children ?? []).filter(child => !child.hidden);
+  if (node.type !== "row") {
+    for (const child of children) { const found = listRight(child, mod); if (found != null) return found; }
+    return null;
+  }
+  let offset = 0;
+  for (const child of children) {
+    const found = listRight(child, mod);
+    if (found != null) return offset + found;
+    if (!Number.isFinite(child.size?.px)) return null;
+    offset += child.size.px + (node.divider?.width ?? 0);
+  }
+  return null;
+}
+
+// Windows size to their content; these are their usual heights, for centring.
+const launcherHeight = 360, advancedHeight = 600;
+const centredY = (viewport, height, zoom) => Math.round(Math.max(16 * zoom, (viewport.height - height * zoom) / 2));
+
+export function newChatPlacement(mod) {
+  const zoom = settings()?.zoom ?? 1;
+  const viewport = globalThis.window?.viewport_size?.();
+  const right = listRight(layout(), mod);
+  if (!viewport || right == null) return { width: launcherWidth };
+  const left = right * zoom, free = viewport.width - left, width = launcherWidth * zoom;
+  if (free < width + 32 * zoom) return { width: launcherWidth };
+  return { width: launcherWidth, at: {
+    x: Math.round(left + Math.max(24 * zoom, (free - width) * 0.4)),
+    y: centredY(viewport, launcherHeight, zoom),
+  } };
+}
+
+const launchers = new Map();
+let openLauncher = null;
+
+// Opening again while it is open closes it, like a toggle.
+export function openNewChat(mod, space) {
+  if (openLauncher && launchers.has(openLauncher)) {
+    const overlay = launchers.get(openLauncher).overlay;
+    launchers.delete(openLauncher);
+    openLauncher = null;
+    if (overlay) return closeOverlay(overlay);
+  }
+  const id = `new-chat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const placement = newChatPlacement(mod);
+  launchers.set(id, { captured: captureChatLaunchContext(space), overlay: null, placement, mod });
+  openLauncher = id;
+  return openOverlay({ mod, kind: "window", frame: "none", ...placement, props: { newChat: id } });
+}
+
+// Advanced settings goes right of the New chat box, else left of it, else over it;
+// never over the chat list. Like the box, it centres on its usual height.
+function advancedPlacement(placement, mod) {
+  const viewport = globalThis.window?.viewport_size?.();
+  const list = listRight(layout(), mod);
+  if (!placement?.at || !viewport || list == null) return {};
+  const zoom = settings()?.zoom ?? 1, gap = 12 * zoom, width = advancedWidth * zoom;
+  const y = centredY(viewport, advancedHeight, zoom);
+  const right = placement.at.x + launcherWidth * zoom + gap;
+  if (right + width <= viewport.width) return { at: { x: Math.round(right), y } };
+  const left = placement.at.x - gap - width;
+  if (left >= list * zoom + gap) return { at: { x: Math.round(left), y } };
+  return { at: { x: Math.round(Math.max(list * zoom + gap, viewport.width - width - gap)), y } };
+}
+
+export function newChatEntry(id, overlay) {
+  const entry = launchers.get(id);
+  if (entry) entry.overlay = overlay;
+  return entry ?? null;
+}
+
+// The open New chat box, if any, so commands can reach it.
+export function currentNewChat() {
+  return openLauncher ? launchers.get(openLauncher)?.launcher ?? null : null;
+}
+
+const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
+function connectionLine(view) {
+  const parts = [], tips = [];
+  for (const [kind, word, title] of [["mcp", "MCP", "MCPs"], ["plugins", "plugin", "Plugins"]]) {
+    const category = view?.connections?.[kind];
+    if (!category) continue;
+    const items = Array.isArray(category.items) ? category.items : [];
+    const ready = category.state === "ready" && Array.isArray(category.items);
+    const on = items.filter(item => item.selected === true).length;
+    const unknown = items.some(item => typeof item.selected !== "boolean");
+    parts.push(!ready ? `${title} unavailable` : on === 0 && unknown ? `${title} unknown`
+      : `${plural(on, word)}${unknown ? " + unknown" : ""}`);
+    const names = items.map(item => `${item.name}${item.selected === true ? "" : item.selected === false ? " (off)" : " (unknown)"}${item.status ? ` · ${item.status}` : ""}`);
+    tips.push([`${title}: ${names.join(", ") || (ready ? "none" : category.state ?? "unavailable")}`, category.message].filter(Boolean).join("\n"));
+  }
+  if (!parts.length) return { text: "Connections unavailable", tip: "Connections could not be read." };
+  return { text: parts.join(" · "), tip: tips.join("\n") };
+}
+
 export class ChatLauncher {
-  constructor(space, cx) {
-    this.captured = captureChatLaunchContext(space);
+  constructor(entry, cx, overlay = null) {
+    this.captured = entry.captured;
     this.context = this.captured.context;
     this.source = this.captured.source;
-    this.workspaceName = space.name ?? space.id;
+    this.workspaceName = this.captured.name;
+    this.overlay = overlay;
+    entry.launcher = this;
+    this.placement = entry.placement ?? {};
+    this.mod = entry.mod;
     this.adapter = profileAdapter;
+    this.nativeDispatch = dispatchNativeProfiles;
     this.advancedSettingsOpener = advancedSettingsOpener;
-    this.title = InputState.new({ value: "", placeholder: "Optional chat title" });
+    this.title = InputState.new({ value: "", placeholder: "Chat title (optional)" });
+    this.title.focus();
     this.agentKey = "copilot";
     this.rememberModel = true;
     const binding = chatSettingsBinding();
     if (binding) this.settings = new ChatSettingsDraft(this.captured, binding);
-    this.summaryHandles = { mcp: cx.focus_handle(), plugins: cx.focus_handle() };
     this.state = "loading";
     this.choices = [];
     this.title.on("submit", (_e, cx) => this.submit(cx));
     cx.spawn(async cx => {
       try {
         this.choices = await knownAgents({ on: this.context.machine });
+      } catch { this.choices = []; }
+      try {
         const selection = this.settings ? await this.settings.initialize(this.adapter) :
           this.adapter ? await describeLegacyChatProfile(this.adapter, this.context) : {};
         if (!this.closed) Object.assign(this, selection);
         const launch = pendingLaunch(this.context);
         this.launch = launch;
-        this.error = launch?.error ?? null;
         this.state = launch && ["pending", "created"].includes(launch.status) ? "dispatched" : "editing";
+        if (this.state === "dispatched") this.error = "A chat is still starting. Try again in a moment.";
       } catch (error) {
         this.error = String(error.message ?? error);
         this.state = "editing";
@@ -202,10 +346,22 @@ export class ChatLauncher {
   }
 
   close() {
+    if (this.closed) return;
     this.closed = true;
+    for (const [id, entry] of launchers) if (entry.overlay === this.overlay) {
+      launchers.delete(id);
+      if (openLauncher === id) openLauncher = null;
+    }
     this.finishSettings?.(null);
     this.title.release();
     this.settings?.close();
+  }
+
+  dismiss(cx) {
+    const overlay = this.overlay;
+    this.close();
+    if (overlay) closeOverlay(overlay);
+    cx?.notify();
   }
 
   async refreshSettings() {
@@ -216,22 +372,22 @@ export class ChatLauncher {
   target() {
     const space = spaces().find(s => s.id === this.context.workspaceId &&
       (s.machine ?? null) === this.context.machine);
-    if (!space || !ready(this.context)) throw new Error("Target workspace or machine unavailable.");
+    if (!space || !ready(this.context)) throw new Error("This workspace isn't connected right now.");
     if (this.source && !space.tabs.some(t => t.id === this.source))
-      throw new Error("Source chat no longer exists. Reopen New chat from the intended workspace.");
+      throw new Error("The chat you started from was closed. Open New chat again.");
     return space;
   }
 
   openAdvanced(cx) {
     if (this.closed || this.state !== "editing" || this.openingAdvanced) return;
-    if (this.settings && !this.settings.loading && this.settings.view) {
+    if (this.settings) {
       this.openingAdvanced = true;
       return cx.spawn(async cx => {
         try {
           // Only the result crosses views; this task retains ownership of redraws.
           const draft = await new Promise(resolve => {
             this.finishSettings = resolve;
-            openChatSettings(this.settings, captureChatLaunchContext, resolve);
+            openChatSettings(this.settings, captureChatLaunchContext, resolve, advancedPlacement(this.placement, this.mod));
           });
           if (!draft || this.closed || this.state !== "editing") return;
           this.captured = draft.captured;
@@ -248,14 +404,14 @@ export class ChatLauncher {
       });
     }
     if (!this.advancedSettingsOpener) {
-      this.error = "Advanced settings unavailable: the separate editor is not connected.";
+      this.error = "Advanced settings aren't available.";
       cx.notify();
       return;
     }
     this.openingAdvanced = true;
     return cx.spawn(async cx => {
       try { await this.advancedSettingsOpener(this.context); }
-      catch (error) { this.error = `Advanced settings unavailable: ${error.message ?? error}`; }
+      catch (error) { this.error = `Advanced settings failed: ${error.message ?? error}`; }
       finally {
         this.openingAdvanced = false;
         if (!this.closed) cx.notify();
@@ -271,24 +427,38 @@ export class ChatLauncher {
     const key = this.agentKey, rememberModel = this.rememberModel;
     return cx.spawn(async cx => {
       try {
-        if (this.settings) throw new Error("Settings launch integration pending. No chat was started.");
+        if (this.settings && !this.nativeDispatch) throw new Error("Starting chats isn't connected in this build.");
         this.target();
         const pending = pendingLaunch(this.context);
         if (pending && ["pending", "created"].includes(pending.status))
-          throw new Error("Creation pending — do not retry. Native confirmation required.");
-        if (!rememberModel)
-          throw new Error("Model-only Remember changes await the revised profile contract. Connections remember independently; no chat was started.");
+          throw new Error("A chat is still starting. Try again in a moment.");
+        if (!this.settings && !rememberModel)
+          throw new Error("Turning off Remember model isn't supported here.");
         let prepared = null;
-        if (key !== "shell") {
+        if (this.settings) {
+          if (this.settings.loading || this.settings.error || !this.settings.view)
+            throw new Error(this.settings.error ?? "Still loading. Try again in a moment.");
+          const result = await this.settings.binding.prepareLaunch(this.captured,
+            { ...this.settings.edits, rememberModel }, this.settings);
+          if (!result.ok) throw new Error(formatProfileError(result));
+          prepared = result.value;
+          if (prepared.snapshot?.version !== 1 || prepared.native?.space !== this.context.workspaceId ||
+              !Array.isArray(prepared.argv) || !prepared.argv.every(arg => typeof arg === "string"))
+            throw new Error("The chat setup came back invalid. No chat was started.");
+          const capturedFolder = "folder" in this.captured.folder
+            ? this.captured.folder.folder : this.captured.inheritedFolder;
+          if (prepared.native.folder !== capturedFolder)
+            throw new Error("The folder changed. Open New chat again.");
+        } else if (key !== "shell") {
           if (!this.choices.some(agent => agent.key === key && agent.installed))
-            throw new Error("Selected agent is not installed on the target machine.");
-          if (!this.adapter || !this.description) throw new Error("Profile integration pending. Agent launch unavailable.");
+            throw new Error("That agent isn't installed on this machine.");
+          if (!this.adapter || !this.description) throw new Error("Starting chats isn't connected in this build.");
           const result = await this.adapter.prepareProfileLaunch(this.context, { agentKey: key });
           if (!result.ok) throw new Error(result.errors.map(e => e.message).join("\n"));
           prepared = result.value;
           if (prepared.schemaVersion !== 1 || !Array.isArray(prepared.argv) || !prepared.argv.length ||
               !prepared.argv.every(arg => typeof arg === "string") || !prepared.snapshot)
-            throw new Error("Profile adapter returned an invalid prepared launch.");
+            throw new Error("The chat setup came back invalid. No chat was started.");
         }
         const requested = this.captured.folder;
         if ("folder" in requested) await validateWorkspaceFolder(requested.folder, this.context.machine);
@@ -296,22 +466,28 @@ export class ChatLauncher {
         const target = this.target();
         const outstanding = pendingLaunch(this.context);
         if (outstanding && ["pending", "created"].includes(outstanding.status))
-          throw new Error("Creation pending — do not retry. Native confirmation required.");
+          throw new Error("A chat is still starting. Try again in a moment.");
         const folder = chatLaunchFolderArgs(this.captured, target);
         const focus = chatLaunchFocus(this.captured, target);
+        const beforeTerminals = terminalBaseline();
+        if (this.settings && beforeTerminals === null)
+          throw new Error("Couldn't read the open terminals. No chat was started.");
         this.launch = {
           schemaVersion: 1, status: "pending",
           token: `Chat pending ${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
-          title, agentKey: key, beforeTerminals: terminalBaseline(),
+          title, agentKey: key, beforeTerminals,
           requiresProof: prepared !== null, before: target.tabs.map(t => t.id),
+          ...(this.settings ? { canonical: true } : {}),
         };
         setShared(launchKey(this.context), this.launch);
         if (prepared) launchProofs.set(proofKey(this.context, this.launch.token),
-          { adapter: this.adapter, snapshot: prepared.snapshot });
+          { adapter: this.settings?.binding ?? this.adapter, snapshot: prepared.snapshot, canonical: Boolean(this.settings) });
         this.state = "dispatched";
-        run("tab.new", { space: this.context.workspaceId, ...(prepared ? { argv: prepared.argv } : {}),
+        run("tab.new", { space: this.context.workspaceId, ...(prepared?.argv.length ? { argv: prepared.argv } : {}),
           ...folder,
           name: this.launch.token, focus });
+        this.dismiss();
+        return;
       } catch (error) {
         this.error = String(error.message ?? error);
         // A thrown dispatch may still have reached the native host.
@@ -321,86 +497,58 @@ export class ChatLauncher {
     });
   }
 
-  reconcile(cx) {
+  reconcile() {
     if (this.state !== "dispatched") return;
     const launch = pendingLaunch(this.context);
     if (launch && ["completed", "remember-failed", "proof-lost"].includes(launch.status)) {
-      this.state = "created";
-      this.error = launch.error ?? null;
+      this.state = "editing";
+      this.error = null;
     }
   }
 
   render(cx) {
-    const t = theme();
-    if (this.settings) return this.renderSettings(cx);
-    const agent = this.choices.find(choice => choice.key === this.agentKey);
-    const form = v_flex().flex_none().p(10).gap(7).rounded(8).bg(t.background)
-      .child("Title (optional)")
-      .child(Input.new(this.title).h(32))
-      .child(h_flex().items_center().justify_between().gap(8)
-        .tooltip(`Machine: ${this.context.machine ?? "Local"}`)
-        .child(`Agent: ${agent?.name ?? this.agentKey}`)
-        .child(`Project: ${this.workspaceName}`))
-      .child(h_flex().items_center().flex_wrap().gap(8)
-        .child("Model: unavailable — account catalog pending")
-        .child("Reasoning: unavailable — model capabilities pending")
-        .child(button("chat-remember-model", `Remember model: ${this.rememberModel ? "On" : "Off"}`, (_e, cx) => {
-          if (this.state !== "editing") return;
-          this.rememberModel = !this.rememberModel; cx.notify();
-        }).tooltip("Remember this model and dependent reasoning only. Connections remember independently by default through the profile engine; revised persistence contract pending.")))
-      .child(h_flex().items_center().gap(8)
-        .child("Connected MCPs: unavailable")
-        .child("Plugins: unavailable")
-        .tooltip("Connected names unavailable until the revised profile summary contract is finalized. Connections remember independently by default through the profile engine."));
-    if (!this.adapter) form.child("Profile integration pending. Agent launch unavailable.");
-    if (this.agentKey === "shell") form.child("Terminal setup remembering awaits the profile contract.");
-    if (this.error) form.child(this.error);
-    return form.child("Model controls and independent connection remembrance await the revised profile contract.")
-      .child(this.state === "loading" ? "Checking setup..." : this.state === "validating" ? "Validating..." :
-        this.state === "dispatched" ? "Creation pending — do not retry. Native confirmation required." :
-        this.state === "created" ? "Chat created" : "Review setup")
-      .child(h_flex().items_center().justify_between().gap(8)
-        .child(button("chat-advanced-settings", "Advanced settings", (_e, cx) => this.openAdvanced(cx))
-          .tooltip(this.advancedSettingsOpener ? "Open the separate settings editor" : "Separate editor unavailable — integration pending"))
-        .child(h_flex().items_center().gap(8)
-          .child(button("chat-cancel", "Cancel", (_e, cx) => { this.close(); cx.notify(); }))
-          .child(button("chat-submit", "Start chat", (_e, cx) => this.submit(cx)))));
-  }
-
-  renderSettings(cx) {
-    const t = theme(), draft = this.settings, view = draft.view;
-    const editing = this.state === "editing" && !draft.loading;
-    const form = v_flex().id("chat-setup").flex_none().max_w(440).p(8).gap(5).rounded(6)
-      .bg(t.background).text_color(t.foreground).text_size(13).overflow_y_scrollbar()
-      .child("Title (optional)").child(Input.new(this.title).h(34))
-      .child(h_flex().justify_between().gap(8)
-        .child(`Agent: ${view?.agent?.label ?? this.choices.find(a => a.key === this.agentKey)?.name ?? this.agentKey}`)
-        .child(`Project: ${this.workspaceName}`))
-      .child(h_flex().flex_wrap().gap(5)
-        .child(settingsChoice(draft, "chat-model", "Model", editing ? view?.model : null,
-          draft.edits.model ?? view?.model?.value, (value, cx) => draft.change("model", value, cx), cx))
-        .child(settingsChoice(draft, "chat-reasoning", "Reasoning", editing ? view?.reasoning : null,
-          draft.edits.reasoning ?? view?.reasoning?.value, (value, cx) => draft.change("reasoning", value, cx), cx))
-        .child(settingsToggle("chat-remember-model", "Remember model", this.rememberModel, (value, cx) => {
-          this.rememberModel = value;
-          draft.edits.rememberModel = this.rememberModel; cx.notify();
-        }, editing).tooltip("Model and reasoning only. Connections remember independently after confirmed creation.")))
-      .child(h_flex().flex_wrap().gap(5)
-        .child(connectionSummary("mcp", view?.connections?.mcp, this.summaryHandles.mcp, cx))
-        .child(connectionSummary("plugins", view?.connections?.plugins, this.summaryHandles.plugins, cx)));
-    for (const category of Object.values(view?.connections ?? {}))
-      if (category.message) form.child(category.message);
-    for (const warning of view?.warnings ?? []) form.child(warning);
-    if (draft.error || this.error) form.child(draft.error ?? this.error);
-    if (draft.error || [view?.model, view?.reasoning, ...Object.values(view?.connections ?? {})]
-      .some(field => field?.state && !["ready", "unsupported"].includes(field.state)))
-      form.child(settingsButton("chat-settings-retry", "Retry discovery", cx =>
-        cx.spawn(async cx => { await this.refreshSettings(); if (!this.closed) cx.notify(); }), cx, editing));
-    if (draft.loading) form.child("Checking setup…");
-    form.child("Settings launch integration pending. No chat was started.");
-    return form.child(h_flex().flex_wrap().gap(5).justify_between()
-      .child(settingsButton("chat-advanced-settings", "Advanced settings", cx => this.openAdvanced(cx), cx, editing))
-      .child(settingsButton("chat-cancel", "Cancel", cx => { this.close(); cx.notify(); }, cx))
-      .child(settingsButton("chat-submit", "Start chat", cx => this.submit(cx), cx, editing)));
+    const t = theme(), draft = this.settings, view = draft?.view;
+    const editing = this.state === "editing" && !draft?.loading;
+    const agentKey = view?.agent?.value ?? this.agentKey;
+    const agent = agentKey === "shell" ? "Terminal" :
+      this.choices.find(choice => choice.key === agentKey)?.name ?? view?.agent?.label ?? agentKey;
+    const pair = (label, value) => v_flex().flex_1().min_w(0).gap(2).child(uiLabel(label))
+      .child(div().truncate().child(value));
+    const card = uiWindow("chat-setup", "New chat").w(launcherWidth)
+      .on_key_down((e, cx) => {
+        if (e.key === "escape") { cx.stop_propagation(); this.dismiss(cx); }
+      })
+      .child(Input.new(this.title).h(34).px(10).rounded(6).border_1().border_color(t.border).bg(t.input ?? t.background))
+      .child(h_flex().gap(16).tooltip(`Machine: ${this.context.machine ?? "this computer"}`)
+        .child(pair("Agent", agent)).child(pair("Project", this.workspaceName)));
+    if (draft) {
+      card.child(h_flex().gap(10).items_start()
+        .child(uiDropdown(draft, "chat-model", "Model", view?.model,
+          draft.edits.model ?? view?.model?.value, (value, cx) => draft.change("model", value, cx), editing))
+        .child(uiDropdown(draft, "chat-reasoning", "Reasoning", view?.reasoning,
+          draft.edits.reasoning ?? view?.reasoning?.value, (value, cx) => draft.change("reasoning", value, cx), editing)));
+    }
+    card.child(h_flex().items_center().justify_between().gap(10)
+      .child(uiCheckbox("chat-remember-model", "Remember model", this.rememberModel, (value, cx) => {
+        if (this.state !== "editing") return;
+        this.rememberModel = value;
+        if (draft) draft.edits.rememberModel = value;
+        cx.notify();
+      }, this.state === "editing").tooltip("Use this model and reasoning next time."))
+      .when(Boolean(draft), el => {
+        const line = draft.loading && !view ? { text: "Loading…", tip: "Reading your setup" } : connectionLine(view);
+        return el.child(div().id("chat-connections").text_size(12).text_color(t.muted).truncate()
+          .tooltip(line.tip).child(line.text));
+      }));
+    const error = draft?.error ?? this.error;
+    if (error) card.child(h_flex().gap(8).items_center()
+      .child(div().flex_1().min_w(0).child(uiError(error)))
+      .when(Boolean(draft?.error), el => el.child(uiButton("chat-settings-retry", "Retry", cx =>
+        cx.spawn(async cx => { await this.refreshSettings(); if (!this.closed) cx.notify(); }), "link"))));
+    return card.child(uiFooter(
+      uiButton("chat-advanced-settings", "Advanced settings", cx => this.openAdvanced(cx), "link",
+        this.state === "editing" && Boolean(draft || this.advancedSettingsOpener)),
+      uiButton("chat-cancel", "Cancel", cx => this.dismiss(cx)),
+      uiButton("chat-submit", this.state === "validating" ? "Starting…" : "Start chat", cx => this.submit(cx), "primary", editing)));
   }
 }

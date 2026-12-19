@@ -86,8 +86,22 @@ If the native inherited context has changed or cannot be verified (for example,
 an inactive split with different pane folders), creation is safely gated: reopen
 New chat from the intended context. It never silently pins a different path.
 
-The **draft setup pane**, separately accessible through an explicitly configured
-profile adapter (currently fixtures only), follows the
+**+ New chat** opens a small window beside the chat list (never on top of it):
+Title, Agent and project, Model, Reasoning, Remember model, one line of
+connection counts (names on hover), then Advanced settings, Cancel and Start
+chat. **Advanced settings** opens as its own small window beside it (over it
+when there is no room, never over the chat list), on the first click. Esc or clicking + New chat again closes them.
+
+Right-click a chat for a Windows-style menu: Rename, Edit chat…, New group…,
+Mark unread | MCP servers… | Stop…, Force stop… | Close…. Greyed items explain
+why on hover. **Close**, **Stop** and **Force stop** ask once in a small dialog
+and act on the chat and its subagents; see `docs/chat-tree-controls.md`.
+**MCP servers…** lists the chat's MCP servers and plugins with On/Off.
+The sidebar also takes the mod commands `erik-conversations.new-chat`,
+`.advanced`, `.chat-menu`, `.close-chat`, `.stop-chat`, `.force-stop-chat`
+and `.mcp`, acting on the selected chat (bindable to keys, and used for tests).
+
+The setup window uses the canonical profile adapter and follows the
 [current owner requirements](https://github.com/erikfors/herdr-app/issues/15#issuecomment-7826068480):
 optional title first, then a read-only agent/project row with the existing project
 on the right. Setup has **no working-folder fields or controls**; captured workspace
@@ -95,47 +109,46 @@ inheritance remains internal and existing path management stays outside setup.
 Cancel before dispatch creates nothing. A launch targets
 the original workspace even after focus moves; it does not select over newer focus.
 An unresolved dispatch is not retried automatically, including after reload.
-Unnamed chats return to the neutral native label unless the separately gated
+Unnamed chats return to the neutral chat label unless the separately gated
 display-title policy below is explicitly composed.
 
-The shared profile adapter is **not connected yet**. The production legacy launcher
-remains active; the draft setup does not replace it or reconcile dormant draft
-bookkeeping. Within the draft, agent launch requires the adapter rather than
-guessing argv, defaults, provenance or runtime settings. The existing v0 lifecycle
-fixtures prove controller behavior only, not the revised profile contract.
+`native-chat-launch.js` connects the shared profile service and UI binding at
+Conversations initialization. Setup uses supplied argv, defaults, provenance and
+runtime settings. The legacy v0 lifecycle remains an isolated compatibility seam.
 
 The merged producer source at `1ddc7cd21f58038b618455e64cb0c922ebc38de8`
-is imported without connecting dispatch. It supplies all five profile operations,
+supplies all five profile operations,
 independent model/connection memory and stable source-pane capture; the historical
 global-focus capture and missing #33/#34 implementation gates are resolved.
 Its reviewed repair includes `profile-helpers.js`; keep the complete same-directory
 JavaScript graph when staging fixtures. Relative-executable and alternate-config
 catalog behavior follow `docs/launch-profiles.md`, not a consumer-side resolver.
-Actual binding still needs an agreed inherited-versus-explicit native folder
-policy: prepared `native.folder` is currently explicit, which disables native
-follow/home fallback for inherited directories. The consumer must neither discard
-that prepared argument without agreement nor turn inheritance into a pinned path.
-Queued correlation-name cleanup also needs a safe consumer resolution: checking a
-snapshot name before enqueueing `tab.rename` is not atomic with a manual rename.
-No new resolver, core API, permission bypass or partial production binding is added.
-The combined menu/setup source retains this gate: the setup binding's
-owner-scoped preparation is not a public captured-chat intent handoff.
-The menu's MCP draft therefore remains validation-only and is discarded on
-close, even after successful validation. It is never queued for the chat's
-next launch or copied into the setup editor or another store.
+The native consumer retains its captured folder policy: explicit workspace/chat
+folders are validated and passed; inherited folders stay omitted after a drift
+check, preserving native follow/home fallback. Preparation still verifies the
+original source context; a prepared/captured folder mismatch requires reopening
+setup, including after a discovery refresh. Correlation names remain immutable native names;
+additive `erik-conversations.chat-name.v1.*` records supply requested/neutral
+display labels, with native manual names taking precedence. This avoids a queued
+cleanup rename racing a manual rename. Remembrance requires the original prepared
+snapshot plus positively correlated new tab and live terminal identities.
+No resolver, core API or permission bypass is added.
+The menu's MCP servers… list is read-only; changes for new chats go through
+Advanced settings.
 The conditional native-input proposal is on
 [#15](https://github.com/erikfors/herdr-app/issues/15#issuecomment-7828718984);
 it has no maintainer approval yet and is separate from the shared validation freeze.
 
-The source-only `settingsBinding` option on `configureChatLauncher` supplies a
+The `settingsBinding` option on `configureChatLauncher` supplies a
 UI projection, not a second profile contract. `describe(captured, edits)` returns
 presentation fields (`value`, `label`, `state`, `options`), connection categories
 (`state`, `items`, `message`) and visible warnings. Each connection item describes
 its selected intent, source, status, editability and restriction message.
 `saveProjectDefaults(captured, edits, fields)` handles an explicit save and returns
-the agreed success/error envelope. **No production mapping is installed.** The
+the agreed success/error envelope. The
 projection never discovers models, builds argv or writes profile state itself.
-Its configured renderer blocks launch until real adapter integration is complete.
+Native composition enables dispatch explicitly; projection-only fixtures remain
+unable to launch.
 The older v0 lifecycle fixture path remains separate.
 
 `createChatProfileBinding(service)` in `chat-profile-binding.js` is the opt-in
@@ -148,8 +161,8 @@ explicit null reasoning, Autopilot and connection inheritance remain null.
 
 The bridge's `describe(captured, edits, owner?)` supplies the existing projection.
 `prepareLaunch(captured, edits, owner?)` returns the producer's original prepared
-value unchanged, including Terminal's omitted native argv and unresolved native
-folder policy. One synchronous allocator shared by bridge instances stays above
+value unchanged, including Terminal's omitted native argv. The native consumer
+applies the inherited-versus-explicit folder policy above. One synchronous allocator shared by bridge instances stays above
 both persisted `nextOrder` and the last process allocation per machine/project/preset.
 The caller retains that prepared snapshot with its creating bridge in RAM.
 `recordSuccessfulProfileLaunch` delegates unchanged to that service; only the
@@ -243,7 +256,7 @@ and exact prepared snapshot remain in RAM for that attempt's success operation.
 Recognized older draft records drop raw snapshots without treating them as proof.
 After a proof-losing reload, only adequate native correlation can confirm creation:
 both model and connection remembrance are skipped, staged preferences are not applied,
-and Chats shows a warning. Reload never reprepares or automatically retries a launch.
+and one short toast says so. Reload never reprepares or automatically retries a launch.
 Feature persistence and order validation belong to #33; no snapshot is manufactured.
 Unknown records are preserved and block new attempts rather than being overwritten.
 A temporary native name is correlation,

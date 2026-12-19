@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { createLaunchProfileService } from "../defaults/mods/erik-conversations/launch-profiles.js";
 import { projectChatProfile } from "../defaults/mods/erik-conversations/chat-profile-view.js";
 import { createChatProfileBinding, ChatProfileDraft, describeLegacyChatProfile } from "../defaults/mods/erik-conversations/chat-profile-binding.js";
@@ -8,7 +8,7 @@ import { createStoredLaunchProfileService } from "../defaults/mods/erik-conversa
 
 const read = path => readFileSync(new URL("../defaults/" + path, import.meta.url), "utf8");
 
-test("MCP menu retains the clicked native preset and reports configured, not live, metadata", async () => {
+test("MCP servers… lists the chat's servers and plugins with On/Off and nothing else", async () => {
   const calls = [], store = new Map([["unrelated", { keep: true }]]);
   const space = { id: "s", machine: null, active: true, tabs: [
     { id: "current", active: true, name: "Bob", status: "working" },
@@ -20,10 +20,13 @@ test("MCP menu retains the clicked native preset and reports configured, not liv
     capabilities: { mcp: { status: "ready", scope: "launch", entries: [
       { id: "fictional", name: "Fictional MCP", enabled: true, source: "user", connectivity: "unknown",
         control: "launch-only", actions: { enable: false, disable: true } },
-    ] }, plugins: { status: "unsupported", scope: "inherited", entries: [] } } });
+      { id: "quiet", name: "Quiet MCP", enabled: false, source: "workspace" },
+    ] }, plugins: { status: "ready", scope: "inherited", entries: [
+      { id: "addon", name: "Fictional plugin", enabled: true, source: "user" },
+    ] } } });
   const service = { async describeLaunchProfile(request) {
     requests.push(request); return { ok: true, value: description };
-  }, async prepareProfileLaunch() { assert.fail("No validation requested"); } };
+  }, async prepareProfileLaunch() { assert.fail("The panel only reads"); } };
   const host = { panes: () => [
     { tab: "target", terminal: "t1", program: { key: "copilot", agent: true } },
     { tab: "current", terminal: "t9", focused: true, program: { key: "hermes", agent: true } },
@@ -35,63 +38,14 @@ test("MCP menu retains the clicked native preset and reports configured, not liv
   const panel = open(calls.pop().props);
   await panel.settle();
   assert.deepEqual(requests, [{ machine: null, workspace: "s", sourceTab: "target", preset: "copilot" }]);
-  assert.match(panel.text.join(" "), /Configured enabled.*current.session.*unknown/i);
-  assert.match(panel.text.join(" "), /connectivity.*unknown/i);
-  assert.match(panel.text.join(" "), /live.*unavailable/i);
-  assert.match(panel.text.join(" "), /Plugins.*unavailable/i);
-  assert.match(panel.text.join(" "), /not saved.*not applied/i);
+  assert.deepEqual(panel.text, ["MCP servers", "Fictional MCP", "On", "Quiet MCP", "Off",
+    "Plugins", "Fictional plugin", "On", "Change these for new chats in Advanced settings.", "Done"]);
+  panel.click("mcp-done");
+  assert.ok(panel.closed);
   assert.deepEqual([...store], [["unrelated", { keep: true }]]);
   assert.equal(space.tabs[0].active, true);
   assert.deepEqual(calls, []);
 });
-
-test("mounted MCP draft validates through the real profile service without dispatch or retention", async () => {
-  const calls = [], requests = [], store = new Map([["other-chat", { unchanged: true }]]);
-  const space = { id: "s", machine: null, active: true, tabs: [{ id: "target", status: "working" },
-    { id: "other", active: true }] };
-  const runtime = { installed: true, identity: "fictional", revision: "1", source: "fixture",
-    argv: ["fictional-agent"], flags: { mcpEnable: true, mcpDisable: true } };
-  const metadata = { mcp: { status: "ready", scope: "launch", revision: "m1", entries: [
-    { id: "fixture-mcp", name: "Fictional MCP", enabled: true, source: "workspace",
-      restriction: "allowed", availability: "detected", control: "launch-only",
-      actions: { enable: false, disable: true } },
-  ] }, plugins: { status: "unsupported", scope: "inherited", revision: null, entries: [] } };
-  const real = createLaunchProfileService({ captureTarget: request => ({
-    machine: request.machine, workspace: request.workspace, sourceTab: request.sourceTab,
-    preset: request.preset, folder: "fictional-folder",
-  }), readRuntime: async () => runtime,
-  readCatalog: async () => ({ status: "unsupported", models: [] }),
-  readConnections: async () => metadata });
-  let original;
-  const service = { async describeLaunchProfile(request) {
-    const result = await real.describeLaunchProfile(request);
-    original = result.value; return result;
-  }, async prepareProfileLaunch(request) {
-    requests.push(request); return real.prepareProfileLaunch(request);
-  } };
-  const host = { panes: () => [{ tab: "target", terminal: "t1", program: { key: "copilot" } }],
-    terminals: () => [{ address: "t1", created_ms: 1 }], createNativeLaunchProfileService: () => service };
-  const open = options => mount(options, [space], calls, store, host);
-  open().right("chat-target"); open(calls.pop().props).click("chat-action-mcp");
-  const panel = open(calls.pop().props);
-  await panel.settle();
-  panel.click("mcp-disable-fixture-mcp");
-  panel.click("mcp-validate"); await panel.settle();
-  assert.equal(requests.length, 1);
-  assert.equal(requests[0].description, original);
-  assert.deepEqual(requests[0].draft, { model: null, reasoning: null, autopilot: null,
-    connections: { mcp: { enabled: [], disabled: ["fixture-mcp"] },
-      builtins: null, plugins: { enabled: [], disabled: [] } } });
-  assert.equal(original.draft.connections, null);
-  assert.match(panel.text.join(" "), /Validated.*not saved.*not applied/i);
-  panel.key("chat-mcp", "escape");
-  panel.click("mcp-validate"); await panel.settle();
-  assert.equal(requests.length, 1);
-  assert.deepEqual([...store], [["other-chat", { unchanged: true }]]);
-  assert.deepEqual(calls, []);
-  assert.equal(space.tabs[1].active, true);
-});
-
 test("MCP controls reject stale captured terminals, rebinding and disconnect before service calls", async () => {
   for (const change of ["recreated", "rebound", "offline", "connecting", "deleted", "different-machine"]) {
     const calls = [], store = new Map(), space = { id: "s", machine: "fixture", active: true,
@@ -116,7 +70,7 @@ test("MCP controls reject stale captured terminals, rebinding and disconnect bef
     assert.deepEqual(calls, [], change);
     const panel = open({ chatMcp: captured });
     await panel.settle();
-    assert.match(panel.text.join(" "), /unavailable|disconnected|connecting|changed/i, change);
+    assert.match(panel.text.join(" "), /gone|offline|connecting|changed/i, change);
     assert.equal(invoked, false, change);
     assert.equal(store.size, 0);
   }
@@ -136,18 +90,18 @@ test("MCP does not guess Bob from a title or focused preset; exact configured sh
   const unbound = open(calls.pop().props);
   unbound.click("chat-action-mcp");
   assert.deepEqual(calls, []);
-  assert.match(unbound.text.join(" "), /preset.*unavailable/i);
+  assert.ok(unbound.tips.includes("Only for agent chats; this one's agent is unknown or changed."));
   store.set('erik-conversations.direct.["s","hermes"]', { id: "target" });
   open().right("chat-target");
   open(calls.pop().props).click("chat-action-mcp");
   const panel = open(calls.pop().props);
   await panel.settle();
   assert.equal(requests[0].preset, "hermes");
-  assert.match(panel.text.join(" "), /metadata unavailable/i);
+  assert.ok(panel.text.includes("Couldn't read this chat's MCP servers."));
   assert.deepEqual([...store], [['erik-conversations.direct.["s","hermes"]', { id: "target" }]]);
 });
 
-test("MCP metadata failures stay unknown and unsupported requests cannot validate or mutate state", async () => {
+test("MCP servers that can't be read show one short line", async () => {
   for (const status of ["unknown", "failed", "unsupported"]) {
     const calls = [], store = new Map(), space = { id: "s", machine: null, active: true,
       tabs: [{ id: "target", status: "working" }] };
@@ -157,47 +111,16 @@ test("MCP metadata failures stay unknown and unsupported requests cannot validat
       terminals: () => [{ address: "t1", created_ms: 1 }], createNativeLaunchProfileService: () => ({
         async describeLaunchProfile() { return { ok: true, value: { target: { machine: null,
           workspace: "s", sourceTab: "target", preset: "copilot" }, runtime: { installed: true },
-          capabilities: { mcp: { status, scope: "inherited", entries: [{ id: "unknown",
-            name: "Fictional unknown", enabled: null, source: "unknown", control: "unsupported",
-            actions: { enable: false, disable: false } }] },
+          capabilities: { mcp: { status, scope: "inherited", entries: [] },
           plugins: { status: "unsupported", scope: "inherited", entries: [] } } } }; },
-        prepareProfileLaunch() { assert.fail("Unsupported request reached preparation"); },
       }) };
     const panel = mount({ chatMcp: target }, [space], calls, store, host);
     await panel.settle();
-    panel.click("mcp-enable-unknown"); panel.click("mcp-disable-unknown"); panel.click("mcp-validate");
-    await panel.settle();
-    assert.match(panel.text.join(" "), /Configured unknown.*current-session effective state: unknown/i);
-    assert.match(panel.text.join(" "), /unavailable.*runtime.*policy/i);
+    assert.deepEqual(panel.text, ["MCP servers", "Couldn't read this chat's MCP servers.", "Done"], status);
     assert.deepEqual(calls, []);
     assert.equal(store.size, 0);
   }
 });
-
-test("MCP preparation rejects metadata revisions without claiming a pending or applied launch", async () => {
-  const calls = [], space = { id: "s", machine: null, active: true, tabs: [{ id: "target" }] };
-  let revision = "first";
-  const real = createLaunchProfileService({ captureTarget: request => ({ machine: null,
-    workspace: "s", sourceTab: "target", preset: "copilot", folder: "fictional-folder" }),
-  readRuntime: async () => ({ installed: true, identity: "fictional", source: "fixture",
-    argv: ["fictional-agent"], flags: { mcpDisable: true } }),
-  readCatalog: async () => ({ status: "unsupported", models: [] }),
-  readConnections: async () => ({ mcp: { status: "ready", scope: "launch", revision, entries: [
-    { id: "fixture", name: "Fictional MCP", enabled: true, source: "user", restriction: "allowed",
-      availability: "detected", control: "launch-only", actions: { enable: false, disable: true } },
-  ] }, plugins: { status: "unsupported", entries: [] } }) });
-  const host = { panes: () => [{ tab: "target", terminal: "t1", program: { key: "copilot" } }],
-    terminals: () => [{ address: "t1", created_ms: 1 }], createNativeLaunchProfileService: () => real };
-  const open = options => mount(options, [space], calls, new Map(), host);
-  open().right("chat-target"); open(calls.pop().props).click("chat-action-mcp");
-  const panel = open(calls.pop().props);
-  await panel.settle(); panel.click("mcp-disable-fixture");
-  revision = "changed"; panel.key("chat-mcp", "enter"); await panel.settle();
-  assert.match(panel.text.join(" "), /Validation failed.*metadata changed/i);
-  assert.doesNotMatch(panel.text.join(" "), /Validated transient/);
-  assert.deepEqual(calls, []);
-});
-
 test("MCP capture rejects ambiguous terminal incarnations instead of selecting the first match", () => {
   const calls = [], space = { id: "s", machine: null, active: true, tabs: [{ id: "target" }] };
   const host = { panes: () => [{ tab: "target", terminal: "t1", program: { key: "copilot" } }],
@@ -206,159 +129,132 @@ test("MCP capture rejects ambiguous terminal incarnations instead of selecting t
   open().right("chat-target"); const menu = open(calls.pop().props);
   menu.click("chat-action-mcp");
   assert.deepEqual(calls, []);
-  assert.match(menu.text.join(" "), /identity unavailable/i);
+  assert.ok(menu.tips.includes("Only for agent chats; this one's agent is unknown or changed."));
 });
 
-test("MCP cancellation drops late validation results and unavailable runtimes never prepare", async () => {
-  for (const installed of [true, false]) {
-    const calls = [], store = new Map(), requests = [], space = { id: "s", machine: null, active: true,
-      tabs: [{ id: "target", status: "working" }] };
-    let finish;
-    const host = { panes: () => [{ tab: "target", terminal: "t1", program: { key: "copilot" } }],
-      terminals: () => [{ address: "t1", created_ms: 1 }], createNativeLaunchProfileService: () => ({
-        async describeLaunchProfile() { return { ok: true, value: {
-          target: { machine: null, workspace: "s", sourceTab: "target", preset: "copilot" },
-          runtime: { installed }, capabilities: { mcp: { status: "ready", scope: "launch", entries: [
-            { id: "fixture", name: "Fictional MCP", enabled: true, source: "user",
-              control: "launch-only", actions: { enable: false, disable: true } },
-          ] }, plugins: { status: "unsupported", scope: "inherited", entries: [] } },
-        } }; },
-        prepareProfileLaunch(request) { requests.push(request); return new Promise(resolve => { finish = resolve; }); },
-      }) };
-    const open = options => mount(options, [space], calls, store, host);
-    open().right("chat-target"); open(calls.pop().props).click("chat-action-mcp");
-    const panel = open(calls.pop().props);
-    await panel.settle(); panel.click("mcp-disable-fixture"); panel.click("mcp-validate");
-    if (installed) {
-      assert.equal(requests.length, 1);
-      panel.key("chat-mcp", "escape");
-      finish({ ok: true, value: {} });
-    } else assert.match(panel.text.join(" "), /runtime unavailable/i);
+function chatControlFixture({ tabs = [{ id: "current", active: true }, { id: "target" }], exec, run } = {}) {
+  const calls = [], interrupts = [];
+  const machineList = [{ name: null, layout: "ready" }, { name: "laptop", layout: "unavailable" }];
+  const space = { id: "s", machine: null, active: true, tabs };
+  const host = {
+    panes: () => [{ pane: "p1", tab: "target", terminal: "t1" }, { pane: "p9", tab: "current", terminal: "t9" }],
+    terminals: () => [{ address: "t1", state: "live" }, { address: "t2", parent: "t1", state: "live" },
+      { address: "t3", parent: "t2", state: "live" }, { address: "t4", parent: "t1", state: "finished" },
+      { address: "t9", state: "live" }],
+    // Another machine being offline must not block this chat.
+    machines: () => machineList,
+    exec: exec ?? (async (bin, args) => { interrupts.push([bin, ...args]); return { code: 0, stdout: "{}", stderr: "" }; }),
+    ...(run ? { run: (...args) => run(space, calls, ...args) } : {}),
+  };
+  const open = options => mount(options, [space], calls, new Map(), host);
+  const dialog = action => {
+    open().right("chat-target");
+    open(calls.pop().props).click(`chat-action-${action}`);
+    return open(calls.pop().props);
+  };
+  return { calls, interrupts, space, machineList, dialog };
+}
+
+test("Close asks once, then ends the chat's subagents and closes its tab", async () => {
+  const f = chatControlFixture();
+  const panel = f.dialog("close");
+  assert.deepEqual(panel.text, ["Close chat?", "Ends the chat and its 2 subagents.", "Cancel", "Close"]);
+  await panel.click("tree-execute"); await panel.idle(); await panel.settle();
+  assert.deepEqual(f.calls, [
+    ["terminal.kill", { terminal: "t3" }], ["terminal.kill", { terminal: "t2" }],
+    ["tab.close", { id: "target", confirmed: true }]]);
+  assert.ok(panel.closed);
+});
+
+test("closing a workspace's last chat keeps the workspace open", async () => {
+  // Like the app, tab.new only adds the tab a moment later.
+  const f = chatControlFixture({ tabs: [{ id: "target", active: true }], run: (space, calls, name, args) => {
+    calls.push([name, args, space.tabs.length]);
+    if (name === "tab.new") Promise.resolve().then(() => space.tabs.push({ id: "fresh" }));
+    return null;
+  } });
+  const panel = f.dialog("close");
+  await panel.click("tree-execute"); await panel.idle();
+  for (let i = 0; i < 5; i++) await panel.settle();
+  assert.deepEqual(f.calls.slice(-2), [["tab.new", { space: "s", focus: false }, 1],
+    ["tab.close", { id: "target", confirmed: true }, 2]]);
+  assert.ok(panel.closed);
+});
+
+test("Stop interrupts the chat and every subagent; Force stop ends them", async () => {
+  const stop = chatControlFixture();
+  const panel = stop.dialog("stop");
+  assert.deepEqual(panel.text, ["Stop chat?", "Interrupts the chat and its 2 subagents.", "Cancel", "Stop"]);
+  await panel.click("tree-execute"); await panel.idle(); await panel.settle();
+  assert.deepEqual(stop.interrupts.map(args => args.slice(0, 3)),
+    [["hc", "interrupt", "t3"], ["hc", "interrupt", "t2"], ["hc", "interrupt", "t1"]]);
+  assert.deepEqual(stop.calls, []);
+  assert.ok(panel.closed);
+  const force = chatControlFixture();
+  const forced = force.dialog("force");
+  assert.deepEqual(forced.text, ["Force stop chat?", "Ends the chat and its 2 subagents now. The chat may close.",
+    "Cancel", "Force stop"]);
+  await forced.click("tree-execute"); await forced.idle(); await forced.settle();
+  assert.deepEqual(force.calls, [["terminal.kill", { terminal: "t3" }], ["terminal.kill", { terminal: "t2" }],
+    ["terminal.kill", { terminal: "t1" }]]);
+});
+
+test("chat commands act on the active chat: close-chat, stop-chat, force-stop-chat, chat-menu, mcp", async () => {
+  const tabs = [{ id: "other" }, { id: "target", active: true }];
+  for (const [command, action] of [["close-chat", "close"], ["stop-chat", "stop"], ["force-stop-chat", "force"]]) {
+    const calls = [], queue = [command];
+    const ui = mount(null, [{ id: "s", machine: null, active: true, tabs }], calls, new Map(),
+      { nextCommand: () => queue.length ? Promise.resolve(queue.shift()) : new Promise(() => {}) });
+    await ui.settle(); await ui.settle();
+    assert.deepEqual(calls.at(-1).props.treeControl, { action, target: { machine: null, space: "s", tab: "target", terminals: [] } });
+  }
+  const calls = [], queue = ["chat-menu"];
+  const ui = mount(null, [{ id: "s", machine: null, active: true, tabs }], calls, new Map(),
+    { nextCommand: () => queue.length ? Promise.resolve(queue.shift()) : new Promise(() => {}) });
+  await ui.settle(); await ui.settle();
+  assert.equal(calls.at(-1).props.chatMenu.tab, "target");
+  assert.equal(calls.at(-1).at, "pointer");
+  const mcpCalls = [], mcpQueue = ["mcp"];
+  mount(null, [{ id: "s", machine: null, active: true, tabs }], mcpCalls, new Map(),
+    { nextCommand: () => mcpQueue.length ? Promise.resolve(mcpQueue.shift()) : new Promise(() => {}) });
+  await ui.settle(); await ui.settle();
+  assert.equal(mcpCalls.at(-1).props.chatMcp.tab, "target");
+});
+
+test("Cancel and Esc leave the chat alone", async () => {
+  for (const gesture of ["cancel", "escape"]) {
+    const f = chatControlFixture();
+    const panel = f.dialog("close");
+    if (gesture === "cancel") panel.click("tree-cancel");
+    else panel.key("tree-control", "escape");
     await panel.settle();
-    assert.equal(requests.length, installed ? 1 : 0);
-    assert.doesNotMatch(panel.text.join(" "), /Validated transient/);
-    assert.equal(store.size, 0);
-    assert.deepEqual(calls, []);
+    assert.deepEqual(f.calls, []);
+    assert.deepEqual(f.interrupts, []);
   }
 });
 
-test("a core-reset address reuse between menu capture and confirmation never stops the replacement", async () => {
-  const roots = [{ address: "t1", parent: null, created_ms: 1 }];
-  const row = { address: "t1", parent: null, created_ms: 2, state: "live", status: { state: "working" } };
-  const lifecycle = [];
-  const calls = [], store = new Map();
-  const space = { id: "s", machine: null, active: true, tabs: [{ id: "target", status: "idle" }] };
-  const host = {
-    panes: () => [{ id: "p1", tab: "target", terminal: "t1" }],
-    terminals: () => roots,
-    notify: () => {},
-    exec: async (_bin, args) => {
-      let value;
-      if (args[0] === "server") value = { core: { id: "replacement-core", name: "local" } };
-      else if (args[0] === "machine") value = { machines: [] };
-      else if (args[0] === "ls") value = { terminals: [row], machines: [] };
-      else if (args[0] === "get") value = row;
-      else { lifecycle.push(args); value = { key: "esc", outcome: "stopped" }; }
-      return { stdout: JSON.stringify(value), code: 0, stderr: "" };
-    },
-  };
-  const open = options => mount(options, [space], calls, store, host);
-  open().right("chat-target");
-  open(calls.pop().props).click("chat-action-stop");
-  const panel = open(calls.pop().props);
-  await panel.settle();
-  panel.click("tree-execute"); await panel.settle();
-  assert.deepEqual(lifecycle, []);
-  assert.match(panel.text.join(" "), /Incomplete/);
+test("a failed stop shows one short line and keeps the dialog open", async () => {
+  const f = chatControlFixture({ exec: async (_bin, args) =>
+    ({ code: args[1] === "t2" ? 1 : 0, stdout: "{}", stderr: "fictional failure" }) });
+  const panel = f.dialog("stop");
+  await panel.click("tree-execute"); await panel.idle(); await panel.settle();
+  assert.ok(panel.text.includes("Couldn't stop 1 of 3."));
+  assert.ok(!panel.closed);
 });
 
-for (const action of ["force", "close"]) test(`mounted menu ${action} cancellation preserves focus and groups without lifecycle commands`, async () => {
-  const calls = [], lifecycle = [], store = new Map([["erik-conversations.v1.s",
-    [{ id: 1, name: "Keep group", members: ["target"], folded: false, tint: 0 }]]]);
-  const original = structuredClone([...store]);
-  const space = { id: "s", machine: null, active: true, tabs: [
-    { id: "current", active: true, status: "idle" }, { id: "target", status: "working" },
-  ] };
-  const row = { address: "t1", parent: null, created_ms: 1, state: "live", status: { state: "working" } };
-  const host = {
-    panes: () => [{ pane: "p1", tab: "target", terminal: "t1" }],
-    terminals: () => [{ address: "t1", parent: null, created_ms: 1 }],
-    notify: () => {},
-    exec: async (_bin, args) => {
-      let value;
-      if (args[0] === "server") value = { core: { id: "fictional", name: "local" } };
-      else if (args[0] === "machine") value = { machines: [] };
-      else if (args[0] === "ls") value = { terminals: [row], machines: [] };
-      else { lifecycle.push(args); value = row; }
-      return { code: 0, stdout: JSON.stringify(value), stderr: "" };
-    },
-  };
-  const open = options => mount(options, [space], calls, store, host);
-  open().right("chat-target");
-  open(calls.pop().props).click(`chat-action-${action}`);
-  const options = calls.pop().props;
-  assert.equal(options.treeControl.target.tab, "target");
-  const panel = open(options);
-  await panel.settle();
-  assert.match(panel.text.join(" "), /no retained transcript guarantee/i);
-  if (action === "close") assert.match(panel.text.join(" "), /whole clicked tab/);
-  panel.key("tree-control", "escape");
-  panel.click("tree-execute"); await panel.settle();
-  assert.deepEqual(lifecycle, []);
-  assert.deepEqual([...store], original);
-  assert.equal(space.tabs[0].active, true);
-});
-
-test("mounted menu Stop requires an explicit root and reaches visible-child descendants while preserving inactive unread/grouped chats", async () => {
-  const calls = [], controls = [], store = new Map([["erik-conversations.v1.s",
-    [{ id: 1, name: "Keep group", members: ["target"], folded: false, tint: 0 }]]]);
-  const space = { id: "s", machine: null, active: true, tabs: [
-    { id: "current", active: true, status: "idle" }, { id: "target", status: "idle" }, { id: "child", status: "idle" },
-  ] };
-  const rows = [{ address: "t1", state: "live", status: { state: "idle" } },
-    { address: "t2", parent: "t1", state: "live", status: { state: "idle" } },
-    { address: "t3", parent: "t2", state: "live", status: { state: "idle" }, die_with_parent: false },
-    { address: "t4", state: "live", status: { state: "idle" } },
-    { address: "t9", state: "live", status: { state: "idle" } }];
-  const host = {
-    panes: () => [{ pane: "p1", tab: "target", terminal: "t1" }, { pane: "p2", tab: "child", terminal: "t2" },
-      { pane: "p4", tab: "target", terminal: "t4" },
-      { pane: "p9", tab: "current", terminal: "t9" }],
-    terminals: () => rows.map(t => ({ ...t, status: t.status.state })),
-    notify: notice => calls.push({ notice }),
-    exec: async (_, args) => {
-      let response;
-      if (args[0] === "server") response = { core: { id: "fictional", name: "fictional-host" } };
-      else if (args[0] === "machine") response = { machines: [] };
-      else if (args[0] === "ls") response = { terminals: structuredClone(rows), hidden_finished: 0, machines: [] };
-      else if (args[0] === "interrupt") {
-        controls.push(["interrupt", args[1]]);
-        response = { key: "esc", outcome: args[1] === "t1" ? "stopped" : "still_working" };
-      } else assert.fail(`Unexpected control ${args[0]}`);
-      return { code: 0, stdout: JSON.stringify(response), stderr: "" };
-    },
-  };
-  const open = options => mount(options, [space], calls, store, host);
-  open().right("chat-target");
-  open(calls.pop().props).click("chat-action-unread");
-  const original = structuredClone([...store]);
-  rows[1].status.state = rows[2].status.state = rows[3].status.state = "working";
-  open().right("chat-target");
-  const menu = open(calls.pop().props);
-  menu.click("chat-action-stop");
-  const panel = open(calls.pop().props);
-  await panel.settle();
-  panel.click("tree-execute");
-  assert.deepEqual(controls, [], "independent roots cannot be chosen from incidental focus");
-  panel.click("tree-root-t1"); await panel.settle();
-  assert.match(panel.text.join(" "), /t1.*3.*recursive/);
-  panel.click("tree-execute");
-  await panel.settle();
-  assert.deepEqual(controls, [["interrupt", "t1"], ["interrupt", "t2"], ["interrupt", "t3"]]);
-  assert.match(panel.text.join(" "), /Incomplete.*3.*Survivors: t2, t3/);
-  assert.deepEqual([...store], original);
-  assert.equal(space.tabs[0].active, true);
-  assert.ok(calls.some(c => c.notice?.body?.includes("t2, t3")));
+test("a chat that is gone or on an offline machine can't be closed, and says why", async () => {
+  const f = chatControlFixture();
+  const panel = f.dialog("close");
+  f.space.tabs = f.space.tabs.filter(tab => tab.id !== "target");
+  await panel.click("tree-execute"); await panel.idle(); await panel.settle();
+  assert.ok(panel.text.includes("This chat is already gone."));
+  assert.deepEqual(f.calls, []);
+  const remote = chatControlFixture();
+  const offline = remote.dialog("close");
+  remote.machineList[0].layout = "unavailable";
+  await offline.click("tree-execute"); await offline.idle(); await offline.settle();
+  assert.ok(offline.text.includes("Its machine is offline."));
+  assert.deepEqual(remote.calls, []);
 });
 
 test("manual unread persists through runtime changes and clears only on deliberate chat opening", async () => {
@@ -490,7 +386,7 @@ test("chat menus capture the pointer and inactive chat without selecting or muta
   const ui = mount(null, [space], calls, store, host);
   ui.right("chat-remote/target", { position: { x: 997, y: 731 } });
   assert.equal(ui.stopped, 1);
-  assert.deepEqual(calls, [{ mod: "erik-conversations", kind: "popup", width: 236,
+  assert.deepEqual(calls, [{ mod: "erik-conversations", kind: "popup", frame: "none", width: 236,
     at: { x: 997, y: 731 }, props: { chatMenu: {
       machine: "remote", space: "remote/s", tab: "remote/target", terminals: ["remote/root"],
     } } }]);
@@ -563,7 +459,7 @@ test("chat menus skip disabled Rename, cancel safely and explain connecting or s
   const host = { machines: () => [{ name: null, layout }] };
   const options = { chatMenu: { machine: null, space: "s", tab: "t", terminals: [] } };
   const menu = mount(options, [space], calls, new Map(), host);
-  assert.ok(menu.text.includes("Machine connecting. Wait to rename."));
+  assert.ok(menu.tips.includes("Machine connecting. Wait to rename."));
   menu.click("chat-action-rename");
   assert.deepEqual(calls, []);
   menu.key("chat-menu", "down");
@@ -571,7 +467,7 @@ test("chat menus skip disabled Rename, cancel safely and explain connecting or s
   assert.equal(calls.pop().props.tab, "t");
   layout = "unavailable";
   const cancel = mount(options, [space], calls, new Map(), host);
-  assert.ok(cancel.text.includes("Machine disconnected. Reconnect to rename."));
+  assert.ok(cancel.tips.includes("Machine disconnected. Reconnect to rename."));
   cancel.key("chat-menu", "escape");
   cancel.click("chat-action-edit");
   assert.deepEqual(calls, []);
@@ -580,10 +476,24 @@ test("chat menus skip disabled Rename, cancel safely and explain connecting or s
   space.tabs = [];
   stale.click("chat-action-rename");
   await stale.settle();
-  assert.ok(stale.text.includes("Chat no longer available"));
+  assert.ok(stale.tips.includes("Chat no longer available"));
   stale.key("chat-menu", "up");
   stale.key("chat-menu", "enter");
   assert.deepEqual(calls, []);
+});
+
+test("the chat menu is a compact Windows-style list: short labels, groups, reasons only on hover", async () => {
+  const space = { id: "s", machine: null, tabs: [{ id: "t", status: "idle" }] };
+  const host = { panes: () => [{ tab: "t", terminal: "root" }],
+    terminals: () => [{ address: "root", state: "live", status: "idle" }] };
+  const menu = mount({ chatMenu: { machine: null, space: "s", tab: "t", terminals: ["root"] } }, [space], [], new Map(), host);
+  assert.deepEqual(menu.text, ["Rename", "Edit chat…", "New group…", "Mark unread", "MCP servers…",
+    "Stop…", "Force stop…", "Close…"]);
+  assert.ok(menu.tips.includes("Only for agent chats; this one's agent is unknown or changed."), "why MCP servers is greyed shows on hover");
+  space.tabs = [];
+  await menu.settle();
+  assert.ok(!menu.text.includes("Chat no longer available"), "reasons never push rows apart");
+  assert.ok(menu.tips.includes("Chat no longer available"));
 });
 
 test("chat menu activation revalidates captured machine and space, never incidental focus", () => {
@@ -691,11 +601,8 @@ test("draft setup puts title first and agent then project in a read-only row wit
   });
   ui.click("new-chat");
   await ui.settle();
-  assert.ok(ui.text.includes("Title (optional)"));
-  assert.ok(ui.text.includes("Agent: Copilot"));
-  assert.ok(ui.text.includes("Project: s"));
-  assert.ok(ui.text.indexOf("Title (optional)") < ui.text.indexOf("Agent: Copilot"));
-  assert.ok(ui.text.indexOf("Agent: Copilot") < ui.text.indexOf("Project: s"));
+  assert.ok(ui.newChat, "New chat opens as its own window");
+  assert.deepEqual(ui.text.slice(0, 5), ["New chat", "Agent", "Copilot", "Project", "s"]);
   assert.equal(ui.inputCount, 1);
   assert.ok(!ui.has("chat-details") && !ui.has("copilot") && !ui.has("shell"));
   assert.ok(!ui.text.some(text => /folder|directory|workspace root|More options/i.test(text)));
@@ -722,13 +629,12 @@ function profileFixture(remembered = []) {
 
 function canonicalProfileFixture(workspace = "s") {
   const store = new Map(), prepared = [], verified = [];
-  let writes = 0, unavailable = false;
+  let writes = 0, unavailable = false, folder = "/fictional-transient";
   const captured = { context: { machine: null, workspaceId: workspace }, source: null, name: "Fictional" };
   const host = {
     captureTarget: request => {
       if (unavailable) throw new Error("Fictional target unavailable");
-      return { machine: null, workspace, sourceTab: null, sourcePane: null,
-        folder: "/fictional-transient", ...request };
+      return { machine: null, workspace, sourceTab: null, sourcePane: null, ...request, folder };
     },
     readRuntime: async target => ({ installed: true, identity: target.preset, revision: "fictional-1",
       argv: target.preset === "shell" ? [] : [`fictional-${target.preset}`],
@@ -756,7 +662,7 @@ function canonicalProfileFixture(workspace = "s") {
     return result;
   } };
   return { service, host, store, captured, prepared, verified, get writes() { return writes; },
-    failTarget: value => { unavailable = value; } };
+    failTarget: value => { unavailable = value; }, setFolder: value => { folder = value; } };
 }
 
 test("canonical bridge inherits saved Agent and Remember false without writing or exposing launch context", async () => {
@@ -843,6 +749,139 @@ test("canonical owner isolation rejects superseded failed closed and post-Apply 
   assert.equal(f.writes, 0);
 });
 
+test("native setup launches the prepared chat once and remembers only after terminal confirmation", async () => {
+  const f = canonicalProfileFixture(), bridge = createChatProfileBinding(f.service), calls = [];
+  const space = { id: "s", active: true, machine: null, folder: "/fictional-transient", tabs: [] };
+  const livePanes = [], liveTerminals = [];
+  const ui = mount(null, [space], calls, f.store, {
+    launchProfiles: bridge, settingsBinding: bridge, nativeDispatch: true,
+    knownAgents: async () => [{ key: "copilot", installed: true, run: ["fictional-copilot"] }],
+    panes: () => livePanes, terminals: () => liveTerminals,
+  });
+  ui.click("new-chat"); await ui.settle();
+  ui.input(0, "Fictional launch");
+  ui.click("chat-model"); await ui.settle();
+  ui.click("chat-model-option-1"); await ui.settle();
+  ui.click("chat-remember-model");
+  await ui.click("chat-submit"); await ui.idle(); await ui.settle();
+  const launches = calls.filter(call => Array.isArray(call) && call[0] === "tab.new");
+  assert.equal(launches.length, 1, "Start chat must dispatch instead of showing an integration placeholder");
+  assert.deepEqual(launches[0][1].argv, ["fictional-copilot", "--model", "fictional-model", "--mode", "autopilot"]);
+  assert.equal(launches[0][1].folder, undefined, "native inherited-folder fallback is preserved");
+  assert.equal(f.writes, 0, "dispatch alone must not remember a setup");
+  space.tabs.push({ id: "new", named: true, name: launches[0][1].name });
+  await ui.settle(); await ui.settle();
+  assert.equal(f.verified.length, 0, "a tab alone is not proof of terminal creation");
+  livePanes.push({ tab: "new", pane: "new-pane", terminal: "new-terminal", program: { key: "copilot" } });
+  liveTerminals.push({ address: "new-terminal", state: "live", created_ms: 123 });
+  await ui.settle(); await ui.settle();
+  assert.equal(f.verified.length, 1);
+  assert.equal(f.verified[0].snapshot, f.prepared[0].snapshot);
+  const current = await f.service.describeLaunchProfile({ machine: null, workspace: "s" });
+  assert.equal(current.value.state.rememberModel, false);
+  assert.equal(current.value.draft.model, null);
+  assert.equal(ui.newChat, null, "the box closes once the chat starts");
+  assert.equal(calls.filter(call => Array.isArray(call) && call[0] === "tab.new").length, 1);
+});
+
+test("native setup rejects refreshed explicit-folder drift and dispatches matching captured folders", async () => {
+  for (const scope of ["workspace", "chat"]) {
+    for (const changed of [false, true]) {
+      const f = canonicalProfileFixture(), bridge = createChatProfileBinding(f.service), calls = [];
+      const space = { id: "s", active: true, machine: null, folder: "/native",
+        tabs: [{ id: "source", active: true }] };
+      let folder = "/original";
+      f.setFolder(folder);
+      const saveFolder = value => scope === "workspace"
+        ? f.store.set(workspaceKey(space), { root: value })
+        : f.store.set(chatFolderKey(space, "source"), value);
+      saveFolder(folder);
+      const ui = mount(null, [space], calls, f.store, {
+        launchProfiles: bridge, settingsBinding: bridge, nativeDispatch: true,
+        knownAgents: async () => [{ key: "copilot", installed: true, run: ["fictional-copilot"] }],
+      });
+      ui.click("new-chat"); await ui.settle();
+      if (changed) { folder = "/changed"; saveFolder(folder); f.setFolder(folder); }
+      ui.click("chat-model"); await ui.settle();
+      ui.click("chat-model-option-1"); await ui.settle();
+      await ui.click("chat-submit"); await ui.idle(); await ui.settle();
+      assert.equal(f.prepared.length, 1, "the refreshed profile itself is valid");
+      assert.equal(f.prepared[0].native.folder, folder);
+      const launches = calls.filter(call => Array.isArray(call) && call[0] === "tab.new");
+      assert.equal(launches.length, changed ? 0 : 1, `${scope} folder drift must not dispatch`);
+      if (changed) {
+        assert.ok(ui.text.includes("The folder changed. Open New chat again."));
+        assert.equal(f.writes, 0);
+      } else assert.equal(launches[0][1].folder, "/original");
+    }
+  }
+});
+
+test("production startup connects New chat setup and Terminal preserves the source and newer focus", async () => {
+  const f = canonicalProfileFixture(), calls = [], livePanes = [], liveTerminals = [];
+  const space = { id: "s", active: true, machine: null, folder: "/fictional-transient", tabs: [] };
+  const other = { id: "other", active: false, machine: null, folder: "/other", tabs: [] };
+  let verifier;
+  const host = {
+    nativeProfiles: true,
+    createNativeLaunchProfileService: options => {
+      verifier = options.verifyNativeCreation;
+      f.host.verifyNativeCreation = options.verifyNativeCreation;
+      return f.service;
+    },
+    knownAgents: async () => [{ key: "copilot", installed: true, run: ["fictional-copilot"] }],
+    panes: () => livePanes, terminals: () => liveTerminals,
+  };
+  const ui = mount(null, [space, other], calls, f.store, host);
+  ui.click("new-chat"); await ui.settle();
+  assert.ok(ui.has("chat-model") && ui.has("chat-advanced-settings"));
+  ui.click("chat-advanced-settings");
+  const editor = ui.openOverlay(); await editor.settle();
+  editor.click("advanced-agent"); await editor.settle();
+  editor.click("advanced-agent-option-1"); await editor.settle();
+  editor.click("advanced-apply"); await ui.settle();
+  assert.ok(ui.text.includes("Terminal"));
+  space.active = false; other.active = true;
+  await ui.click("chat-submit"); await ui.idle(); await ui.settle();
+  const launch = calls.find(call => Array.isArray(call) && call[0] === "tab.new")[1];
+  assert.equal(launch.space, "s");
+  assert.equal(launch.focus, false);
+  assert.equal(launch.argv, undefined);
+  assert.equal(launch.folder, undefined);
+  assert.equal(f.writes, 0);
+  space.tabs.push({ id: "terminal", named: true, name: launch.name, index: 1 });
+  livePanes.push({ tab: "terminal", pane: "p", terminal: "t", program: { key: "shell" } });
+  liveTerminals.push({ address: "t", state: "live", created_ms: 99 });
+  await ui.settle(); await ui.settle();
+  assert.ok(f.writes > 0, "native verification permits confirmed Terminal remembrance");
+  assert.equal(await verifier(f.prepared[0].snapshot, { source: "native-reconciliation",
+    status: "created", attemptId: f.prepared[0].snapshot.attemptId, machine: null, workspace: "s", tabId: "other" }), false);
+  assert.equal(calls.filter(call => Array.isArray(call) && call[0] === "tab.rename").length, 0);
+  space.tabs[0].name = "Manual name";
+  await ui.settle();
+  assert.ok(!calls.some(call => Array.isArray(call) && call[0] === "tab.rename"));
+});
+
+test("production setup cancellation starts nothing and discovery failure stays actionable", async () => {
+  for (const failed of [false, true]) {
+    const f = canonicalProfileFixture(), calls = [];
+    if (failed) f.failTarget(true);
+    const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, f.store, {
+      nativeProfiles: true, createNativeLaunchProfileService: () => f.service,
+      knownAgents: async () => [{ key: "copilot", installed: true }],
+    });
+    ui.click("new-chat"); await ui.settle();
+    if (failed) {
+      assert.ok(ui.has("chat-settings-retry"));
+      await ui.click("chat-submit"); await ui.idle(); await ui.settle();
+      assert.ok(ui.text.some(text => /Setup unavailable/.test(text)));
+    }
+    ui.click("chat-cancel");
+    assert.ok(!calls.some(call => Array.isArray(call) && call[0] === "tab.new"));
+    assert.equal(f.writes, 0);
+  }
+});
+
 test("canonical controller preserves saved and staged Remember false while native dispatch stays disconnected", async () => {
   const f = canonicalProfileFixture();
   const description = (await f.service.describeLaunchProfile({ machine: null, workspace: "s" })).value;
@@ -854,13 +893,13 @@ test("canonical controller preserves saved and staged Remember false while nativ
     knownAgents: async () => [{ key: "copilot", installed: true }],
   });
   ui.click("new-chat"); await ui.settle();
-  assert.ok(ui.text.includes("☐ Remember model"));
+  assert.ok(ui.labels.includes("Remember model, not checked"));
   assert.ok(!ui.text.some(text => /not a function|Unsupported launch-profile/.test(text)));
   ui.click("chat-model"); await ui.settle();
   ui.click("chat-model-option-1"); await ui.settle();
-  assert.ok(ui.text.includes("☐ Remember model"));
-  await ui.click("chat-submit"); await ui.settle();
-  assert.ok(ui.text.includes("Settings launch integration pending. No chat was started."));
+  assert.ok(ui.labels.includes("Remember model, not checked"));
+  await ui.click("chat-submit"); await ui.idle(); await ui.settle();
+  assert.ok(ui.text.includes("Starting chats isn't connected in this build."));
   assert.equal(f.writes, writes);
   assert.deepEqual(calls, []);
 });
@@ -881,7 +920,7 @@ test("canonical Retry recovers the saved preference and clears only discovery er
   assert.ok(ui.text.some(text => /Setup unavailable/.test(text)));
   f.failTarget(false);
   ui.click("chat-settings-retry"); await ui.flush();
-  assert.ok(ui.text.includes("☐ Remember model"));
+  assert.ok(ui.labels.includes("Remember model, not checked"));
   assert.ok(!ui.text.some(text => /Setup unavailable/.test(text)));
   assert.equal(ui.inputValue(0), "Keep the recovered draft");
 
@@ -897,11 +936,22 @@ test("canonical Retry recovers the saved preference and clears only discovery er
   assert.ok(ui.text.some(text => /Setup unavailable/.test(text)));
   f.failTarget(false);
   ui.click("chat-settings-retry"); await ui.flush();
-  assert.ok(ui.text.includes("☐ Remember model"), "explicit false survives a newer saved true");
+  assert.ok(ui.labels.includes("Remember model, not checked"), "explicit false survives a newer saved true");
   assert.ok(!ui.text.some(text => /Setup unavailable/.test(text)));
   assert.equal(f.writes, explicitWrites);
   assert.equal(explicitWrites, writes + 1);
   assert.deepEqual(calls, []);
+});
+
+test("closing New chat also closes its Advanced settings window", async () => {
+  const f = canonicalProfileFixture(), binding = createChatProfileBinding(f.service);
+  const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], [], f.store,
+    { launchProfiles: binding, settingsBinding: binding, knownAgents: async () => [{ key: "copilot", installed: true }] });
+  ui.click("new-chat"); await ui.settle();
+  ui.click("chat-advanced-settings");
+  const editor = ui.openOverlay(); await editor.settle();
+  ui.click("chat-cancel"); await ui.settle();
+  assert.equal(editor.view.closed, true);
 });
 
 test("canonical editor owns accepted refreshes and filters changed or empty writable groups", async () => {
@@ -913,17 +963,17 @@ test("canonical editor owns accepted refreshes and filters changed or empty writ
   ui.click("new-chat"); await ui.settle();
   ui.click("chat-advanced-settings");
   const editor = ui.openOverlay();
-  await editor.click("advanced-save");
+  await editor.click("advanced-save"); await editor.idle();
   assert.equal(f.writes, 0);
   await editor.settle();
   assert.equal(owners.size, 2);
   editor.click("advanced-agent"); await editor.settle();
   editor.click("advanced-agent-option-1"); await editor.settle();
-  await editor.click("advanced-save"); await editor.settle();
-  assert.ok(editor.text.includes("Project defaults saved. Cancel will not undo this save."));
+  editor.click("advanced-save"); await editor.settle();
+  assert.ok(editor.labels.includes("Save as project defaults, checked"));
+  editor.click("advanced-apply"); await editor.idle(); await ui.idle();
   assert.equal((await f.service.describeLaunchProfile({ machine: null, workspace: "s" })).value.target.preset, "shell");
-  editor.click("advanced-apply"); await ui.settle();
-  assert.ok(ui.text.includes("Agent: Terminal"));
+  assert.ok(ui.text.includes("Terminal"));
   assert.ok(!calls.some(call => Array.isArray(call) && call[0] === "tab.new"));
 
   const empty = canonicalProfileFixture(), base = createChatProfileBinding(empty.service);
@@ -936,9 +986,34 @@ test("canonical editor owns accepted refreshes and filters changed or empty writ
     { ...host, launchProfiles: noFields, settingsBinding: noFields });
   disabled.click("new-chat"); await disabled.settle(); disabled.click("chat-advanced-settings");
   const readOnly = disabled.openOverlay(); await readOnly.settle();
-  await readOnly.click("advanced-save"); await readOnly.settle();
+  await readOnly.click("advanced-save"); await readOnly.idle(); await readOnly.settle();
+  assert.ok(readOnly.labels.includes("Save as project defaults, not checked"));
+  await readOnly.click("advanced-apply"); await readOnly.idle(); await readOnly.settle();
   assert.equal(saves, 0);
   assert.equal(empty.writes, 0);
+});
+
+test("Apply still applies when the ticked project defaults have nothing left to save", async () => {
+  const f = canonicalProfileFixture(), base = createChatProfileBinding(f.service);
+  let writable = true;
+  const binding = { ...base, describe: async (...args) => {
+    const view = await base.describe(...args);
+    return writable ? view : { ...view, defaults: { state: "ready", fields: [] } };
+  } };
+  const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], [], f.store,
+    { launchProfiles: binding, settingsBinding: binding, knownAgents: async () => [{ key: "copilot", installed: true }] });
+  ui.click("new-chat"); await ui.idle();
+  ui.click("chat-advanced-settings");
+  const editor = ui.openOverlay(); await editor.idle();
+  editor.click("advanced-save"); await editor.idle();
+  assert.ok(editor.labels.includes("Save as project defaults, checked"));
+  writable = false;
+  editor.click("advanced-agent"); await editor.idle();
+  editor.click("advanced-agent-option-1"); await editor.idle();
+  editor.click("advanced-apply"); await editor.idle(); await ui.idle();
+  assert.equal(editor.view.closed, true);
+  assert.ok(ui.text.includes("Terminal"));
+  assert.equal(f.writes, 0);
 });
 
 test("canonical bridge prepares ordered exact RAM proof and remembers only through its creating service", async () => {
@@ -1069,18 +1144,10 @@ test("v1 connection presentation separates requested opaque-ID intent from confi
     machines: () => [{ name: "fictional", layout: "ready" }],
   });
   ui.click("new-chat"); await ui.flush();
-  assert.ok(ui.text.includes("MCPs: 1 selected + unknown · 3 detected"));
-  assert.ok(ui.text.includes("Plugins: 1 selected · 1 detected"));
-  assert.ok(ui.tips.some(tip => /Enabled MCP/.test(tip) && /Disabled MCP/.test(tip) &&
-    /Builtin MCP/.test(tip) && /policy unverified/i.test(tip) && /not.*health/i.test(tip)));
-  const renders = ui.renderCount;
-  assert.ok(!ui.visibleText.some(text => text.includes("Disabled MCP")));
-  ui.focus("chat-summary-mcp"); await ui.flush();
-  assert.ok(ui.visibleText.some(text => text.includes("Disabled MCP") && /enable requested/i.test(text)));
-  ui.focus("chat-summary-plugins"); await ui.flush();
-  assert.ok(!ui.visibleText.some(text => text.includes("Disabled MCP")));
-  assert.ok(ui.visibleText.some(text => text.includes("Fictional addon")));
-  assert.equal(ui.renderCount, renders);
+  assert.ok(ui.text.includes("1 MCP + unknown · 1 plugin"));
+  assert.ok(ui.tips.some(tip => /Enabled MCP \(off\)/.test(tip) && /Disabled MCP(?! \()/.test(tip) &&
+    /Builtin MCP \(unknown\)/.test(tip) && /policy unverified/i.test(tip) && /Fictional addon/.test(tip)));
+  assert.ok(!ui.text.some(text => /Disabled MCP|Fictional addon/.test(text)), "names stay on hover");
   assert.deepEqual(description, before);
   assert.equal(store.size, 0);
   assert.deepEqual(calls, []);
@@ -1109,16 +1176,15 @@ test("v1 Advanced stages canonical per-chat requests while policy restrictions a
   ui.click("chat-remember-model");
   ui.click("chat-advanced-settings");
   const editor = ui.openOverlay(); await editor.flush();
-  assert.ok(editor.text.some(text => /Blocked MCP.*policy blocked/i.test(text)));
-  assert.ok(editor.text.some(text => /Required MCP.*policy required/i.test(text)));
-  editor.click("advanced-connections"); await editor.flush();
+  assert.ok(editor.text.includes("Blocked MCP") && editor.tips.some(tip => /policy blocked/i.test(tip)));
+  assert.ok(editor.text.includes("Required MCP") && editor.tips.some(tip => /policy required/i.test(tip)));
   const unchanged = edits.length;
   for (const id of ["advanced-mcp-opaque-blocked", "advanced-mcp-opaque-required", "advanced-plugins-opaque-addon"]) {
     editor.click(id); await editor.flush();
   }
   assert.equal(edits.length, unchanged);
   editor.click("advanced-mcp-opaque-disabled"); await editor.flush();
-  assert.ok(editor.text.some(text => /Request enable.*policy unverified/i.test(text)));
+  assert.ok(editor.text.some(text => text === "On") && editor.tips.some(tip => /policy unverified/i.test(tip)));
   editor.click("advanced-mcp-opaque-disabled-option-1"); await editor.flush();
   assert.deepEqual(edits.at(-1).connections, { mcp: { enabled: ["opaque-disabled"], disabled: [] },
     builtins: null, plugins: { enabled: [], disabled: [] } });
@@ -1137,8 +1203,8 @@ test("v1 Advanced stages canonical per-chat requests while policy restrictions a
   editor.click("advanced-mcp-opaque-user-option-2"); await editor.flush();
   assert.deepEqual(edits.at(-1).connections.mcp.disabled, ["opaque-user"]);
   editor.click("advanced-apply"); await ui.flush();
-  assert.ok(ui.text.includes("MCPs: 2 selected · 5 detected"));
-  assert.ok(ui.text.some(text => /policy unverified/i.test(text)));
+  assert.ok(ui.text.includes("2 MCPs · 1 plugin"));
+  assert.ok(ui.tips.some(tip => /policy unverified/i.test(tip)));
   assert.deepEqual(description, before);
   assert.ok(!JSON.stringify(edits).includes("Disabled MCP"));
   assert.deepEqual(calls.filter(Array.isArray), []);
@@ -1175,25 +1241,24 @@ test("v1 unavailable discovery preserves explicit intent and keeps model, reason
       machines: () => [{ name: "fictional", layout: "ready" }],
     });
     ui.click("new-chat"); await ui.flush();
-    assert.ok(ui.text.includes("Model: removed-model"));
-    assert.ok(ui.text.includes(status === "empty" ? "MCPs: 1 selected · 0 detected" : `MCPs: ${status}`));
+    assert.ok(ui.text.includes("removed-model"));
+    assert.ok(ui.text.includes(status === "empty" ? "1 MCP · 1 plugin" : "MCPs unavailable · 1 plugin"), status);
     assert.ok(ui.tips.some(tip => tip.includes("removed-opaque") && /unavailable/i.test(tip)));
     assert.ok(!Object.hasOwn(edits.at(-1), "connections"), "opening must not silently clear saved intent");
     ui.click("chat-model"); await ui.flush();
     ui.click("chat-model-option-0"); await ui.flush();
     assert.equal(edits.at(-1).model, null);
-    assert.ok(ui.text.includes("Model: Inherit runtime"));
+    assert.ok(ui.text.includes("Default"));
     ui.click("chat-reasoning"); await ui.flush();
     ui.click("chat-reasoning-option-0"); await ui.flush();
     assert.equal(edits.at(-1).reasoning, null);
     ui.click("chat-advanced-settings");
     const editor = ui.openOverlay(); await editor.flush();
-    assert.ok(editor.text.some(text => text.includes("removed-opaque") && /unavailable/i.test(text)));
-    editor.click("advanced-connections"); await editor.flush();
+    assert.ok(editor.text.some(text => text.includes("removed-opaque")) && editor.tips.some(tip => /unavailable/i.test(tip)));
     editor.click("advanced-connections-inherit"); await editor.flush();
     assert.equal(edits.at(-1).connections, null);
     editor.click("advanced-apply"); await ui.flush();
-    assert.ok(ui.text.includes(status === "empty" ? "MCPs: 0 selected · 0 detected" : `MCPs: ${status}`),
+    assert.ok(ui.text.includes(status === "empty" ? "0 MCPs · 1 plugin" : "MCPs unavailable · 1 plugin"),
       "resetting intent must preserve the catalog's actual known/unknown state");
     assert.ok(!ui.tips.some(tip => tip.includes("removed-opaque")));
     assert.deepEqual(description, before);
@@ -1210,7 +1275,7 @@ test("v1 presentation projects every supplied model and staged effort without ex
     rememberModel: false,
   });
   assert.deepEqual(view.model.options.map(option => option.label),
-    ["Inherit runtime", "Fictional A (first)", "Fictional B (second)"]);
+    ["Default", "Fictional A (first)", "Fictional B (second)"]);
   assert.deepEqual(view.model.options[2].intent, { id: "fictional-b", provider: "second" });
   assert.equal(view.model.value, view.model.options[2].id);
   assert.deepEqual(view.reasoning.options.map(option => option.id), [null, "max"]);
@@ -1250,7 +1315,7 @@ test("v1 model restrictions stay visible but unavailable and ambiguous identitie
   });
   ui.click("new-chat"); await ui.flush();
   ui.click("chat-model"); await ui.flush();
-  assert.ok(ui.text.some(text => text.includes("Fictional B (second)") && text.includes("disabled")));
+  assert.ok(ui.text.includes("Fictional B (second)") && ui.tips.includes("disabled"));
   ui.click("chat-model-option-2"); await ui.flush();
   assert.equal(descriptions, 1);
   assert.deepEqual(calls, []);
@@ -1260,7 +1325,7 @@ test("v1 reasoning distinguishes inherited unknown absent and runtime-restricted
   const description = v1ProfileDescription();
   let view = projectChatProfile(description);
   assert.equal(view.model.value, null);
-  assert.equal(view.model.label, "Inherit runtime");
+  assert.equal(view.model.label, "Default");
   assert.equal(view.reasoning.value, null);
   assert.deepEqual(view.reasoning.options.map(option => option.id), [null]);
   description.draft = { model: { id: "fictional-a", provider: "first" }, reasoning: null, autopilot: null };
@@ -1318,12 +1383,13 @@ test("v1 failed discovery preserves explicit selection and leaves pending connec
   });
   ui.click("new-chat"); await ui.flush();
   ui.click("chat-model"); await ui.flush();
-  assert.ok(ui.text.includes("Inherit runtime"));
+  assert.ok(ui.text.includes("Default"));
   ui.click("chat-advanced-settings");
   const editor = ui.openOverlay(); await editor.flush();
-  assert.ok(editor.text.includes("☐ Autopilot: Inherited"));
-  assert.ok(editor.text.includes("Project defaults integration pending."));
+  assert.ok(editor.labels.includes("Autopilot, off"));
+  assert.ok(editor.tips.includes("Project defaults integration pending."));
   editor.click("advanced-save"); await editor.flush();
+  await editor.click("advanced-apply"); await editor.idle(); await editor.flush();
   assert.equal(saves, 0);
 });
 
@@ -1389,7 +1455,7 @@ test("asynchronous creation retains its original service and exact snapshot afte
   ui.click("new-chat"); await ui.settle();
   const dispatched = ui.click("chat-submit");
   ui.configureLaunchProfiles(profileFixture(replacementRecords));
-  release(); await dispatched;
+  release(); await dispatched; await ui.idle();
   space.tabs.push({ id: "native", name: calls[0][1].name, named: true });
   await ui.settle(); await ui.settle();
   assert.equal(recorded.length, 1);
@@ -1413,11 +1479,13 @@ test("launch bookkeeping excludes raw snapshots and private native context inclu
   } });
   adapter.recordSuccessfulProfileLaunch = () => ({ ok: false,
     errors: [{ code: "storage-invalid", message: marker }] });
+  const notes = [];
   const ui = mount(null, [space], calls, store, {
     launchProfiles: adapter, knownAgents: async () => [{ key: "copilot", installed: true }],
     setShared(key, value) { writes.push(structuredClone(value)); store.set(key, structuredClone(value)); },
+    notify: note => notes.push(note),
   });
-  ui.click("new-chat"); await ui.settle(); await ui.click("chat-submit");
+  ui.click("new-chat"); await ui.settle(); await ui.click("chat-submit"); await ui.idle();
   space.tabs.push({ id: "native", name: calls[0][1].name, named: true });
   await ui.settle(); await ui.settle();
   assert.ok(writes.length > 1);
@@ -1426,7 +1494,8 @@ test("launch bookkeeping excludes raw snapshots and private native context inclu
   assert.ok(writes.every(record => Object.keys(record).every(key => allowed.has(key))));
   assert.ok(!JSON.stringify(writes).includes(marker));
   assert.ok(!JSON.stringify([...store.values()]).includes(marker));
-  assert.ok(ui.text.some(text => /remembrance failed/i.test(text)));
+  assert.deepEqual(notes.map(note => note.title), ["Chat started, but its model choice wasn't saved."]);
+  assert.ok(!JSON.stringify(notes).includes(marker));
   assert.equal(calls.filter(([command]) => command === "tab.new").length, 1);
 });
 
@@ -1445,7 +1514,7 @@ test("dismissing setup during validation creates nothing and never records a suc
   ui.click("new-chat"); await ui.settle();
   const pending = ui.click("chat-submit");
   ui.click("chat-cancel");
-  release(); await pending; await ui.settle();
+  release(); await pending; await ui.idle();
   assert.deepEqual(calls, []);
   assert.deepEqual(remembered, []);
 });
@@ -1458,8 +1527,8 @@ test("an unavailable selected agent fails honestly without preparing or substitu
     launchProfiles: adapter, knownAgents: async () => [{ key: "copilot", installed: false }],
   });
   ui.click("new-chat"); await ui.settle();
-  await ui.click("chat-submit"); await ui.settle();
-  assert.ok(ui.text.includes("Selected agent is not installed on the target machine."));
+  await ui.click("chat-submit"); await ui.idle(); await ui.settle();
+  assert.ok(ui.text.includes("That agent isn't installed on this machine."));
   assert.deepEqual(calls, []);
   assert.deepEqual(remembered, []);
 });
@@ -1479,13 +1548,15 @@ test("proof-losing reload skips both remembrance categories without preparation 
     writes.push("model", "connections");
     return { ok: true };
   };
-  const host = { launchProfiles: adapter, knownAgents: async () => [{ key: "copilot", installed: true }] };
+  const notes = [];
+  const host = { launchProfiles: adapter, knownAgents: async () => [{ key: "copilot", installed: true }],
+    notify: note => notes.push(note.title) };
   const ui = mount(null, [a, b], calls, store, host);
-  ui.click("new-chat"); await ui.settle(); await ui.click("chat-submit");
+  ui.click("new-chat"); await ui.settle(); await ui.click("chat-submit"); await ui.idle();
   const token = calls[0][1].name;
   const reloadedStore = new Map(JSON.parse(JSON.stringify([...store])));
   const restored = mount(null, [a, b], calls, reloadedStore, host);
-  restored.click("new-chat"); await restored.settle(); await restored.click("chat-submit");
+  restored.click("new-chat"); await restored.settle(); await restored.click("chat-submit"); await restored.idle();
   restored.click("chat-cancel"); await restored.settle();
   b.tabs.push({ id: "other-workspace", named: true, name: token });
   a.tabs.push({ id: "native", named: true, name: token }, { id: "ambiguous", named: true, name: token });
@@ -1494,8 +1565,9 @@ test("proof-losing reload skips both remembrance categories without preparation 
   assert.deepEqual(writes, []);
   a.tabs.pop();
   await restored.settle(); await restored.settle();
-  assert.ok(restored.text.some(text => /model and connection remembrance were skipped/i.test(text)));
-  assert.ok(restored.text.some(text => /staged preferences were not applied/i.test(text)));
+  const lost = "Chat started, but its setup wasn't saved after the restart.";
+  assert.deepEqual(notes, [lost]);
+  assert.ok(!restored.text.includes(lost), "bookkeeping stays out of the chat list");
   assert.deepEqual(writes, []);
   assert.equal(preparations, 1);
   assert.equal(calls.filter(([command]) => command === "tab.new").length, 1);
@@ -1503,7 +1575,7 @@ test("proof-losing reload skips both remembrance categories without preparation 
   const again = mount(null, [a, b], calls, reloadedStore, host);
   await again.settle();
   assert.ok(again.text.includes("My manual rename"));
-  assert.ok(again.text.some(text => /staged preferences were not applied/i.test(text)));
+  assert.deepEqual(notes, [lost], "the warning shows once");
   assert.equal(calls.filter(([command]) => command === "tab.rename").length, 1);
   assert.deepEqual(writes, []);
 });
@@ -1511,15 +1583,16 @@ test("proof-losing reload skips both remembrance categories without preparation 
 test("pending chat reload reconciles late identity once without relaunching or overwriting a manual rename", async () => {
   const calls = [], remembered = [], store = new Map();
   const space = { id: "s", active: true, machine: null, folder: "/project", tabs: [] };
+  const notes = [];
   const host = { launchProfiles: profileFixture(remembered),
-    knownAgents: async () => [{ key: "copilot", installed: true }] };
+    knownAgents: async () => [{ key: "copilot", installed: true }], notify: note => notes.push(note.title) };
   const ui = mount(null, [space], calls, store, host);
   ui.click("new-chat"); await ui.settle();
-  await ui.click("chat-submit"); await ui.settle();
+  await ui.click("chat-submit"); await ui.idle(); await ui.settle();
   const token = calls[0][1].name;
   const restored = mount(null, [space], calls, store, host);
   restored.click("new-chat"); await restored.settle();
-  await restored.click("chat-submit");
+  await restored.click("chat-submit"); await restored.idle();
   assert.equal(calls.filter(([cmd]) => cmd === "tab.new").length, 1);
   space.tabs.push({ id: "late-native", named: true, name: token });
   await restored.settle();
@@ -1528,7 +1601,7 @@ test("pending chat reload reconciles late identity once without relaunching or o
   const again = mount(null, [space], calls, store, host);
   await again.settle();
   assert.equal(remembered.length, 0);
-  assert.ok(again.text.some(text => /staged preferences were not applied/i.test(text)));
+  assert.deepEqual(notes, ["Chat started, but its setup wasn't saved after the restart."]);
   assert.equal(calls.filter(([cmd]) => cmd === "tab.new").length, 1);
   assert.equal(calls.filter(([cmd]) => cmd === "tab.rename").length, 1);
   assert.deepEqual(calls.at(-1), ["tab.rename", { id: "late-native", name: "" }]);
@@ -1550,7 +1623,7 @@ test("moving to another pane during checks preserves the newer native focus", as
   ui.click("new-chat"); await ui.settle();
   const pending = ui.click("chat-submit");
   focus = { ...focus, pane: "second", terminal: "two" };
-  release(); await pending;
+  release(); await pending; await ui.idle();
   assert.equal(calls[0][1].focus, false);
 });
 
@@ -1575,7 +1648,7 @@ test("removed source, removed target and disconnected machine never retarget a c
     if (change === "source") space.tabs.length = 0;
     if (change === "workspace") all.length = 0;
     if (change === "machine") layout = "unavailable";
-    release(); await pending; await ui.settle();
+    release(); await pending; await ui.idle();
     assert.deepEqual(calls, [], change);
     assert.deepEqual(remembered, [], change);
     assert.equal(store.size, 0, change);
@@ -1591,7 +1664,7 @@ test("a disappearing inherited folder keeps native follow and home-fallback inte
     exec: async (...args) => { checks.push(args); return { code: 1 }; },
   });
   ui.click("new-chat"); await ui.settle();
-  await ui.click("chat-submit"); await ui.settle();
+  await ui.click("chat-submit"); await ui.idle(); await ui.settle();
   assert.equal(calls.filter(([cmd]) => cmd === "tab.new").length, 1);
   assert.equal(Object.hasOwn(calls[0][1], "folder"), false);
   assert.deepEqual(checks, []);
@@ -1608,7 +1681,7 @@ test("saved workspace and chat folders remain explicit and never silently fall b
       launchProfiles: profileFixture(), knownAgents: async () => [{ key: "copilot", installed: true }],
       exec: async (_cmd, argv) => { checks.push(argv.at(-1)); return { code: 1 }; },
     });
-    ui.click("new-chat"); await ui.settle(); await ui.click("chat-submit"); await ui.settle();
+    ui.click("new-chat"); await ui.settle(); await ui.click("chat-submit"); await ui.idle(); await ui.settle();
     assert.deepEqual(checks, ["/missing-explicit"], scope);
     assert.deepEqual(calls, [], scope);
     assert.deepEqual([...store], [[key, value]], scope);
@@ -1625,7 +1698,7 @@ test("draft inherited-context drift gates creation rather than silently retarget
   });
   ui.click("new-chat"); await ui.settle();
   cwd = "/changed";
-  await ui.click("chat-submit"); await ui.settle();
+  await ui.click("chat-submit"); await ui.idle(); await ui.settle();
   assert.ok(ui.text.includes("Inherited launch folder changed or cannot be verified. Reopen New chat; no chat was started."));
   assert.deepEqual(calls, []);
   assert.equal(store.size, 0);
@@ -1642,7 +1715,7 @@ test("ambiguous inherited pane folders stay internal and block unsafe submission
   ui.click("new-chat"); await ui.settle();
   assert.ok(!ui.text.some(text => /Effective folder|Folder for this chat/i.test(text)));
   assert.equal(ui.inputCount, 1);
-  await ui.click("chat-submit"); await ui.settle();
+  await ui.click("chat-submit"); await ui.idle(); await ui.settle();
   assert.ok(ui.text.includes("Inherited launch folder changed or cannot be verified. Reopen New chat; no chat was started."));
   assert.deepEqual(calls, []);
   assert.equal(store.size, 0);
@@ -1658,15 +1731,16 @@ test("remember failure reports safely without retrying launch or replacing the e
     received.push(launch);
     return { ok: false, errors: [{ code: "storage-invalid", message: "Fictional store unavailable" }] };
   };
-  const host = { launchProfiles: adapter, knownAgents: async () => [{ key: "copilot", installed: true }] };
+  const notes = [];
+  const host = { launchProfiles: adapter, knownAgents: async () => [{ key: "copilot", installed: true }],
+    notify: note => notes.push(note.title) };
   const ui = mount(null, [space], calls, store, host);
-  ui.click("new-chat"); await ui.settle(); await ui.click("chat-submit");
+  ui.click("new-chat"); await ui.settle(); await ui.click("chat-submit"); await ui.idle();
   space.tabs.push({ id: "native", name: calls[0][1].name, named: true });
   await ui.settle(); await ui.settle(); await ui.settle();
   assert.equal(received.length, 1);
   assert.strictEqual(received[0].snapshot, snapshot);
-  assert.ok(ui.text.some(text => text.includes("profile remembrance failed.")));
-  await ui.click("chat-submit");
+  assert.deepEqual(notes, ["Chat started, but its model choice wasn't saved."]);
   const reloaded = mount(null, [space], calls, store, host);
   await reloaded.settle();
   assert.equal(received.length, 1);
@@ -1685,15 +1759,14 @@ test("model-only Remember defaults on independently of the obsolete whole-profil
     launchProfiles: adapter, knownAgents: async () => [{ key: "copilot", installed: true }],
   });
   ui.click("new-chat"); await ui.settle();
-  assert.ok(ui.text.includes("Remember model: On"));
-  assert.ok(ui.text.includes("Model: unavailable — account catalog pending"));
-  assert.ok(ui.text.includes("Reasoning: unavailable — model capabilities pending"));
-  assert.ok(ui.tips.some(tip => /dependent reasoning.*Connections remember independently/.test(tip)));
+  assert.ok(ui.labels.includes("Remember model, checked"));
+  assert.ok(!ui.has("chat-model") && !ui.has("chat-reasoning"));
+  assert.ok(ui.tips.includes("Use this model and reasoning next time."));
   assert.ok(!ui.has("chat-remember"));
   ui.click("chat-remember-model"); await ui.settle();
-  assert.ok(ui.text.includes("Remember model: Off"));
-  await ui.click("chat-submit"); await ui.settle();
-  assert.ok(ui.text.some(text => text.includes("Model-only Remember changes await the revised profile contract")));
+  assert.ok(ui.labels.includes("Remember model, not checked"));
+  await ui.click("chat-submit"); await ui.idle(); await ui.settle();
+  assert.ok(ui.text.includes("Turning off Remember model isn't supported here."));
   ui.click("chat-cancel");
   assert.deepEqual(calls, []);
   assert.deepEqual(remembered, []);
@@ -1720,24 +1793,21 @@ test("settings projection renders supplied model choices and compatible reasonin
     knownAgents: async () => [{ key: "copilot", name: "Copilot", installed: true }],
   });
   ui.click("new-chat"); await ui.settle();
-  assert.ok(ui.text.includes("Model: Fictional A"));
+  assert.ok(ui.text.includes("Fictional A"));
   ui.click("chat-model"); await ui.settle();
   ui.click("chat-model-option-1"); await ui.settle();
   assert.equal(edits.at(-1).model, "fictional-b");
-  assert.ok(ui.text.includes("MCPs: unknown"));
-  assert.ok(ui.text.includes("Plugins: 1 selected"));
-  assert.ok(ui.tips.some(t => t.includes("Fictional plugin")));
-  assert.ok(!ui.visibleText.includes("Fictional plugin"));
-  ui.focus("chat-summary-plugins"); await ui.settle();
-  assert.ok(ui.visibleText.includes("Fictional plugin"));
+  assert.ok(ui.text.includes("MCPs unavailable · 1 plugin"));
+  assert.ok(ui.tips.some(t => t.includes("Fictional plugin")), "names show on hover");
+  assert.ok(!ui.text.includes("Fictional plugin"), "names stay out of the box");
   ui.click("chat-remember-model"); await ui.settle();
-  await ui.click("chat-submit"); await ui.settle();
-  assert.ok(ui.text.includes("Settings launch integration pending. No chat was started."));
+  await ui.click("chat-submit"); await ui.idle(); await ui.settle();
+  assert.ok(ui.text.includes("Starting chats isn't connected in this build."));
   assert.deepEqual(calls, []);
   assert.equal(store.size, 0);
 });
 
-test("separate Advanced editor cancels draft edits but preserves a deliberate project-default save", async () => {
+test("Advanced opens as a window beside the box; Cancel drops edits and Apply can save project defaults", async () => {
   const calls = [], saves = [];
   const space = { id: "s", active: true, machine: null, tabs: [] };
   const ui = mount(null, [space], calls, new Map(), {
@@ -1756,29 +1826,30 @@ test("separate Advanced editor cancels draft edits but preserves a deliberate pr
   });
   ui.click("new-chat"); await ui.settle();
   ui.click("chat-advanced-settings");
-  assert.equal(calls.at(-1).kind, "dialog");
+  assert.equal(calls.at(-1).kind, "window");
   const editor = ui.openOverlay(); await editor.settle();
-  assert.ok(editor.text.includes("☑ Autopilot: On"));
+  assert.ok(editor.labels.includes("Autopilot, on"));
   editor.click("advanced-autopilot"); await editor.settle();
-  await editor.click("advanced-save"); await editor.settle();
+  editor.click("advanced-cancel"); await ui.settle();
+  ui.click("chat-advanced-settings");
+  const reopened = ui.openOverlay(); await reopened.settle();
+  assert.ok(reopened.labels.includes("Autopilot, on"), "Cancel throws away the edit");
+  reopened.click("advanced-autopilot"); await reopened.settle();
+  reopened.click("advanced-save"); await reopened.settle();
+  assert.deepEqual(saves, [], "ticking the box alone saves nothing");
+  await reopened.click("advanced-apply"); await reopened.idle(); await reopened.settle(); await ui.settle();
   assert.deepEqual(saves, [{
     context: { machine: null, workspaceId: "s" },
     edits: { rememberModel: true, autopilot: false },
     fields: ["agent", "autopilot", "connections"],
   }]);
-  editor.click("advanced-cancel"); await ui.settle();
-  ui.click("chat-advanced-settings");
-  const reopened = ui.openOverlay(); await reopened.settle();
-  assert.ok(reopened.text.includes("☑ Autopilot: On"));
-  reopened.click("advanced-cancel");
+  assert.ok(reopened.closed);
   ui.click("chat-cancel");
-  assert.equal(saves.length, 1);
   assert.ok(!calls.some(call => Array.isArray(call) && call[0] === "tab.new"));
 });
 
-test("Advanced save confirmation belongs only to the saved project fields and unchanged draft", async () => {
+test("a failed project-default save keeps Advanced open with the error and applies nothing", async () => {
   const calls = [], saves = [];
-  let release;
   const ui = mount(null, [
     { id: "a", name: "Alpha", active: true, machine: null, tabs: [] },
     { id: "b", name: "Beta", active: false, machine: null, tabs: [] },
@@ -1789,39 +1860,28 @@ test("Advanced save confirmation belongs only to the saved project fields and un
         autopilot: { supported: true, value: edits.autopilot ?? true },
       }),
       saveProjectDefaults: async (captured, edits, fields) => {
-        saves.push({ project: captured.context.workspaceId, edits, fields });
-        if (captured.context.workspaceId === "b") await new Promise(resolve => { release = resolve; });
-        return { ok: true };
+        saves.push(captured.context.workspaceId);
+        return saves.length === 1 ? { ok: false, errors: [{ message: "Disk is full." }] } : { ok: true };
       },
     },
     launchProfiles: profileFixture(),
     knownAgents: async () => [{ key: "copilot", installed: true }],
   });
-  const confirmation = "Project defaults saved. Cancel will not undo this save.";
   ui.click("new-chat"); await ui.flush();
   ui.click("chat-advanced-settings");
   const editor = ui.openOverlay(); await editor.flush();
-  await editor.click("advanced-save"); await editor.flush();
-  assert.ok(editor.text.includes(confirmation));
-  editor.click("advanced-autopilot"); await editor.flush();
-  assert.ok(!editor.text.includes(confirmation), "editing settings invalidates the displayed save");
-  await editor.click("advanced-save"); await editor.flush();
-  assert.ok(editor.text.includes(confirmation));
-  editor.click("advanced-save-connections"); await editor.flush();
-  assert.ok(!editor.text.includes(confirmation), "changing save fields invalidates the displayed scope");
-  await editor.click("advanced-save"); await editor.flush();
   editor.click("advanced-project"); await editor.flush();
   editor.click("advanced-project-option-1"); await editor.flush();
-  assert.ok(editor.text.includes("Save defaults for project: Beta"));
-  assert.ok(!editor.text.includes(confirmation), "Alpha's save is not confirmation for Beta");
-
-  const saving = editor.click("advanced-save");
-  // A second event from the same retained snapshot can precede the busy render.
-  editor.click("advanced-autopilot");
-  release(); await saving; await editor.flush();
-  assert.ok(!editor.text.includes(confirmation), "late success cannot confirm a newer draft");
-  assert.deepEqual(saves.map(save => save.project), ["a", "a", "a", "b"]);
-  editor.click("advanced-cancel"); await ui.flush();
+  editor.click("advanced-autopilot"); await editor.flush();
+  editor.click("advanced-save"); await editor.flush();
+  await editor.click("advanced-apply"); await editor.idle(); await editor.flush();
+  assert.ok(editor.text.includes("Disk is full."));
+  assert.ok(!editor.closed);
+  assert.ok(ui.text.includes("Alpha"), "nothing was applied to the box");
+  await editor.click("advanced-apply"); await editor.idle(); await editor.flush(); await ui.flush();
+  assert.deepEqual(saves, ["b", "b"]);
+  assert.ok(editor.closed);
+  assert.ok(ui.text.includes("Beta"));
   assert.ok(!calls.some(call => Array.isArray(call) && call[0] === "tab.new"));
 });
 
@@ -1841,7 +1901,7 @@ test("Advanced project Apply recaptures only the explicit project and does not f
   });
   ui.click("new-chat"); await ui.settle();
   a.active = false; b.active = true; await ui.settle();
-  assert.ok(ui.text.includes("Project: Alpha"));
+  assert.ok(ui.text.includes("Alpha"));
   ui.click("chat-advanced-settings");
   const editor = ui.openOverlay(); await editor.settle();
   editor.click("advanced-project"); await editor.settle();
@@ -1852,8 +1912,8 @@ test("Advanced project Apply recaptures only the explicit project and does not f
   assert.ok(editor.text.includes("Terminal"));
   editor.click("advanced-agent-option-0"); await editor.settle();
   editor.click("advanced-apply"); await ui.settle();
-  assert.ok(ui.text.includes("Project: Beta"));
-  assert.ok(ui.text.includes("Agent: other"));
+  assert.ok(ui.text.includes("Beta"));
+  assert.ok(ui.text.includes("other"));
   assert.ok(!ui.text.some(text => /folder|directory/i.test(text)));
   assert.ok(!calls.some(call => Array.isArray(call)));
 });
@@ -1873,13 +1933,15 @@ test("unknown connection selections and unsupported controls remain warnings wit
     knownAgents: async () => [{ key: "copilot", installed: true }],
   });
   ui.click("new-chat"); await ui.settle();
-  assert.ok(ui.text.includes("MCPs: unknown"));
-  assert.ok(ui.text.includes("Model: discovery-failed"));
+  assert.ok(ui.text.includes("MCPs unknown · 1 plugin"));
+  assert.ok(ui.tips.some(tip => tip.includes("Restricted plugin · restart-required")));
+  assert.ok(ui.text.filter(text => text === "Unavailable").length === 2, "model and reasoning say Unavailable");
   ui.click("chat-advanced-settings");
   const editor = ui.openOverlay(); await editor.settle();
-  assert.ok(editor.text.includes("Autopilot unsupported for this engine."));
-  assert.ok(editor.text.includes("Restricted plugin: restart-required"));
-  assert.ok(!editor.has("advanced-plugins-restricted"));
+  assert.ok(editor.tips.includes("Autopilot unsupported for this engine."));
+  assert.ok(editor.tips.includes("restart-required"));
+  editor.click("advanced-plugins-restricted"); await editor.settle();
+  assert.ok(editor.labels.includes("Restricted plugin, checked"), "a locked plugin cannot be toggled");
 });
 
 test("failed settings discovery keeps edits and offers a read-only retry without launching", async () => {
@@ -1898,7 +1960,7 @@ test("failed settings discovery keeps edits and offers a read-only retry without
   ui.input(0, "Keep this title");
   assert.ok(ui.text.includes("Metadata unavailable. Retry discovery."));
   ui.click("chat-settings-retry"); await ui.settle();
-  assert.ok(ui.text.includes("Model: Recovered model"));
+  assert.ok(ui.text.includes("Recovered model"));
   assert.equal(ui.inputValue(0), "Keep this title");
   assert.deepEqual(calls, []);
 });
@@ -1913,13 +1975,13 @@ test("Advanced Apply invalidates the owning setup snapshot without a forced pare
     knownAgents: async () => [{ key: "copilot", name: "Copilot", installed: true }],
   });
   ui.click("new-chat"); await ui.flush();
-  assert.ok(ui.text.includes("Agent: Copilot"));
+  assert.ok(ui.text.includes("Copilot"));
   ui.click("chat-advanced-settings");
   const editor = ui.openOverlay(); await editor.flush();
   editor.click("advanced-agent"); await editor.flush();
   editor.click("advanced-agent-option-1"); await editor.flush();
   editor.click("advanced-apply"); await ui.flush();
-  assert.ok(ui.text.includes("Agent: Terminal"));
+  assert.ok(ui.text.includes("Terminal"));
 });
 
 test("legacy setup actions use their current event context rather than a retained render context", async () => {
@@ -1931,47 +1993,40 @@ test("legacy setup actions use their current event context rather than a retaine
   });
   ui.click("new-chat"); await ui.flush();
   ui.click("chat-remember-model"); await ui.flush();
-  assert.ok(ui.text.some(text => text.includes("Remember model: Off")));
+  assert.ok(ui.labels.includes("Remember model, not checked"));
   ui.click("chat-advanced-settings"); await ui.flush();
   assert.deepEqual(advanced, [{ machine: null, workspaceId: "s" }]);
   ui.click("chat-submit"); await ui.flush();
-  assert.ok(ui.text.some(text => /Model-only Remember changes await/.test(text)));
+  assert.ok(ui.text.includes("Turning off Remember model isn't supported here."));
   ui.click("chat-cancel"); await ui.flush();
   assert.ok(!ui.has("chat-submit"));
   assert.deepEqual(calls, []);
 });
 
-test("keyboard focus discloses connection names in the existing snapshot without a forced render", async () => {
-  const calls = [];
-  const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, new Map(), {
+test("connection names live in the hover text of one short line", async () => {
+  const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], [], new Map(), {
     launchProfiles: profileFixture(),
     settingsBinding: { describe: async () => ({
-      connections: { mcp: { state: "ready", items: [{ id: "f", name: "Focus-only MCP", selected: true }] } },
+      connections: { mcp: { state: "ready", items: [
+        { id: "f", name: "Fictional MCP", selected: true }, { id: "g", name: "Quiet MCP", selected: false }] } },
     }) },
     knownAgents: async () => [{ key: "copilot", installed: true }],
   });
   ui.click("new-chat"); await ui.flush();
-  assert.ok(!ui.visibleText.includes("Focus-only MCP"));
-  const renders = ui.renderCount;
-  ui.focus("chat-summary-mcp"); await ui.flush();
-  assert.ok(ui.visibleText.includes("Focus-only MCP"));
-  assert.equal(ui.renderCount, renders);
-  ui.focus("chat-summary-plugins"); await ui.flush();
-  assert.ok(!ui.visibleText.includes("Focus-only MCP"));
-  assert.equal(ui.renderCount, renders);
+  assert.ok(ui.text.includes("1 MCP"));
+  assert.ok(!ui.text.some(text => /Fictional MCP|Quiet MCP/.test(text)));
+  assert.ok(ui.tips.includes("MCPs: Fictional MCP, Quiet MCP (off)"));
 });
 
-test("main setup keeps a connection summary with honest unavailable counts and hover names gate, not inline tools", async () => {
+test("the box without settings shows only title, agent, project and Remember model", async () => {
   const calls = [], remembered = [], store = new Map();
   const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, store, {
     launchProfiles: profileFixture(remembered), knownAgents: async () => [{ key: "copilot", installed: true }],
   });
   ui.click("new-chat"); await ui.settle();
-  assert.ok(ui.text.includes("Connected MCPs: unavailable"));
-  assert.ok(ui.text.includes("Plugins: unavailable"));
-  assert.ok(ui.tips.some(tip => tip.includes("Connected names unavailable until the revised profile summary contract")));
-  assert.ok(!ui.has("chat-details") && !ui.has("chat-tools"));
-  assert.ok(!ui.text.some(text => /Autopilot|Saved defaults:|Profile provenance/i.test(text)));
+  assert.deepEqual(ui.text, ["New chat", "Agent", "copilot", "Project", "s", "Remember model",
+    "Advanced settings", "Cancel", "Start chat"]);
+  assert.ok(!ui.has("chat-connections") && !ui.has("chat-model"));
   assert.deepEqual(calls, []);
   assert.deepEqual(remembered, []);
   assert.equal(store.size, 0);
@@ -1985,7 +2040,7 @@ test("Advanced settings delegates the captured context to one separate-editor ho
   const missing = mount(null, [a, b], calls, store, host);
   missing.click("new-chat"); await missing.settle();
   missing.click("chat-advanced-settings"); await missing.settle();
-  assert.ok(missing.text.includes("Advanced settings unavailable: the separate editor is not connected."));
+  assert.ok(!missing.text.some(text => /error|unavailable/i.test(text)), "a disabled link does nothing");
   assert.deepEqual(calls, []);
   const connected = mount(null, [a, b], calls, store, { ...host,
     openAdvancedSettings: context => { requests.push(context); return null; },
@@ -2001,21 +2056,23 @@ test("Advanced settings delegates the captured context to one separate-editor ho
 test("uncertain native dispatch stays pending across reopen and reconciles late without automatic retry", async () => {
   const calls = [], remembered = [], store = new Map();
   const space = { id: "s", active: true, machine: null, tabs: [] };
+  const notes = [];
   const host = { launchProfiles: profileFixture(remembered),
     knownAgents: async () => [{ key: "copilot", installed: true }],
     run: (...args) => { calls.push(args); if (args[0] === "tab.new") throw new Error("Uncertain dispatch"); return null; },
+    notify: note => notes.push(note.title),
   };
   const ui = mount(null, [space], calls, store, host);
-  ui.click("new-chat"); await ui.settle(); await ui.click("chat-submit"); await ui.settle();
-  await ui.click("chat-submit");
+  ui.click("new-chat"); await ui.settle(); await ui.click("chat-submit"); await ui.idle(); await ui.settle();
+  await ui.click("chat-submit"); await ui.idle();
   const reloaded = mount(null, [space], calls, store, host);
-  reloaded.click("new-chat"); await reloaded.settle(); await reloaded.click("chat-submit");
+  reloaded.click("new-chat"); await reloaded.settle(); await reloaded.click("chat-submit"); await reloaded.idle();
   assert.equal(calls.length, 1);
   assert.deepEqual(remembered, []);
   space.tabs.push({ id: "native", named: true, name: calls[0][1].name });
   await reloaded.settle(); await reloaded.settle();
   assert.equal(remembered.length, 0);
-  assert.ok(reloaded.text.some(text => /staged preferences were not applied/i.test(text)));
+  assert.deepEqual(notes, ["Chat started, but its setup wasn't saved after the restart."]);
   assert.equal(calls.filter(([cmd]) => cmd === "tab.new").length, 1);
 });
 
@@ -2024,7 +2081,7 @@ test("native correlation is not shown as a manual chat title while rename confir
   const ui = mount(null, [space], calls, new Map(), {
     launchProfiles: profileFixture(), knownAgents: async () => [{ key: "copilot", installed: true }],
   });
-  ui.click("new-chat"); await ui.settle(); await ui.click("chat-submit");
+  ui.click("new-chat"); await ui.settle(); await ui.click("chat-submit"); await ui.idle();
   const token = calls[0][1].name;
   space.tabs.push({ id: "native", named: true, name: token, index: 1 });
   await ui.settle(); await ui.settle();
@@ -2046,9 +2103,9 @@ test("overlapping setup copies cannot overwrite an unresolved launch after async
   const host = { launchProfiles: adapter, knownAgents: async () => [{ key: "copilot", installed: true }] };
   const first = mount(null, [space], calls, store, host), second = mount(null, [space], calls, store, host);
   first.click("new-chat"); second.click("new-chat"); await first.settle(); await second.settle();
-  const one = first.click("chat-submit"), two = second.click("chat-submit");
-  releases[0](); await one;
-  releases[1](); await two;
+  first.click("chat-submit"); second.click("chat-submit"); await first.idle(); await second.idle();
+  releases[0](); await first.idle();
+  releases[1](); await second.idle();
   assert.equal(calls.filter(([cmd]) => cmd === "tab.new").length, 1);
 });
 
@@ -2062,7 +2119,7 @@ test("unknown profile schema is an honest integration error, not permission to l
   });
   ui.click("new-chat"); await ui.settle();
   assert.ok(ui.text.includes("Unsupported launch-profile description. Expected contract v0 / schema 1."));
-  await ui.click("chat-submit");
+  await ui.click("chat-submit"); await ui.idle();
   assert.deepEqual(calls, []);
   assert.equal(store.size, 0);
 });
@@ -2080,7 +2137,7 @@ test("without an adapter ordinary Bob, Clanker and Terminal retain their working
     });
     ui.click("new-chat"); await ui.settle();
     assert.ok(ui.has("copilot") && ui.has("hermes") && ui.has("shell"));
-    await ui.click(key); await ui.settle();
+    await ui.click(key); await ui.idle(); await ui.settle();
     assert.equal(calls.length, 1, key);
     assert.equal(calls[0][0], "tab.new", key);
     assert.equal(calls[0][1].space, space.id, key);
@@ -2105,7 +2162,7 @@ test("legacy New chat snapshots source folder on open and keeps A targeted after
   const pending = ui.click("copilot");
   a.active = false; b.active = true; focus = { space: "b", tab: null, pane: null, terminal: null };
   release([{ key: "copilot", installed: true, run: ["configured-copilot"] }]);
-  await pending; await ui.settle();
+  await pending; await ui.idle();
   assert.deepEqual(calls, [["tab.new", { space: "a", argv: ["configured-copilot"],
     folder: "/captured-root", focus: false }]]);
   assert.deepEqual(notices, []);
@@ -2138,7 +2195,7 @@ test("legacy inherited disappearance retains native fallback and newer workspace
   ui.click("new-chat"); await ui.settle();
   const pending = ui.click("copilot");
   a.active = false; b.active = true;
-  release([{ key: "copilot", installed: true, run: ["configured-copilot"] }]); await pending;
+  release([{ key: "copilot", installed: true, run: ["configured-copilot"] }]); await pending; await ui.idle();
   assert.deepEqual(calls, [["tab.new", { space: "a", argv: ["configured-copilot"], focus: false }]]);
   assert.deepEqual(checks, []);
   assert.equal(store.size, 0);
@@ -2154,7 +2211,7 @@ test("legacy source folder drift before dispatch is reported rather than silentl
     notify: notice => notices.push(notice),
   });
   ui.click("new-chat"); await ui.settle();
-  cwd = "/changed"; await ui.click("copilot");
+  cwd = "/changed"; await ui.click("copilot"); await ui.idle();
   assert.deepEqual(calls, []);
   assert.equal(store.size, 0);
   assert.equal(notices[0].title, "Inherited launch folder changed or cannot be verified. Reopen New chat; no chat was started.");
@@ -2172,7 +2229,7 @@ test("agent shortcuts select their direct session without taking over ordinary c
   assert.ok(!mount(null, [space], calls, store, host).text.includes("Bob"));
   space.tabs.push({ id: "unrelated", named: true, name: "Bob / Direct" });
   const launcher = rail();
-  await launcher.click("agent-copilot");
+  await launcher.click("agent-copilot"); await launcher.idle();
   assert.equal(calls[0][0], "tab.new");
   const { name, argv } = calls[0][1];
   assert.deepEqual(argv, ["my-copilot"]);
@@ -2287,7 +2344,7 @@ test("a late direct tab binds after reload without a second launch", async () =>
   const restored = rail();
   space.tabs.push({ id: "late", named: true, name });
   await restored.settle();
-  await restored.click("agent-hermes");
+  await restored.click("agent-hermes"); await restored.idle();
   assert.equal(calls.filter(([cmd]) => cmd === "tab.new").length, 1);
   assert.deepEqual(calls.at(-1), ["tab.select", { id: "late" }]);
 });
@@ -2311,7 +2368,7 @@ test("a restored shell is not a live agent and replacement requires confirmation
   restored.click("recover-copilot");
   await restored.settle();
   assert.deepEqual(calls, [["tab.select", { id: "saved" }]]);
-  await restored.click("confirm-copilot");
+  await restored.click("confirm-copilot"); await restored.idle();
   assert.equal(calls[1][0], "tab.new");
   assert.deepEqual(calls[1][1].argv, ["copilot"]);
   assert.equal(space.tabs[0].id, "saved");
@@ -2539,7 +2596,7 @@ test("a folderless workspace binds its unassigned root after reload without anot
   mount({ part: "rail" }, spaces, calls, store).click("add-space");
   const form = mount(calls.pop().props, spaces, calls, store);
   form.input(0, "Notes");
-  await form.click("workspace-save");
+  await form.click("workspace-save"); await form.idle();
   assert.equal(calls.length, 1);
   const [command, launch] = calls[0];
   assert.equal(command, "space.new");
@@ -2578,7 +2635,7 @@ test("create validates before persisting, guards duplicate submit, and cancellat
   assert.equal(store.size, 0);
   const retry = mount({ workspaceAction: "new", machine: null }, [], calls, store);
   retry.input(0, "Build"); retry.input(1, "relative");
-  await retry.click("workspace-save"); await retry.settle();
+  await retry.click("workspace-save"); await retry.idle(); await retry.settle();
   assert.ok(retry.text.includes("Use an absolute folder path."));
   assert.equal(store.size, 0);
   assert.deepEqual(calls, []);
@@ -2601,20 +2658,20 @@ test("workspace and chat paths validate on the remote machine and only change fu
   assert.ok(form.text.includes("Live folder (unchanged): /live"));
   assert.ok(!form.has("browse-workspace"));
   form.input(1, "/default"); form.input(2, "/override");
-  await form.click("workspace-save");
+  await form.click("workspace-save"); await form.idle();
   assert.deepEqual(checked.map(c => [c[1].at(-1), c[2].on]), [["/default", "remote"], ["/override", "remote"]]);
   assert.deepEqual(calls, []);
   assert.equal(space.folder, "/old");
   assert.equal(store.get(workspaceKey(space)).root, "/default");
   assert.equal(store.get(chatFolderKey(space, "remote/t")), "/override");
   const chats = mount(null, [space], calls, store, host);
-  chats.click("new-chat"); await chats.settle(); await chats.click("chat-submit");
+  chats.click("new-chat"); await chats.settle(); chats.click("chat-submit"); await chats.idle();
   assert.equal(calls.at(-1)[0], "tab.new");
   assert.equal(calls.at(-1)[1].space, space.id);
   assert.equal(calls.at(-1)[1].folder, "/override");
   space.tabs[0].active = false;
   const rail = mount({ part: "rail" }, [space], calls, store, host);
-  await rail.click("agent-copilot");
+  await rail.click("agent-copilot"); await rail.idle();
   assert.equal(calls.at(-1)[1].folder, "/default");
 });
 
@@ -2626,7 +2683,7 @@ test("invalid or disconnected paths leave stored defaults unchanged, and clearin
   const options = { workspaceAction: "paths", space: "s", machine: null, tab: "t" };
   const invalid = mount(options, [space], calls, store, { exec: async () => ({ code: 1 }) });
   invalid.input(1, "/missing");
-  await invalid.click("workspace-save");
+  await invalid.click("workspace-save"); await invalid.idle();
   assert.equal(store.get(workspaceKey(space)).root, "/saved");
   let resolve;
   let layout = "ready";
@@ -2640,7 +2697,7 @@ test("invalid or disconnected paths leave stored defaults unchanged, and clearin
   assert.equal(store.get(workspaceKey(space)).root, "/saved");
   const clear = mount(options, [space], calls, store);
   clear.input(1, ""); clear.input(2, "");
-  await clear.click("workspace-save");
+  await clear.click("workspace-save"); await clear.idle();
   assert.deepEqual(store.get(workspaceKey(space)), { root: null, hidden: true });
   assert.equal(store.get(chatFolderKey(space, "t")), null);
   const chats = mount(null, [space], calls, store);
@@ -2663,7 +2720,7 @@ test("Windows folder checks quote literal paths and fall back only when remote s
     },
   });
   form.input(1, folder);
-  await form.click("workspace-save");
+  await form.click("workspace-save"); await form.idle();
   assert.equal(checked[1][0], "powershell");
   assert.equal(checked[1][2].on, "win");
   assert.ok(checked[1][1].at(-1).includes("''quoted''\u2019\u2019"));
@@ -2740,7 +2797,7 @@ async function titleFixture(options = {}) {
   const ui = open();
   ui.click("new-chat"); await ui.settle();
   if (options.title) ui.input(0, options.title);
-  await ui.click("chat-submit"); await ui.settle();
+  await ui.click("chat-submit"); await ui.idle(); await ui.settle();
   const tab = { id: "new", named: true, name: calls[0][1].name, index: 1, panes: 1 };
   space.tabs.push(tab);
   options.beforeBind?.({ pane, terminal, agent, tab, space });
@@ -2904,7 +2961,7 @@ test("runtime title: enrollment does not depend on profile remembrance and a lat
   const f = await titleFixture({ host: { launchProfiles: adapter } });
   assert.ok([...f.store.values()].some(value => value.status === "remember-failed"));
   f.title("Earlier chat's stable intent"); await f.ui.settle();
-  f.ui.click("new-chat"); f.ui.click("new-chat"); await f.ui.settle();
+  f.ui.click("new-chat"); await f.ui.settle();
   await f.ui.click("chat-submit"); await f.ui.settle();
   const token = f.calls.filter(([cmd]) => cmd === "tab.new").at(-1)[1].name;
   f.space.tabs.push({ id: "second", named: true, name: token, index: 2, panes: 1 });
@@ -2946,13 +3003,106 @@ test("runtime title: production remains dormant without explicit title and profi
   assert.ok(production.has("shell"), "the actual legacy launcher remains functional");
 });
 
+test("New chat opens as a frameless window left of centre in the space beside the chat list", async () => {
+  const before = globalThis.window;
+  globalThis.window = { viewport_size: () => ({ width: 1600, height: 900 }) };
+  try {
+    const layout = { type: "row", children: [
+      { type: "block", size: { px: 300 }, content: { mod: "erik-conversations" } },
+      { type: "block", content: { builtin: "terminal" } }] };
+    const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], [], new Map(), {
+      launchProfiles: profileFixture(), knownAgents: async () => [{ key: "copilot", installed: true }],
+      layout: () => layout, settings: () => ({ zoom: 1 }),
+    });
+    ui.click("new-chat"); await ui.settle();
+    const { kind, frame, width, at } = ui.newChat.options;
+    assert.deepEqual({ kind, frame, width }, { kind: "window", frame: "none", width: 460 });
+    // 300 list + 40% of the 840 px left over, so the list stays uncovered;
+    // vertically centred on the box's usual 360 px height.
+    assert.deepEqual(at, { x: 636, y: 270 });
+  } finally { globalThis.window = before; }
+});
+
+test("Advanced settings sits beside New chat but never covers the chat list", async () => {
+  const before = globalThis.window;
+  const place = async (listWidth, viewport) => {
+    globalThis.window = { viewport_size: () => viewport };
+    const layout = { type: "row", children: [
+      { type: "block", size: { px: listWidth }, content: { mod: "erik-conversations" } },
+      { type: "block", content: { builtin: "terminal" } }] };
+    const calls = [];
+    const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, new Map(), {
+      launchProfiles: profileFixture(), knownAgents: async () => [{ key: "copilot", installed: true }],
+      settingsBinding: { describe: async () => ({ agent: { value: "copilot", label: "Copilot" } }) },
+      layout: () => layout, settings: () => ({ zoom: 1 }),
+    });
+    ui.click("new-chat"); await ui.idle();
+    ui.click("chat-advanced-settings"); await ui.idle();
+    return calls.at(-1).at;
+  };
+  try {
+    // Room on the right: beside the box (756 + 460 + 12), centred on its usual 600 px height.
+    assert.deepEqual(await place(300, { width: 1900, height: 900 }), { x: 1228, y: 150 });
+    // No room either side: over the New chat box at the right edge, clear of the 600 px list.
+    assert.deepEqual(await place(600, { width: 1280, height: 820 }), { x: 868, y: 110 });
+  } finally { globalThis.window = before; }
+});
+
+test("New chat without a known layout opens centred, and the button toggles it closed", async () => {
+  const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], [], new Map(), {
+    launchProfiles: profileFixture(), knownAgents: async () => [{ key: "copilot", installed: true }],
+  });
+  ui.click("new-chat"); await ui.settle();
+  assert.equal(ui.newChat.options.at, undefined);
+  ui.sidebar.click("new-chat"); await ui.settle();
+  assert.equal(ui.newChat, null);
+});
+
+test("Esc closes the New chat box without starting anything", async () => {
+  const calls = [];
+  const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], calls, new Map(), {
+    launchProfiles: profileFixture(), knownAgents: async () => [{ key: "copilot", installed: true }],
+  });
+  ui.click("new-chat"); await ui.settle();
+  ui.key("chat-setup", "escape"); await ui.settle();
+  assert.equal(ui.newChat, null);
+  assert.ok(!calls.some(call => Array.isArray(call) && call[0] === "tab.new"));
+});
+
+test("the new-chat command opens the box for the active project, once", async () => {
+  const queue = ["new-chat"];
+  const ui = mount(null, [{ id: "a", name: "Alpha", active: false, machine: null, tabs: [] },
+    { id: "b", name: "Beta", active: true, machine: null, tabs: [] }], [], new Map(), {
+    launchProfiles: profileFixture(), knownAgents: async () => [{ key: "copilot", installed: true }],
+    nextCommand: () => queue.length ? Promise.resolve(queue.shift()) : new Promise(() => {}),
+  });
+  await ui.settle(); await ui.settle();
+  assert.ok(ui.newChat);
+  assert.ok(ui.text.includes("Beta"));
+});
+
+
+test("every conversations module imports the UI builders it uses", () => {
+  // The mount harness provides these globally, so a missing import only fails in the app.
+  const dir = new URL("../defaults/mods/erik-conversations/", import.meta.url);
+  for (const file of readdirSync(dir).filter(name => name.endsWith(".js"))) {
+    const source = readFileSync(new URL(file, dir), "utf8");
+    const imported = new Set([...source.matchAll(/^import \{([^}]*)\} from/gm)]
+      .flatMap(m => m[1].split(",").map(name => name.trim())));
+    const body = source.replace(/^import .*$/gm, "");
+    for (const name of ["div", "svg", "h_flex", "v_flex"]) {
+      if (new RegExp(`(?<![\\w.])${name}\\(`).test(body)) assert.ok(imported.has(name), `${file} uses ${name} without importing it`);
+    }
+  }
+});
+
 function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "erik-conversations", transform = source => source) {
   const events = new Map();
   const handles = new Map();
   const overlayViews = overrides.overlayViews ?? new Map();
   const runtimeHost = overrides.runtimeHost ?? {};
   const nativeNodes = new WeakMap();
-  const text = [], tips = [], inputs = [];
+  const text = [], tips = [], labels = [], inputs = [];
   let view, stopped = 0, dirty = false, snapshot, renderCount = 0;
   function element() {
     let id, checked = false;
@@ -2977,6 +3127,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
         args[0](style);
       }
       if (key === "tooltip") tips.push(args[0]);
+      if (key === "accessibility_label") labels.push(args[0]);
       if (key === "child" && typeof args[0] === "string") text.push(args[0]);
       if (key === "child") node.children.push(args[0]);
       if (key === "children") node.children.push(...args[0]);
@@ -3003,10 +3154,19 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     }
     return { text: visible, height: typeof height === "number" ? height : used };
   }
-  let submit;
+  let submit, newChat = null;
   const host = {
-    ChatProfileDraft, describeLegacyChatProfile,
-    openOverlay: options => calls.push(options), closeOverlay(id) { (overlayViews.get(id) ?? view)?.close?.(); },
+    ChatProfileDraft, describeLegacyChatProfile, createChatProfileBinding,
+    initializeNativeChatLauncher() {},
+    // The New chat window mounts itself; the api then talks to it until it closes.
+    openOverlay: options => {
+      if (!options?.props?.newChat) return calls.push(options);
+      newChat = mount({ ...options.props, overlay: `new-chat-${calls.length}-${overlayViews.size}` }, spaces, calls, store,
+        { ...overrides, moduleExports, overlayViews, runtimeHost }, mod);
+      newChat.options = options;
+      return null;
+    },
+    closeOverlay(id) { (overlayViews.get(id) ?? view)?.close?.(); },
     Input: { new: (...args) => runtimeHost.element(...args) }, InputState: { new: ({ value = "" } = {}) => {
       const input = {
         focus() {}, release() {}, value: () => value, set_value: v => { value = v; },
@@ -3023,14 +3183,16 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     machines: () => [{ name: null, layout: "ready" }], theme: () => ({}),
     window: () => ({ platform: "linux" }), settings: () => ({}), home: () => "/home/test",
     exec: async () => ({ code: 0 }), pickFolder: async () => null,
+    layout: () => null, notify: () => {}, nextCommand: () => new Promise(() => {}),
     shared: key => store.get(key), setShared: (key, value) => store.set(key, structuredClone(value)),
     run: (...args) => { calls.push(args); return null; },
     ...overrides,
   };
   const moduleExports = overrides.moduleExports ?? {};
   if (mod === "erik-conversations" && !overrides.moduleExports) {
-    for (const file of ["profile-helpers.js", "workspace-actions.js", "chat-settings.js", "chat-launcher.js", "chat-titles.js",
-      "unread.js", "tree-controls.js", "tree-panel.js", "chat-mcp.js", "chat-menu.js"]) {
+    for (const file of ["ui.js", "profile-helpers.js", "workspace-actions.js", "chat-settings.js", "chat-launcher.js", "chat-titles.js",
+      "unread.js", "tree-controls.js", "tree-panel.js", "chat-mcp.js", "chat-menu.js",
+      ...(overrides.nativeProfiles ? ["native-chat-launch.js"] : [])]) {
       const module = read(`mods/erik-conversations/${file}`);
       const names = [...module.matchAll(/^export (?:async )?(?:const|function|class) (\w+)/gm)].map(m => m[1]);
       const src = module.replace(/^import .*;$/gm, "").replace(/^export /gm, "") + `\nreturn { ${names.join(", ")} };`;
@@ -3041,6 +3203,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     if (overrides.launchProfiles) host.configureChatLauncher(overrides.launchProfiles, {
       openAdvancedSettings: overrides.openAdvancedSettings,
       settingsBinding: overrides.settingsBinding,
+      nativeDispatch: overrides.nativeDispatch,
     });
     if (overrides.chatTitles) host.configureChatTitles(true);
   }
@@ -3049,16 +3212,19 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   const Mod = new Function(...Object.keys(host), src)(...Object.values(host));
   view = new Mod();
   if (props?.overlay) overlayViews.set(props.overlay, view);
-  const taskErrors = [], timers = [];
+  const taskErrors = [], timers = [], pending = new Set();
   let focusedHandle;
   const cx = { notify() { dirty = true; }, stop_propagation() { stopped++; }, focus_handle: () => {
     const handle = { focus() { focusedHandle = handle; }, is_focused: () => focusedHandle === handle };
     return handle;
   },
     timer: { every() {}, after(ms, fn) { timers.push(fn); } }, spawn(fn) {
-    const task = Promise.resolve(fn(cx));
-    task.catch(error => { taskErrors.push(error); });
-    return task;
+    // Like the runtime: a task handle, not a promise.
+    let done = false;
+    const task = Promise.resolve(fn(cx)).catch(error => { taskErrors.push(error); })
+      .finally(() => { done = true; pending.delete(task); });
+    pending.add(task);
+    return { cancel() {}, is_done: () => done };
   } };
   function withContext(body) {
     let active = true;
@@ -3084,15 +3250,22 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     if (!force && !dirty) return;
     dirty = false;
     tips.length = 0;
+    labels.length = 0;
     text.length = 0;
     events.clear();
     runtimeHost.element = element;
     snapshot = withContext(cx => view.render(cx)); ++renderCount;
   }
-  return { text, tips, get visibleText() { return materialized(snapshot).text; }, get renderCount() { return renderCount; },
-  get inputCount() { return inputs.length; }, get stopped() { return stopped; }, has: id => events.has(id),
+  const own = { text, tips, labels, get visibleText() { return materialized(snapshot).text; }, get renderCount() { return renderCount; },
+  get inputCount() { return inputs.length; }, get view() { return view; }, get stopped() { return stopped; }, has: id => events.has(id),
   configureLaunchProfiles: adapter => host.configureChatLauncher(adapter),
-  settle: () => flush(true), flush: () => flush(), openOverlay() {
+  settle: () => flush(true), flush: () => flush(),
+  // Lets spawned tasks run until none can progress; tasks awaiting user input stay pending.
+  async idle() {
+    for (let round = 0; round < 50 && pending.size; round++) await new Promise(resolve => setImmediate(resolve));
+    return flush(true);
+  },
+  openOverlay() {
     const options = calls.at(-1);
     return mount({ ...options.props, overlay: `overlay-${calls.length}` }, spaces, calls, store,
       { ...overrides, moduleExports, overlayViews, runtimeHost }, mod);
@@ -3105,5 +3278,30 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   right(id, event) { return this.click(`right:${id}`, event); }, click: (id, event = {}) => {
     assert.ok(events.has(id), `missing ${id}`);
     return withContext(cx => events.get(id)(event, cx));
-  } };
+  }, get closed() { return view.closed === true; } };
+  const box = () => newChat && !newChat.closed ? newChat : null;
+  const pick = (key, target) => {
+    const open = box();
+    if (!open) return own;
+    if (["click", "has"].includes(key)) return open.has(target) || !own.has(target) ? open : own;
+    if (key === "right") return open.has(`right:${target}`) ? open : own;
+    if (key === "key") return open.has(`key:${target}`) ? open : own;
+    if (["input", "inputValue"].includes(key)) return target < open.inputCount ? open : own;
+    return open;
+  };
+  const routed = ["click", "has", "input", "inputValue", "key", "focus", "submit", "right"];
+  const api = Object.create(null);
+  for (const key of Object.keys(Object.getOwnPropertyDescriptors(own))) {
+    const descriptor = Object.getOwnPropertyDescriptor(own, key);
+    if (descriptor.get) Object.defineProperty(api, key, { enumerable: true,
+      // Shared module code makes inputs in the first mount, so inputCount falls back to it.
+      get: () => key === "inputCount" ? (box()?.inputCount || own.inputCount)
+        : ["text", "tips", "visibleText"].includes(key) && box() ? box()[key] : own[key] });
+    else api[key] = routed.includes(key) ? (...args) => pick(key, args[0])[key](...args) : own[key];
+  }
+  for (const key of ["text", "tips", "labels"]) Object.defineProperty(api, key, { enumerable: true, get: () => box()?.[key] ?? own[key] });
+  for (const key of ["settle", "flush", "idle"]) api[key] = async () => { await own[key](); if (newChat) await newChat[key](); await own[key](); };
+  Object.defineProperty(api, "newChat", { get: box });
+  Object.defineProperty(api, "sidebar", { get: () => own });
+  return api;
 }

@@ -5,7 +5,8 @@ import { markUnread } from "./unread.js";
 import { openTreeControl } from "./tree-panel.js";
 import { captureChatProfile, chatProfileUnavailable, openChatMcp } from "./chat-mcp.js";
 
-export function openChatMenu(mod, space, tab, at) {
+// What the chat's actions act on, captured when they're offered.
+export function chatTarget(space, tab) {
   const roots = panes().filter(p => p.tab === tab.id && p.terminal).map(p => p.terminal);
   const created = Object.fromEntries(terminals().filter(t => roots.includes(t.address ?? t.terminal)
     && Number.isFinite(t.created_ms)).map(t => [t.address ?? t.terminal, t.created_ms]));
@@ -13,7 +14,12 @@ export function openChatMenu(mod, space, tab, at) {
     terminals: roots, ...(Object.keys(created).length ? { created } : {}) };
   const profile = captureChatProfile(target);
   if (profile) target.profile = profile;
-  return openOverlay({ mod, kind: "popup", width: 236, at,
+  return target;
+}
+
+export function openChatMenu(mod, space, tab, at) {
+  const target = chatTarget(space, tab);
+  return openOverlay({ mod, kind: "popup", frame: "none", width: 236, at,
     props: { chatMenu: target } });
 }
 
@@ -47,23 +53,23 @@ export class ChatMenu {
     return [
       { id: "rename", label: "Rename", enabled: exists && ready, reason,
         action: () => run("tab.rename", { id: target.tab }) },
-      { id: "edit", label: "Edit chat...", enabled: exists, reason: !exists ? reason : null,
+      { id: "edit", label: "Edit chat…", enabled: exists, reason: !exists ? reason : null,
         action: () => openOverlay({ mod: this.mod, kind: "dialog", width: 320, height: 300,
           props: { space: target.space, machine: target.machine, tab: target.tab } }) },
-      { id: "group", label: "New group...", enabled: exists && ready,
+      { id: "group", label: "New group…", enabled: exists && ready,
         reason: reason?.replace("rename", "group"),
         action: () => openOverlay({ mod: this.mod, kind: "dialog", width: 320, height: 146,
           props: { space: target.space, machine: target.machine, tab: target.tab, newGroup: true } }) },
       ...(exists && ready && this.report().state(tab) === "idle" ? [
         { id: "unread", label: "Mark unread", enabled: true, action: () => markUnread(space, tab) },
       ] : []),
-      { id: "mcp", label: "MCP controls...", enabled: !profileReason, reason: profileReason,
+      { id: "mcp", label: "MCP servers…", group: 1, enabled: !profileReason, reason: profileReason,
         action: () => openChatMcp(this.mod, target) },
-      { id: "stop", label: "Stop...", enabled: exists && ready && rooted, reason: controlReason,
+      { id: "stop", label: "Stop…", group: 2, enabled: exists && ready && rooted, reason: controlReason,
         action: () => openTreeControl(this.mod, "stop", target) },
-      { id: "force", label: "Force stop...", enabled: exists && ready && rooted, reason: controlReason,
+      { id: "force", label: "Force stop…", group: 2, enabled: exists && ready && rooted, reason: controlReason,
         action: () => openTreeControl(this.mod, "force", target) },
-      { id: "close", label: "Close...", enabled: exists && ready, reason: reason?.replace("rename", "close"),
+      { id: "close", label: "Close…", group: 3, enabled: exists && ready, reason: reason?.replace("rename", "close"),
         action: () => openTreeControl(this.mod, "close", target) },
     ];
   }
@@ -76,10 +82,12 @@ export class ChatMenu {
     item.action();
   }
 
+  // Windows 11 context menu metrics: 4px inset, 30px rows, hairline separators.
   render(cx) {
     const t = theme(), items = this.items();
     this.at ??= items.find(item => item.enabled)?.id;
-    return v_flex().id("chat-menu").w_full().p(5).gap(2).bg(t.popover).text_size(12.8)
+    const menu = v_flex().id("chat-menu").w_full().p(4).bg(t.popover).rounded(8).border_1().border_color(t.border).shadow_lg()
+      .text_size(13).role("menu").accessibility_label("Chat")
       .track_focus(this.handle).on_key_down((e, cx) => {
         if (this.closed) return;
         if (e.key === "escape") closeOverlay(this.options.overlay);
@@ -91,13 +99,21 @@ export class ChatMenu {
         } else if (e.key === "enter" || e.key === "space") this.choose(this.at);
         else return;
         cx.stop_propagation(); cx.notify();
-      })
-      .children(items.map(item => v_flex()
-        .child(h_flex().id(`chat-action-${item.id}`).h(32).px(9).items_center().rounded(5)
-          .text_color(item.enabled ? t.foreground : t.dim)
-          .when(item.id === this.at && item.enabled, el => el.bg(t.selected))
-          .when(item.enabled, el => el.cursor_pointer().hover(s => s.bg(t.hover)))
-          .on_click(() => this.choose(item.id)).child(item.label))
-        .when(Boolean(item.reason), el => el.child(div().px(9).pb(5).text_size(11).text_color(t.dim).child(item.reason)))));
+      });
+    let group = 0;
+    for (const item of items) {
+      if ((item.group ?? 0) !== group) {
+        group = item.group ?? 0;
+        menu.child(div().mx(-4).my(4).h(1).bg(t.border));
+      }
+      menu.child(h_flex().id(`chat-action-${item.id}`).h(30).px(12).items_center().rounded(4)
+        .role("menu_item").accessibility_label(item.label)
+        .text_color(item.enabled ? t.foreground : t.muted)
+        .when(item.id === this.at && item.enabled, el => el.bg(t.hover))
+        .when(item.enabled, el => el.cursor_pointer().hover(s => s.bg(t.hover)))
+        .when(Boolean(item.reason), el => el.tooltip(item.reason))
+        .on_click(() => this.choose(item.id)).child(item.label));
+    }
+    return menu;
   }
 }

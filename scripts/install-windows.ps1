@@ -10,6 +10,11 @@ function Install-HerdrAppFiles($Binary, $Icon, $Destination) {
         Copy-Item -LiteralPath $Binary -Destination "$stage\herdr-app.exe"
         Copy-Item -LiteralPath $Icon -Destination "$stage\herdr-app.svg"
         Copy-Item -LiteralPath "$PSScriptRoot\..\distribution\uninstall.ps1" -Destination $stage
+        Copy-Item -LiteralPath "$PSScriptRoot\..\distribution\launch-profile.ps1" -Destination $stage
+        $shortcutBackups = Join-Path $Destination 'shortcut-backups'
+        if (Test-Path -LiteralPath $shortcutBackups) {
+            Copy-Item -LiteralPath $shortcutBackups -Destination $stage -Recurse
+        }
         # Renaming the folder leaves an already running app alive.
         if (Test-Path -LiteralPath $Destination) {
             Rename-Item -LiteralPath $Destination -NewName (Split-Path $backup -Leaf)
@@ -39,6 +44,36 @@ function Install-HerdrAppFiles($Binary, $Icon, $Destination) {
     }
 }
 
+function Set-HerdrAppShortcuts($Destination, $Desktop, $Programs, $ProfileRoot) {
+    $ErrorActionPreference = "Stop"
+    $binary = Join-Path $Destination "herdr-app.exe"
+    $profile = Test-Path -LiteralPath (Join-Path $ProfileRoot "app") -PathType Container
+    $shell = New-Object -ComObject WScript.Shell
+    $desktopName = if ($profile) { "Herdr Conversations.lnk" } else { "Herdr.lnk" }
+    foreach ($path in @((Join-Path $Desktop $desktopName), (Join-Path $Programs "Herdr.lnk"))) {
+        $link = $shell.CreateShortcut($path)
+        $target = $binary
+        $arguments = ""
+        if ($profile) {
+            $target = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+            $launcher = Join-Path $Destination "launch-profile.ps1"
+            $arguments = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$launcher`" -ProfileRoot `"$ProfileRoot`" -Session erik-conversations"
+        }
+        if ((Test-Path -LiteralPath $path) -and ($link.TargetPath -ne $target -or $link.Arguments -ne $arguments)) {
+            $backups = Join-Path $Destination "shortcut-backups"
+            New-Item -ItemType Directory -Path $backups -Force | Out-Null
+            $name = [IO.Path]::GetFileNameWithoutExtension($path)
+            Copy-Item -LiteralPath $path -Destination (Join-Path $backups "$name.$([guid]::NewGuid().ToString('N')).lnk")
+        }
+        $link.TargetPath = $target
+        $link.Arguments = $arguments
+        $link.WorkingDirectory = $env:USERPROFILE
+        $link.IconLocation = "$binary,0"
+        $link.Description = "Latest installed Herdr with your workspaces and running sessions"
+        $link.Save()
+    }
+}
+
 # Dot-sourcing exposes only the file operation for isolated installer tests.
 if ($MyInvocation.InvocationName -eq '.') { return }
 $ErrorActionPreference = "Stop"
@@ -57,12 +92,8 @@ try {
     Pop-Location
 }
 
-$menu = Join-Path ([Environment]::GetFolderPath("Programs")) "Herdr.lnk"
-$link = (New-Object -ComObject WScript.Shell).CreateShortcut($menu)
-$link.TargetPath = Join-Path $dir "herdr-app.exe"
-$link.WorkingDirectory = $env:USERPROFILE
-$link.Description = "Terminals and coding agents that keep running"
-$link.Save()
+Set-HerdrAppShortcuts $dir ([Environment]::GetFolderPath("Desktop")) `
+    ([Environment]::GetFolderPath("Programs")) (Join-Path $env:LOCALAPPDATA "HerdrConversations")
 
 # Keep literal %VARIABLES% and the existing registry value type in PATH.
 $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Environment", $true)
