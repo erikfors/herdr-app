@@ -405,7 +405,9 @@ Herdr closes a workspace with its last tab, so an empty workspace keeps one tab
 holding only this mod with `{emptyWorkspace: true}` and no terminal
 (`empty-workspace.js`). Lists, counts and chat commands skip it; a new
 workspace swaps its initial terminal tab for it (keeping the terminal if it
-never arrives), and a chat started with New chat closes it.
+never arrives). It stays after chats start, so a chat whose terminal ends
+cannot take the workspace with it; Close and Force stop on a workspace's only
+tab add it first.
 Hide/root keys include machine and stable workspace ID. Chat overrides also
 include stable tab ID. Keep the `erik-conversations.*` storage namespace when
 cloning the mod so existing bindings and visibility choices survive.

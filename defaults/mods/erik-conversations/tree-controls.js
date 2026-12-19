@@ -55,17 +55,16 @@ export async function controlChat(action, target, pause) {
     }
     return failed ? `Couldn't stop ${failed} of ${ordered.length}.` : null;
   }
+  // Herdr closes a workspace with its last tab (a forced chat's tab goes when its terminal
+  // ends), so keep the workspace with an empty placeholder first.
+  const tabCount = () => findSpace(target)?.tabs?.length ?? 0;
+  if (tabCount() === 1) {
+    keepWorkspaceEmpty(findSpace(target));
+    for (let waited = 0; tabCount() < 2 && waited < 5000; waited += 100) await pause(100);
+    if (tabCount() < 2) return `Couldn't keep the workspace open, so the chat ${action === "close" ? "stays" : "keeps running"}.`;
+  }
   const kill = action === "force" ? ordered : ordered.filter(address => !roots.includes(address));
   for (const address of kill) run("terminal.kill", { terminal: address });
-  if (action === "close") {
-    const tabCount = () => findSpace(target)?.tabs?.length ?? 0;
-    // Closing a space's last tab would close the whole workspace; keep it, empty.
-    if (tabCount() === 1) {
-      keepWorkspaceEmpty(findSpace(target));
-      for (let waited = 0; tabCount() < 2 && waited < 5000; waited += 100) await pause(100);
-      if (tabCount() < 2) return "Couldn't keep the workspace open, so the chat stays.";
-    }
-    run("tab.close", { id: target.tab, confirmed: true });
-  }
+  if (action === "close") run("tab.close", { id: target.tab, confirmed: true });
   return null;
 }

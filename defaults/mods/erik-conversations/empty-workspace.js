@@ -1,7 +1,8 @@
-import { panes, spaces, run } from "herdr";
+import { panes, run } from "herdr";
 
-// A workspace needs at least one tab, or the app closes it. An empty workspace keeps one
-// tab holding only this mod (no terminal); the chat list never shows it as a chat.
+// A workspace needs at least one tab, or the app closes it. A workspace keeps one tab
+// holding only this mod (no terminal) once it has been empty; the chat list never shows
+// it, and it stays after new chats start so their ending never closes the workspace.
 const MOD = "erik-conversations";
 
 export function keepWorkspaceEmpty(space) {
@@ -14,11 +15,3 @@ export function isEmptyPlaceholder(tab) {
 }
 
 export const chatTabs = space => space.tabs.filter(tab => !isEmptyPlaceholder(tab));
-
-// Launch observer: a chat New chat just created ends its workspace's empty state.
-export function closeEmptyPlaceholders(launch) {
-  const space = spaces().find(s => s.id === launch.workspaceId && (s.machine ?? null) === (launch.machine ?? null));
-  if (!space?.tabs.some(tab => tab.id === launch.tab)) return;
-  for (const tab of space.tabs)
-    if (tab.id !== launch.tab && isEmptyPlaceholder(tab)) run("tab.close", { id: tab.id, confirmed: true });
-}

@@ -176,7 +176,7 @@ test("closing a workspace's last chat leaves it empty, without starting another 
   const panel = f.dialog("close");
   await panel.click("tree-execute"); await panel.idle();
   for (let i = 0; i < 5; i++) await panel.settle();
-  assert.deepEqual(f.calls.slice(-2), [["tab.new", { space: "s", mod: "erik-conversations", props: { emptyWorkspace: true }, focus: false }, 1],
+  assert.deepEqual([f.calls[0], f.calls.at(-1)], [["tab.new", { space: "s", mod: "erik-conversations", props: { emptyWorkspace: true }, focus: false }, 1],
     ["tab.close", { id: "target", confirmed: true }, 2]]);
   assert.ok(panel.closed);
 });
@@ -204,6 +204,19 @@ test("an empty workspace's placeholder tab shows an empty state and leaves chat 
   await ui.settle(); await ui.settle();
   assert.deepEqual(ui.text, ["No chats in this workspace"]);
   assert.deepEqual(queue, ["new-chat"]);
+});
+
+test("force stopping a workspace's only chat keeps the workspace, empty", async () => {
+  const f = chatControlFixture({ tabs: [{ id: "target", active: true }], run: (space, calls, name, args) => {
+    calls.push([name, args]);
+    if (name === "tab.new") Promise.resolve().then(() => space.tabs.push({ id: "fresh" }));
+    return null;
+  } });
+  const panel = f.dialog("force");
+  await panel.click("tree-execute"); await panel.idle();
+  for (let i = 0; i < 5; i++) await panel.settle();
+  assert.deepEqual(f.calls[0], ["tab.new", { space: "s", mod: "erik-conversations", props: { emptyWorkspace: true }, focus: false }]);
+  assert.deepEqual(f.calls.slice(1).map(([cmd]) => cmd), ["terminal.kill", "terminal.kill", "terminal.kill"]);
 });
 
 test("Stop interrupts the chat and every subagent; Force stop ends them", async () => {
@@ -3034,11 +3047,12 @@ async function titleFixture(options = {}) {
     title(value) { pane.title = terminal.title = agent.title = value; } };
 }
 
-test("starting a chat in an empty workspace removes its placeholder", async () => {
+test("starting a chat in an empty workspace keeps its hidden placeholder, so the chat ending never closes the workspace", async () => {
   const placeholder = { pane: "e", tab: "empty", terminal: null, mod: "erik-conversations", title: "erik-conversations" };
   const f = await titleFixture({ tabs: [{ id: "empty", name: "1", named: false, index: 1, panes: 1, active: true }],
     host: { panes: () => [placeholder] } });
-  assert.deepEqual(f.calls.filter(([cmd]) => cmd === "tab.close"), [["tab.close", { id: "empty", confirmed: true }]]);
+  assert.deepEqual(f.calls.filter(([cmd]) => cmd === "tab.close"), []);
+  assert.ok(!f.ui.has("chat-empty"));
 });
 
 test("runtime title: generic, correlation and inconsistent observations retain fallback", async () => {

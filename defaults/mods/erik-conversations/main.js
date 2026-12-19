@@ -6,15 +6,14 @@ import { ChatMenu, openChatMenu, chatTarget, editDialogSize, nameDialogSize } fr
 import { ChatTreePanel, openTreeControl } from "./tree-panel.js";
 import { ChatMcpPanel, openChatMcp } from "./chat-mcp.js";
 import { isUnread, openUnreadChat, reconcileUnread } from "./unread.js";
-import { ChatLauncher, registerChatLaunchObserver, reconcileChatLaunches, hasLaunchProfileAdapter, captureChatLaunchContext, chatLaunchFolderArgs, chatLaunchFocus, openNewChat, newChatEntry, currentNewChat } from "./chat-launcher.js";
+import { ChatLauncher, reconcileChatLaunches, hasLaunchProfileAdapter, captureChatLaunchContext, chatLaunchFolderArgs, chatLaunchFocus, openNewChat, newChatEntry, currentNewChat } from "./chat-launcher.js";
 import { reconcileChatTitles, chatDisplayTitle } from "./chat-titles.js";
 import { ChatSettingsEditor } from "./chat-settings.js";
 import { initializeNativeChatLauncher } from "./native-chat-launch.js";
 import { uiWindow, uiButton, uiSection, uiFooter } from "./ui.js";
-import { chatTabs, isEmptyPlaceholder, closeEmptyPlaceholders } from "./empty-workspace.js";
+import { chatTabs, isEmptyPlaceholder } from "./empty-workspace.js";
 
 const workspaceMod = { mod: "erik-conversations" };
-registerChatLaunchObserver(closeEmptyPlaceholders);
 const colors = () => /** @type {Record<string, `#${string}`>} */ (theme());
 const priority = states => ["blocked", "error", "done", "working", "idle"].find(s => states.includes(s));
 const seenKey = (tab, child) => `erik-conversations.seen.${JSON.stringify([tab, child.address])}`;
