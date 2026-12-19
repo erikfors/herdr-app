@@ -62,7 +62,7 @@ pub fn initial(cx: &App) -> (WindowBounds, Option<DisplayId>) {
     let display = p.display.as_deref().and_then(|want| cx.displays().into_iter().find(|d| uuid(d.as_ref()).as_deref() == Some(want)));
     let at = point(px(x), px(y));
     let bounds = match &display {
-        Some(d) if !cfg!(target_os = "linux") && d.bounds().contains(&at) => Bounds::new(at, size(px(w), px(h))),
+        Some(d) if d.bounds().contains(&at) => Bounds::new(at, size(px(w), px(h))),
         _ => Bounds::centered(display.as_ref().map(|d| d.id()), size(px(w), px(h)), cx),
     };
     let wb = match p.state {

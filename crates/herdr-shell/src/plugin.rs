@@ -1653,15 +1653,9 @@ fn default_data_home() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
 
-    if cfg!(target_os = "macos") {
-        home.join("Library").join("Application Support")
-    } else if cfg!(target_os = "windows") {
-        std::env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join("AppData").join("Roaming"))
-    } else {
-        home.join(".local").join("share")
-    }
+    std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join("AppData").join("Roaming"))
 }
 
 #[cfg(test)]

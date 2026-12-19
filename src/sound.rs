@@ -1,30 +1,11 @@
 //! Attention sounds, as Herdr plays them: one when an agent needs you, one
 //! when it finished while you weren't looking. Bundled sounds (Herdr's), or a
-//! file from settings.json; played with whichever MP3-capable player exists
-//! (Windows plays them itself).
+//! file from settings.json; Windows plays them itself.
 
 use std::path::{Path, PathBuf};
-#[cfg(not(windows))]
-use std::process::Stdio;
-#[cfg(not(windows))]
-use std::time::{Duration, Instant};
 
 const DONE: &[u8] = include_bytes!("../assets/sounds/done.mp3");
 const BLOCKED: &[u8] = include_bytes!("../assets/sounds/request.mp3");
-
-/// Players that decode MP3, tried in order (never bare `aplay`: it plays MP3 bytes as noise).
-#[cfg(not(windows))]
-const PLAYERS: &[(&str, &[&str])] = &[
-    #[cfg(target_os = "macos")]
-    ("afplay", &[]),
-    ("paplay", &[]),
-    ("pw-play", &[]),
-    ("ffplay", &["-nodisp", "-autoexit", "-loglevel", "quiet"]),
-    ("mpg123", &["-q"]),
-    ("mpv", &["--no-video", "--really-quiet"]),
-];
-#[cfg(not(windows))]
-const PLAYER_LIMIT: Duration = Duration::from_secs(15);
 
 /// `done`, `blocked`, or a file (absolute, or relative to ~/.config/herdr-app). Off the UI thread.
 pub fn play(sound: &str) {
@@ -72,7 +53,6 @@ fn bundled(sound: &str) -> Result<PathBuf, String> {
 }
 
 /// Windows plays MP3 itself (MCI): no player to find.
-#[cfg(windows)]
 fn play_file(path: &Path) -> Result<(), String> {
     use std::sync::atomic::{AtomicU32, Ordering};
     use windows_sys::Win32::Media::Multimedia::mciSendStringW;
@@ -90,42 +70,4 @@ fn play_file(path: &Path) -> Result<(), String> {
     let played = mci(format!("play {alias} wait"));
     let _ = mci(format!("close {alias}"));
     played
-}
-
-#[cfg(not(windows))]
-fn play_file(path: &Path) -> Result<(), String> {
-    let mut errors = Vec::new();
-    for (program, args) in PLAYERS {
-        match run(program, args, path) {
-            Ok(()) => return Ok(()),
-            Err(e) => errors.push(format!("{program}: {e}")),
-        }
-    }
-    Err(format!("no MP3 player worked ({})", errors.join("; ")))
-}
-
-#[cfg(not(windows))]
-fn run(program: &str, args: &[&str], path: &Path) -> Result<(), String> {
-    let mut child = crate::spawn::command(program)
-        .args(args)
-        .arg(path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    let start = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => return Ok(()),
-            Ok(Some(status)) => return Err(format!("exited with {status}")),
-            Ok(None) if start.elapsed() > PLAYER_LIMIT => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("took too long".into());
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
-            Err(e) => return Err(e.to_string()),
-        }
-    }
 }

@@ -100,12 +100,11 @@ mock.module("gpui-base", () => ({
 }));
 mock.module("herdr", () => ({
   theme: () => ({ background: "#17191d", foreground: "#eeeeef", border: "#ffffff18", blocked: "#f0705f" }), themes: () => [], fonts: () => [], settings: () => ({ zoom: 1 }),
-  telemetry: () => ({}), playSound: () => {}, props: () => ({ overlay: "settings" }),
+  playSound: () => {}, props: () => ({ overlay: "settings" }),
   closeOverlay: (id: string) => overlayChanges.push(["close", id]),
   openOverlay: (spec: unknown) => overlayChanges.push(["open", spec]),
   nextCommand: () => new Promise(() => {}),
   window: () => ({ platform }),
-  updates: () => ({ app: {}, core: { version: "0.1.22" } }),
   hc: async (args: string[]) => herdHc ? herdHc(args) : ({ code: 0, stdout: '{"machines":[]}', stderr: "" }),
   exec: async () => {
     if (wslList instanceof Error) throw wslList;
@@ -152,11 +151,9 @@ function contrastRatio(a: string, b: string) {
   return (light + 0.05) / (dark + 0.05);
 }
 
-const win98 = (await Bun.file(new URL("../defaults/themes/win98.json", import.meta.url)).json()).colors;
 test.each([
   ["Graphite", { background: "#17191d", popover: "#25272b", foreground: "#eeeeef", muted: "#98999b", border: "#ffffff18", blocked: "#f0705f" }],
   ["Paper", { background: "#ffffff", popover: "#ffffff", foreground: "#1b1b1e", muted: "#69696b", border: "#00000017", blocked: "#c93c2c" }],
-  ["Win98", win98],
 ])("%s keeps Settings and Add a machine readable", (name, theme) => {
   const settingsColors = palette(theme);
   const addColors = surfaces(theme);
@@ -168,10 +165,6 @@ test.each([
     }
   }
   expect(settingsColors).toMatchObject(addColors);
-  if (name === "Win98") {
-    expect(settingsColors.card).toBe(theme.popover);
-    expect(settingsColors.canvas).not.toBe(settingsColors.card);
-  }
 });
 
 function settled(invoke: (cx: unknown) => void) {

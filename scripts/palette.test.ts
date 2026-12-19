@@ -25,7 +25,7 @@ const icons: string[] = [];
 let dark = true;
 const home = "/home/app";
 let disk: Record<string, string> = {};
-const shipped = [["graphite", false], ["ink", false], ["moss", false], ["paper", true], ["atom-one-dark", false], ["mine-light", true], ["win98", true]];
+const shipped = [["graphite", false], ["ink", false], ["moss", false], ["paper", true], ["atom-one-dark", false], ["mine-light", true], ["retro", true]];
 const values = {
   View: class {}, div: element, svg: (path: string) => { icons.push(path); return element(); }, v_flex: element, h_flex: element, Input: { new: element }, theme: () => ({}), keys: () => [], win: () => ({ platform }),
   commands: () => [
@@ -35,7 +35,7 @@ const values = {
     { name: "tab.rename", args: [{ name: "id", required: false }, { name: "name", required: true }], about: "Rename a tab." },
     { name: "layout.resize", args: [{ name: "id", required: true }, { name: "px", required: false }], about: "Resize." },
     { name: "tab.new", args: [{ name: "name", required: false }], about: "New tab." },
-  ], layouts: () => ["main", "win98"], shared: () => "main",
+  ], layouts: () => ["main", "retro"], shared: () => "main",
   themes: () => shipped.map(([name, light]) => ({ name, light })), settings: () => ({ dark }),
   appHome: () => home,
   readdir: async (path: string) => {
@@ -137,7 +137,7 @@ test("palette offers only the themes that can show in the current appearance", (
   dark = true;
   expect(offered()).toEqual(["graphite", "ink", "moss", "atom-one-dark"]);
   dark = false;
-  // win98 is the Herdr 98 layout's own theme, so it isn't offered here.
+  // retro is the retro layout's own theme, so it isn't offered here.
   expect(offered()).toEqual(["paper", "mine-light"]);
 });
 

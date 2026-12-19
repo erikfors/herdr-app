@@ -115,7 +115,7 @@ pub fn installed(commands: &[String], on: Option<&str>) -> Result<Vec<String>, S
 
 fn installed_here(shell: &str, commands: &[String]) -> Result<Vec<String>, String> {
     let limit = std::time::Duration::from_secs(30);
-    let mode = if cfg!(target_os = "macos") || crate::wsl::active().is_some() { "-lic" } else { "-ic" };
+    let mode = if crate::wsl::active().is_some() { "-lic" } else { "-ic" };
     let line = installed_line(commands, base(shell) == "fish");
     installed_result(commands, crate::mods::run_blocking(shell, &[mode.into(), line], None, limit)).or_else(|err| {
         // A shell that can't run the check (nushell): sh searches the runtime PATH,
@@ -207,33 +207,6 @@ pub fn of(app: Option<&str>, argv: &[String]) -> Value {
 /// name `of` shows for it (the person's `programs.json` included), else the `app`.
 pub fn name(app: &str) -> String {
     TABLE.with(|t| find(&t.borrow(), app).map(|(key, e)| e.name.clone().unwrap_or_else(|| key.to_owned()))).unwrap_or_else(|| app.to_owned())
-}
-
-/// An agent's 7501 `app` as a name Herdr ships (`claude` for `claude-code`),
-/// else `other` (`unknown` when it gave none): never the person's own words.
-pub fn agent_name(app: Option<&str>) -> String {
-    static NAMES: std::sync::OnceLock<BTreeMap<String, String>> = std::sync::OnceLock::new();
-    let names = NAMES.get_or_init(|| {
-        let table: Table = serde_json::from_str(BUILT_IN).expect("defaults/programs.json");
-        let mut names = BTreeMap::new();
-        for (key, e) in &table.programs {
-            for alias in &e.also {
-                names.insert(alias.to_lowercase(), key.clone());
-            }
-            names.insert(key.to_lowercase(), key.clone());
-        }
-        // Cursor's CLI is `agent`; keep that alias over the generic `agent` key.
-        if let Some(cursor) = table.programs.get("cursor") {
-            for alias in &cursor.also {
-                names.insert(alias.to_lowercase(), "cursor".into());
-            }
-        }
-        names
-    });
-    match app.map(str::trim).filter(|a| !a.is_empty()) {
-        None => "unknown".into(),
-        Some(a) => names.get(&a.to_lowercase()).cloned().unwrap_or_else(|| "other".into()),
-    }
 }
 
 fn base(s: &str) -> &str {
@@ -456,44 +429,6 @@ mod tests {
         assert_eq!(key(None, &[r"C:\Program Files\PowerShell\7\pwsh.exe", "-NoExit", "-Command", &line]), "codex");
         assert_eq!(key(None, &[r"C:\Program Files\PowerShell\7\pwsh.exe"]), "shell");
         assert_eq!(key(None, &[r"C:\Windows\powershell.exe"]), "shell");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn installed_checks_functions_and_quoted_names_but_not_aliases() {
-        let commands = ["issue57_function", "issue57_alias", "printf", "missing'command; false"].map(String::from);
-        let line = installed_line(&commands, false);
-        let out = std::process::Command::new("sh")
-            .args(["-c", &format!("issue57_function() {{ :; }}; alias issue57_alias='printf alias'; {line}")])
-            .output()
-            .unwrap();
-        assert!(out.status.success());
-        assert_eq!(installed_result(&commands, Ok((0, String::from_utf8(out.stdout).unwrap(), String::new()))).unwrap(), ["issue57_function", "printf"]);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn the_check_runs_in_the_persons_shell_and_falls_back_to_sh_only_when_it_cannot() {
-        use std::os::unix::fs::PermissionsExt;
-        let temp = if cfg!(target_os = "linux") { std::path::PathBuf::from("/var/tmp") } else { std::env::temp_dir() };
-        let dir = temp.join(format!("herdr-other-shell-check-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("rc")).unwrap();
-        let script = |name: &str, body: &str| {
-            let path = dir.join(name);
-            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-            path.to_string_lossy().into_owned()
-        };
-        // Only the person's shell can find it: its rc adds `rc` to PATH.
-        script("rc/issue240-rc-agent", "");
-        // A sh-compatible shell under a name nothing knows; and nushell, which rejects sh syntax.
-        let posix = script("mksh-custom", &format!("PATH={}:$PATH exec /bin/sh \"$@\"", dir.join("rc").display()));
-        let nu = script("nu", "echo \"Error: nu::parser::shell_outerr\" >&2\nexit 1");
-        let commands = ["sh", "issue240-rc-agent", "issue240-missing-agent"].map(String::from);
-        let (posix, nu) = (installed_here(&posix, &commands), installed_here(&nu, &commands));
-        std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(posix.unwrap(), ["sh", "issue240-rc-agent"]);
-        assert_eq!(nu.unwrap(), ["sh"]);
     }
 
     #[test]
