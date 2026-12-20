@@ -1,11 +1,9 @@
-#[test]
-fn a_pane_hidden_before_first_paint_still_attaches() {
-    in_own_process("unpainted_hidden_pane");
+#[gpui::test]
+fn a_pane_hidden_before_first_paint_still_attaches(cx: &mut TestAppContext) {
+    in_own_process(cx, unpainted_hidden_pane);
 }
 
-#[gpui::test]
 fn unpainted_hidden_pane(cx: &mut gpui::TestAppContext) {
-    if !running_alone("unpainted_hidden_pane") { return; }
     let plain = serde_json::json!({"id": "context", "type": "block", "content": {"tab": "active"}});
     let (view, cx) = open_window(cx, "size-probe", "export default () => null;", plain);
     view.update_in(cx, |this, window, cx| {
@@ -26,14 +24,12 @@ fn unpainted_hidden_pane(cx: &mut gpui::TestAppContext) {
         "the hidden pane must attempt to attach without ever being painted");
 }
 
-#[test]
-fn a_covered_pane_attaches_without_painting() {
-    in_own_process("covered_pane_deadline");
+#[gpui::test]
+fn a_covered_pane_attaches_without_painting(cx: &mut TestAppContext) {
+    in_own_process(cx, covered_pane_deadline);
 }
 
-#[gpui::test]
 fn covered_pane_deadline(cx: &mut gpui::TestAppContext) {
-    if !running_alone("covered_pane_deadline") { return; }
     let plain = serde_json::json!({"id": "context", "type": "block", "content": {"tab": "active"}});
     let (view, cx) = open_window(cx, "size-probe", "export default () => null;", plain);
     view.update_in(cx, |this, window, cx| {
@@ -52,14 +48,12 @@ fn covered_pane_deadline(cx: &mut gpui::TestAppContext) {
         "a covered original pane must still attempt to attach");
 }
 
-#[test]
-fn an_agent_only_layout_fits_its_pane_before_attaching() {
-    in_own_process("agent_only_first_fit");
+#[gpui::test]
+fn an_agent_only_layout_fits_its_pane_before_attaching(cx: &mut TestAppContext) {
+    in_own_process(cx, agent_only_first_fit);
 }
 
-#[gpui::test]
 fn agent_only_first_fit(cx: &mut gpui::TestAppContext) {
-    if !running_alone("agent_only_first_fit") { return; }
     let layout = serde_json::json!({"id": "agent", "type": "block", "content": {"agent": "focused"}});
     let (view, cx) = open_window(cx, "size-probe", "export default () => null;", layout);
     view.update_in(cx, |this, window, cx| {
@@ -80,16 +74,14 @@ fn agent_only_first_fit(cx: &mut gpui::TestAppContext) {
     });
 }
 
-#[test]
-fn initial_pane_size_matches_the_rendered_terminal() {
-    in_own_process("initial_pane_size");
+#[gpui::test]
+fn initial_pane_size_matches_the_rendered_terminal(cx: &mut TestAppContext) {
+    in_own_process(cx, initial_pane_size);
 }
 
-#[gpui::test]
 fn initial_pane_size(cx: &mut gpui::TestAppContext) {
     use serde_json::json;
     use super::Axis::{Column, Row};
-    if !running_alone("initial_pane_size") { return; }
     let plain = json!({"id": "context", "type": "block", "content": {"tab": "active"}});
     let framed = json!({"id": "context", "type": "block", "padding": [8, 10],
         "border": {"width": 1, "color": "border"},
@@ -162,15 +154,13 @@ fn initial_pane_size(cx: &mut gpui::TestAppContext) {
     }
 }
 
-#[test]
-fn hidden_tabs_follow_the_window() {
-    in_own_process("hidden_tabs_follow");
+#[gpui::test]
+fn hidden_tabs_follow_the_window(cx: &mut TestAppContext) {
+    in_own_process(cx, hidden_tabs_follow);
 }
 
-#[gpui::test]
 fn hidden_tabs_follow(cx: &mut gpui::TestAppContext) {
     use gpui::{px, size};
-    if !running_alone("hidden_tabs_follow") { return; }
     let mut main: serde_json::Value = serde_json::from_str(include_str!("../../defaults/layouts/erik-conversations.json")).unwrap();
     main["options"] = serde_json::json!({"gap":{"kind":"switch","label":"Wide gap","default":false,
         "set":{"on":{"main":{"content":{"pane":{"gap":120}}}}}}});

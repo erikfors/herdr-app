@@ -1,13 +1,11 @@
-#[test]
-fn dividers_follow_the_current_layout() {
-    in_own_process("divider_interaction");
+#[gpui::test]
+fn dividers_follow_the_current_layout(cx: &mut TestAppContext) {
+    in_own_process(cx, divider_interaction);
 }
 
-#[gpui::test]
 fn divider_interaction(cx: &mut gpui::TestAppContext) {
     use gpui::{point, px, size, Background, Modifiers, MouseButton, VisualTestContext};
     use serde_json::json;
-    if !running_alone("divider_interaction") { return; }
 
     let layout = |left: f32| json!({
         "id": "split", "type": "row", "titlebar": "none",
@@ -76,16 +74,14 @@ fn divider_interaction(cx: &mut gpui::TestAppContext) {
     );
 }
 
-#[test]
-fn dragging_squeezed_layout_blocks_never_crashes() {
-    in_own_process("squeezed_layout_drag");
+#[gpui::test]
+fn dragging_squeezed_layout_blocks_never_crashes(cx: &mut TestAppContext) {
+    in_own_process(cx, squeezed_layout_drag);
 }
 
-#[gpui::test]
 fn squeezed_layout_drag(cx: &mut gpui::TestAppContext) {
     use gpui::{point, px, size};
     use serde_json::json;
-    if !running_alone("squeezed_layout_drag") { return; }
     let block = |id: &str, height: f32| json!({
         "id": id, "type": "block", "size": {"px": height}, "content": {"mod": "drag-probe"}
     });
@@ -138,16 +134,14 @@ fn squeezed_layout_drag(cx: &mut gpui::TestAppContext) {
     }
 }
 
-#[test]
-fn divider_drags_respect_only_the_sizes_they_write() {
-    in_own_process("divider_option_sizes");
+#[gpui::test]
+fn divider_drags_respect_only_the_sizes_they_write(cx: &mut TestAppContext) {
+    in_own_process(cx, divider_option_sizes);
 }
 
-#[gpui::test]
 fn divider_option_sizes(cx: &mut gpui::TestAppContext) {
     use gpui::{Modifiers, MouseButton, VisualTestContext, point, px, size};
     use serde_json::json;
-    if !running_alone("divider_option_sizes") { return; }
 
     let layout = json!({
         "id":"split", "type":"row", "titlebar":"none",
