@@ -1,4 +1,4 @@
-import { shared, setShared, run, spaces, panes, agents } from "herdr";
+import { shared, setShared, run, panes, agents } from "herdr";
 import { spaceScope, machineReady } from "./shared-state.js";
 
 // Every workspace keeps one Terminal tab, shown above its chats and never counted as one.
@@ -11,8 +11,8 @@ const closing = new Set();
 // Production composition turns on keeping every workspace's Terminal open; tests opt in.
 export function configureWorkspaceTerminals(value) { enabled = value === true; }
 
-export function ensureWorkspaceTerminals() {
-  if (enabled) for (const space of spaces()) ensureWorkspaceTerminal(space);
+export function ensureWorkspaceTerminals(all) {
+  if (enabled) for (const space of all) ensureWorkspaceTerminal(space);
 }
 
 function record(space) {
@@ -25,9 +25,10 @@ export function workspaceTerminal(space) {
   return typeof id === "string" ? space.tabs.find(tab => tab.id === id) ?? null : null;
 }
 
-export const isWorkspaceTerminal = (space, tab) => record(space).tab === tab.id;
-
-export const chatTabs = space => space.tabs.filter(tab => !isWorkspaceTerminal(space, tab));
+export function chatTabs(space) {
+  const terminal = record(space).tab;
+  return space.tabs.filter(tab => tab.id !== terminal);
+}
 
 export function bindWorkspaceTerminal(space, tab) {
   setShared(key(space), { tab: tab.id });
@@ -48,8 +49,7 @@ export function ensureWorkspaceTerminal(space) {
   if (!space || !machineReady(space)) return;
   const bound = workspaceTerminal(space);
   if (bound) {
-    // An idle spare "Terminal" left by an older version would show as a chat. The list keeps the
-    // tab for a few redraws after the close, and closing a gone tab fails loudly: close it once.
+    // The list can still show a spare for several redraws after a close.
     for (const tab of space.tabs)
       if (tab !== bound && tab.named && tab.name === "Terminal" && !closing.has(tab.id) && plainShell(tab)) {
         closing.add(tab.id);

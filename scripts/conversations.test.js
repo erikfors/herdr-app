@@ -3409,6 +3409,28 @@ test("runtime title: a title is only shown while its own process can be verified
   assert.ok(f.ui.text.includes("Title from an unverified interval"), "the same process is verified again");
 });
 
+test("runtime title: ambiguous reports leave one chat unchanged while another title updates", async () => {
+  const f = await titleFixture();
+  const tab = { ...f.tab, id: "other", index: 2 };
+  f.space.tabs.push(tab);
+  const key = id => `erik-conversations.chat-title.v1.${JSON.stringify([null, "s", id])}`;
+  f.store.set(key("other"), { ...f.store.get(key("new")), tab: "other", terminal: "t2", pane: "p2", pid: 42 });
+  const other = { ...f.agent, tab: "other", address: "t2", pane: "p2", title: "Second issue" };
+  const agents = [f.agent, other, f.agent];
+  const terminals = [f.terminal, { ...f.terminal, address: "t2", pid: 42, title: other.title }];
+  f.title("First issue");
+  const ui = mount(null, f.all, f.calls, f.store, { ...f.host, agents: () => agents, terminals: () => terminals,
+    panes: () => [f.pane, { ...f.pane, tab: "other", pane: "p2", terminal: "t2", title: other.title }] });
+  assert.ok(ui.text.includes("Chat 1") && ui.text.includes("Second issue"));
+  agents.pop();
+  terminals.push(f.terminal);
+  await ui.settle();
+  assert.ok(ui.text.includes("Chat 1"));
+  terminals.pop();
+  await ui.settle();
+  assert.ok(ui.text.includes("First issue") && ui.text.includes("Second issue"));
+});
+
 test("runtime title: a replacement observed after a metadata or machine gap permanently retires the verified origin", async () => {
   for (const gap of ["source", "machine", "workspace"]) for (const cached of [false, true]) {
     let layout = "ready";

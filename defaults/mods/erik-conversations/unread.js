@@ -1,4 +1,4 @@
-import { shared, setShared, spaces, machines, run } from "herdr";
+import { shared, setShared, machines, run } from "herdr";
 
 const unreadKey = "erik-conversations.unread.v1";
 const identity = (space, tab) => JSON.stringify([space.machine ?? null, space.id, tab.id]);
@@ -22,11 +22,13 @@ export function openUnreadChat(space, tab) {
   return run("tab.select", { id: tab.id });
 }
 
-export function reconcileUnread() {
-  const all = spaces(), ready = new Set(machines().filter(m => m.layout === "ready").map(m => m.name ?? null));
+export function reconcileUnread(all) {
   const data = reminders();
+  const keys = Object.keys(data);
+  if (!keys.length) return;
+  const ready = new Set(machines().filter(m => m.layout === "ready").map(m => m.name ?? null));
   let changed = false;
-  for (const key of Object.keys(data)) {
+  for (const key of keys) {
     let id;
     try { id = JSON.parse(key); } catch { continue; }
     if (!Array.isArray(id) || id.length !== 3 || !ready.has(id[0])) continue;
