@@ -1,4 +1,4 @@
-import { View, div } from "gpui-kit";
+import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { props, spaces, panes, machines, agents, terminals, theme, run, notify, shared, setShared, openOverlay, closeOverlay, knownAgents, nextCommand } from "herdr";
 import { WorkspacePanel, workspaceHidden, workspaceRoot, workspaceLaunchFolder, reconcileWorkspaceLaunches, openWorkspacePanel, setWorkspaceHidden } from "./workspace-actions.js";
@@ -112,15 +112,14 @@ function signal(state, count = null) {
     for (let i = 0; i < 3; i++) {
       const row = h_flex().gap(1);
       for (let j = 0; j < 3; j++) {
-        row.child(div().size(count ? 3 : 5).rounded(1).bg(color)
+        row.child(svg("mods/erik-conversations/working-cell.svg").size(count ? 3 : 5).text_color(color)
           .loop("opacity", { from: 0.16, to: 1, period: 650 + ((i * 3 + j) * 7 % 9) * 125 }));
       }
       grid.child(row);
     }
     item.child(grid);
   } else if (state === "blocked") {
-    item.child(div().size(count ? 13 : 17).rounded_full().border_1().border_color(color)
-      .flex().items_center().justify_center().child(div().size(count ? 6 : 8).rounded_full().bg(color))
+    item.child(svg("mods/erik-conversations/blocked.svg").size(count ? 13 : 17).text_color(color)
       .loop("opacity", { from: 0.45, to: 1, period: 1800 }));
   } else if (state === "unread") {
     item.child(div().size(7).rounded_full().bg(t.accent));
