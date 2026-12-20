@@ -6838,29 +6838,19 @@ mod tests {
         assert!(parent.ancestors().all(|p| !p.join(".git").exists()), "the app home must be outside Git");
     }
 
-    #[test]
-    fn conversations_menu_preserves_native_pointer_and_focus() {
-        let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).canonicalize().unwrap();
-        let home = checkout.parent().unwrap().join(format!("herdr-menu-26-fictional-{}", std::process::id()));
-        validate_chat_menu_fixture_home(&home);
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "window::tests::chat_menu_native", "--nocapture", "--test-threads=1"])
-            .env("HERDR_APP_HOME", &home)
-            .env("HC_SESSION", format!("fictional-chat-menu-{}", std::process::id()))
-            .env_remove("HC_SCOPE")
-            .env_remove("HC_TERMINAL_ID")
-            .env_remove("HC_TERMINAL_SOCKET")
-            .env("HERDR_TEST_WINDOW", "chat_menu_native")
-            .output().unwrap();
-        if home.exists() { std::fs::remove_dir_all(&home).unwrap(); }
-        let log = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
-        assert!(output.status.success() && log.contains("1 passed"), "{log}");
+    #[gpui::test]
+    fn conversations_menu_preserves_native_pointer_and_focus(cx: &mut TestAppContext) {
+        in_own_process_with(cx, chat_menu_native, |name, seed| {
+            let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).canonicalize().unwrap();
+            let home = checkout.parent().unwrap().join(format!("herdr-menu-26-fictional-{}", std::process::id()));
+            validate_chat_menu_fixture_home(&home);
+            let session = format!("fictional-chat-menu-{}", std::process::id());
+            run_window_child(name, &home, &[("HC_SESSION", &session), ("SEED", seed)]);
+        });
     }
 
-    #[gpui::test]
     fn chat_menu_native(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
-        if !running_alone("chat_menu_native") { return; }
         validate_chat_menu_fixture_home(&crate::mods::app_dir());
         let folder = crate::mods::mods_dir().join("chat-native");
         std::fs::create_dir_all(&folder).unwrap();
@@ -6955,31 +6945,77 @@ mod tests {
         });
     }
 
-    /// Runs `window::tests::<name>` alone in a test process of its own, on a
-    /// fresh app home: a window takes process-wide things (the app home, the
-    /// mods' request channel) that tests beside it would otherwise share.
-    fn in_own_process(name: &str) {
-        in_own_process_with(name, &[]);
+    #[test]
+    fn isolated_window_repeats_with_a_fresh_home_and_rejects_a_wrong_marker() {
+        let home = tempfile::tempdir_in(crate::test_tmp()).unwrap();
+        let mut test = std::process::Command::new(std::env::current_exe().unwrap());
+        test.args(["--exact", "window::tests::initial_options_preserve_saved_clicks", "--nocapture"])
+            .env("HERDR_APP_HOME", home.path())
+            .env_remove("HERDR_TEST_WINDOW")
+            .env("ITERATIONS", "2")
+            .env("SEED", "5");
+        let repeated = test.output().unwrap();
+        let stderr = String::from_utf8_lossy(&repeated.stderr);
+        assert!(repeated.status.success() && stderr.contains("seed = 5") && stderr.contains("seed = 6"),
+            "{}{stderr}", String::from_utf8_lossy(&repeated.stdout));
+
+        let output = test.env("HERDR_TEST_WINDOW", "another_test").output().unwrap();
+        let log = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        assert!(!output.status.success() && log.contains("HERDR_TEST_WINDOW must match"), "{log}");
     }
 
-    fn in_own_process_with(name: &str, env: &[(&str, &str)]) {
-        let home = crate::test_tmp().join(format!("herdr-window-test-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
+    #[test]
+    #[should_panic(expected = "running 0 tests")]
+    fn isolated_window_runner_rejects_a_missing_child() {
+        run_in_scratch_home("initial_options_preserve_saved_clicks_typo", &[]);
+    }
+
+    fn in_own_process(cx: &mut TestAppContext, check: fn(&mut TestAppContext)) {
+        in_own_process_with(cx, check, |name, seed| run_in_scratch_home(name, &[("SEED", seed)]));
+    }
+
+    // The app home and mod request channel are process-wide. Re-run the same
+    // test in a fresh process and open the window only there.
+    fn in_own_process_with(cx: &mut TestAppContext, check: fn(&mut TestAppContext), launch: impl FnOnce(&str, &str)) {
+        let name = cx.test_function_name().expect("expected a GPUI test");
+        if std::env::var_os("HERDR_TEST_WINDOW").is_some() {
+            require_window_child(name);
+            let home = std::path::PathBuf::from(std::env::var_os("HERDR_APP_HOME").expect("missing scratch app home"));
+            assert!(home.is_absolute() && !home.exists(), "expected a fresh scratch app home");
+            check(cx);
+        } else {
+            // GPUI repeats the parent. Give each child one reproducible scheduler seed.
+            launch(name, &cx.background_executor.rng().random::<u64>().to_string());
+        }
+    }
+
+    fn run_in_scratch_home(name: &str, env: &[(&str, &str)]) {
+        let scratch = tempfile::tempdir_in(crate::test_tmp()).unwrap();
+        run_window_child(name, &scratch.path().join("home"), env);
+    }
+
+    fn run_window_child(name: &str, home: &std::path::Path, env: &[(&str, &str)]) {
+        let test = format!("window::tests::{name}");
         let out = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", &format!("window::tests::{name}"), "--nocapture", "--test-threads=1"])
-            .env("HERDR_APP_HOME", &home)
+            .args(["--exact", &test, "--test-threads=1"])
+            .env("HERDR_APP_HOME", home)
             .env("HERDR_TEST_WINDOW", name)
+            .env_remove("ITERATIONS")
+            .env_remove("HC_SCOPE")
+            .env_remove("HC_TERMINAL_ID")
+            .env_remove("HC_TERMINAL_SOCKET")
             .envs(env.iter().copied())
             .output()
             .unwrap();
-        let _ = std::fs::remove_dir_all(&home);
-        let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        assert!(out.status.success() && log.contains("1 passed"), "{log}");
+        if home.exists() { std::fs::remove_dir_all(home).unwrap(); }
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let passed = format!("test {test} ... ok");
+        assert!(out.status.success() && stdout.lines().any(|line| line == passed),
+            "expected {test} to pass:\n{stdout}{}", String::from_utf8_lossy(&out.stderr));
     }
 
-    /// In the process `in_own_process` started for `name`: whether to go on.
-    fn running_alone(name: &str) -> bool {
-        std::env::var("HERDR_TEST_WINDOW").as_deref() == Ok(name)
+    fn require_window_child(name: &str) {
+        assert_eq!(std::env::var("HERDR_TEST_WINDOW").as_deref(), Ok(name), "HERDR_TEST_WINDOW must match the isolated test");
     }
 
     /// The window on a core that's never there (`hc::offline`), showing
@@ -7006,15 +7042,13 @@ mod tests {
         (view, cx)
     }
 
-    #[test]
-    fn initial_options_preserve_saved_clicks() {
-        in_own_process("saved_clicks_with_options");
+    #[gpui::test]
+    fn initial_options_preserve_saved_clicks(cx: &mut TestAppContext) {
+        in_own_process(cx, saved_clicks_with_options);
     }
 
-    #[gpui::test]
     fn saved_clicks_with_options(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
-        if !running_alone("saved_clicks_with_options") { return; }
         let authored = json!({
             "id":"root", "type":"row",
             "children":[{"id":"sidebar","type":"row","size":{"px":268},"children":[]}],
@@ -7047,15 +7081,13 @@ mod tests {
         }
     }
 
-    #[test]
-    fn initial_mods_see_saved_options_and_snapshot() {
-        in_own_process("startup_mod_inputs");
+    #[gpui::test]
+    fn initial_mods_see_saved_options_and_snapshot(cx: &mut TestAppContext) {
+        in_own_process(cx, startup_mod_inputs);
     }
 
-    #[gpui::test]
     fn startup_mod_inputs(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
-        if !running_alone("startup_mod_inputs") { return; }
         std::fs::create_dir_all(crate::mods::app_dir()).unwrap();
         std::fs::write(crate::settings::path(), r#"{"layouts":{"test":{"compact":true}}}"#).unwrap();
         std::fs::write(crate::keys::path(), r#"{"global":{"ctrl-shift-f8":"app.settings"}}"#).unwrap();
@@ -7144,16 +7176,14 @@ export default class Probe extends View {
         std::fs::remove_dir_all(home).unwrap();
     }
 
-    #[test]
-    fn option_layout_is_current_when_mods_start_and_floats_land() {
-        in_own_process("option_layout_window");
+    #[gpui::test]
+    fn option_layout_is_current_when_mods_start_and_floats_land(cx: &mut TestAppContext) {
+        in_own_process(cx, option_layout_window);
     }
 
-    #[gpui::test]
     fn option_layout_window(cx: &mut gpui::TestAppContext) {
         use gpui::{point, px};
         use serde_json::{json, Value};
-        if !running_alone("option_layout_window") { return; }
         let script = r#"
 import { View, div } from "gpui-kit";
 import { layout, layoutOptions, props, setShared } from "herdr";
@@ -7261,15 +7291,13 @@ export default class Probe extends View {
         });
     }
 
-    #[test]
-    fn layout_round_trips_match_set_free_layouts() {
-        in_own_process("layout_set_uses_clicked_tree");
+    #[gpui::test]
+    fn layout_round_trips_match_set_free_layouts(cx: &mut TestAppContext) {
+        in_own_process(cx, layout_set_uses_clicked_tree);
     }
 
-    #[gpui::test]
     fn layout_set_uses_clicked_tree(cx: &mut gpui::TestAppContext) {
         use serde_json::{json, Value};
-        if !running_alone("layout_set_uses_clicked_tree") { return; }
         let script = r#"
 import { View, div } from "gpui-kit";
 import { layout, nextCommand, run, setShared } from "herdr";
@@ -7430,15 +7458,13 @@ export default class Probe extends View {
         assert!(!super::state_path("terminals").exists());
     }
 
-    #[test]
-    fn a_saved_float_show_waits_for_its_missing_mod() {
-        in_own_process("missing_optional_float");
+    #[gpui::test]
+    fn a_saved_float_show_waits_for_its_missing_mod(cx: &mut TestAppContext) {
+        in_own_process(cx, missing_optional_float);
     }
 
-    #[gpui::test]
     fn missing_optional_float(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
-        if !running_alone("missing_optional_float") { return; }
         let mut source = json!({
             "id":"root", "type":"row",
             "options":{"compact":{"kind":"switch","label":"Compact","default":false,
@@ -7502,17 +7528,13 @@ export default class Probe extends View {
         });
     }
 
-    #[test]
-    fn changing_options_keeps_the_mod_copy() {
-        in_own_process("layout_option_changes");
+    #[gpui::test]
+    fn changing_options_keeps_the_mod_copy(cx: &mut TestAppContext) {
+        in_own_process(cx, layout_option_changes);
     }
 
-    #[gpui::test]
     fn layout_option_changes(cx: &mut gpui::TestAppContext) {
         use serde_json::Value;
-        if !running_alone("layout_option_changes") {
-            return;
-        }
         let probe = r#"
 import { View, div } from "gpui-kit";
 import { layout, layoutOptions, nextCommand, run, setShared } from "herdr";
@@ -7667,20 +7689,16 @@ export default class TestSettings extends Settings {
         (view, cx)
     }
 
-    #[test]
-    fn repeated_mod_edits_start_a_new_vm_before_the_old_one_fills() {
-        in_own_process("edits_restart_full_vm");
+    #[gpui::test]
+    fn repeated_mod_edits_start_a_new_vm_before_the_old_one_fills(cx: &mut TestAppContext) {
+        in_own_process(cx, edits_restart_full_vm);
     }
 
     /// QuickJS frees evaluated modules only with their context, so each edit
     /// leaves the replaced version in the window's VM. At 16 MiB a version the
     /// 256 MiB ceiling fails a reload within twenty edits unless the window
     /// moves its mods to a new VM first. The full VM and its code cache go away.
-    #[gpui::test]
     fn edits_restart_full_vm(cx: &mut gpui::TestAppContext) {
-        if !running_alone("edits_restart_full_vm") {
-            return;
-        }
         let (view, cx) = open_heavy(cx, 16);
         let first = view.update(cx, |this, _| std::rc::Rc::downgrade(this.runtime.as_ref().unwrap()));
         for version in 1..=40 {
@@ -7691,19 +7709,15 @@ export default class TestSettings extends Settings {
         assert!(share < super::RESTART_MODS_AT, "the current VM has room: {share}");
     }
 
-    #[test]
-    fn a_reload_that_runs_out_of_memory_starts_a_new_vm() {
-        in_own_process("out_of_memory_restarts_vm");
+    #[gpui::test]
+    fn a_reload_that_runs_out_of_memory_starts_a_new_vm(cx: &mut TestAppContext) {
+        in_own_process(cx, out_of_memory_restarts_vm);
     }
 
     /// One version fills more than half the VM, so the first edit cannot fit
     /// beside it. The reload fails with out of memory. The window then loads
     /// the saved code in a new VM instead of leaving the failed view.
-    #[gpui::test]
     fn out_of_memory_restarts_vm(cx: &mut gpui::TestAppContext) {
-        if !running_alone("out_of_memory_restarts_vm") {
-            return;
-        }
         let (view, cx) = open_heavy(cx, 140);
         let first = view.update(cx, |this, _| std::rc::Rc::downgrade(this.runtime.as_ref().unwrap()));
         assert!(view.update(cx, |this, _| this.runtime.as_ref().unwrap().memory_share()) < super::RESTART_MODS_AT);
@@ -7711,16 +7725,12 @@ export default class TestSettings extends Settings {
         assert!(first.upgrade().is_none(), "the exhausted VM is freed");
     }
 
-    #[test]
-    fn reload_errors_share_the_load_recovery_cap() {
-        in_own_process("reload_recovery_cap");
+    #[gpui::test]
+    fn reload_errors_share_the_load_recovery_cap(cx: &mut TestAppContext) {
+        in_own_process(cx, reload_recovery_cap);
     }
 
-    #[gpui::test]
     fn reload_recovery_cap(cx: &mut gpui::TestAppContext) {
-        if !running_alone("reload_recovery_cap") {
-            return;
-        }
         let (view, cx) = open_heavy(cx, 140);
         assert_eq!(edit_heavy(&view, 1, 140, cx), (1, vec![]));
         let fresh = view.update(cx, |this, _| std::rc::Rc::downgrade(this.runtime.as_ref().unwrap()));
@@ -7735,16 +7745,12 @@ export default class TestSettings extends Settings {
         assert!(fresh.upgrade().is_none(), "a later edit can recover again");
     }
 
-    #[test]
-    fn unchanged_mod_events_do_not_restart_a_healthy_vm() {
-        in_own_process("unchanged_mod_events");
+    #[gpui::test]
+    fn unchanged_mod_events_do_not_restart_a_healthy_vm(cx: &mut TestAppContext) {
+        in_own_process(cx, unchanged_mod_events);
     }
 
-    #[gpui::test]
     fn unchanged_mod_events(cx: &mut gpui::TestAppContext) {
-        if !running_alone("unchanged_mod_events") {
-            return;
-        }
         let (view, cx) = open_heavy(cx, 200);
         let first = view.update(cx, |this, _| std::rc::Rc::downgrade(this.runtime.as_ref().unwrap()));
         std::fs::write(crate::mods::app_dir().join("mods/heavy/gpui-kit.d.ts"), "generated").unwrap();
@@ -7761,20 +7767,16 @@ export default class TestSettings extends Settings {
         assert_eq!(edit_heavy(&view, 2, 200, cx), (1, vec![]), "healthy proactive refreshes are not capped");
     }
 
-    #[test]
-    fn only_real_mod_edits_give_new_copies_new_code() {
-        in_own_process("mod_code_revision");
+    #[gpui::test]
+    fn only_real_mod_edits_give_new_copies_new_code(cx: &mut TestAppContext) {
+        in_own_process(cx, mod_code_revision);
     }
 
     /// The layout runs a mod in several blocks, which share one module while
     /// its code revision stands. An event for unchanged files (the startup
     /// install of shipped mods) reloads nothing, so it must not move the
     /// revision either: blocks that load after it would get a module of their own.
-    #[gpui::test]
     fn mod_code_revision(cx: &mut gpui::TestAppContext) {
-        if !running_alone("mod_code_revision") {
-            return;
-        }
         let (view, cx) = open_heavy(cx, 1);
         let root = crate::mods::app_dir().join("mods/heavy");
         let events = view.update(cx, |this, _| this.file_events.clone().unwrap());
@@ -7786,16 +7788,12 @@ export default class TestSettings extends Settings {
         assert!(revision(&root) > before, "a real edit gives copies loaded later the new code");
     }
 
-    #[test]
-    fn failed_mass_mounts_retry_on_a_fresh_vm() {
-        in_own_process("mounts_restart_full_vm");
+    #[gpui::test]
+    fn failed_mass_mounts_retry_on_a_fresh_vm(cx: &mut TestAppContext) {
+        in_own_process(cx, mounts_restart_full_vm);
     }
 
-    #[gpui::test]
     fn mounts_restart_full_vm(cx: &mut gpui::TestAppContext) {
-        if !running_alone("mounts_restart_full_vm") {
-            return;
-        }
         let (view, cx) = open_heavy(cx, 140);
         let first = view.update(cx, |this, _| {
             std::rc::Rc::downgrade(this.runtime.as_ref().unwrap())
@@ -7843,28 +7841,22 @@ export default class TestSettings extends Settings {
         assert!(first.upgrade().is_none(), "the exhausted VM is freed");
     }
 
-    #[test]
-    fn opaque_load_errors_near_the_limit_retry_only_once() {
-        in_own_process("opaque_load_recovery");
+    #[gpui::test]
+    fn opaque_load_errors_near_the_limit_retry_only_once(cx: &mut TestAppContext) {
+        in_own_process(cx, opaque_load_recovery);
     }
 
-    #[gpui::test]
     fn opaque_load_recovery(cx: &mut gpui::TestAppContext) {
-        if running_alone("opaque_load_recovery") {
-            check_failed_load_recovery(cx, 200, "throw null;");
-        }
-    }
-
-    #[test]
-    fn oversized_mods_do_not_restart_forever() {
-        in_own_process("oversized_load_recovery");
+        check_failed_load_recovery(cx, 200, "throw null;");
     }
 
     #[gpui::test]
+    fn oversized_mods_do_not_restart_forever(cx: &mut TestAppContext) {
+        in_own_process(cx, oversized_load_recovery);
+    }
+
     fn oversized_load_recovery(cx: &mut gpui::TestAppContext) {
-        if running_alone("oversized_load_recovery") {
-            check_failed_load_recovery(cx, 1, &heavy_mod(0, 300));
-        }
+        check_failed_load_recovery(cx, 1, &heavy_mod(0, 300));
     }
 
     fn check_failed_load_recovery(cx: &mut gpui::TestAppContext, held_mib: usize, broken: &str) {
@@ -7930,16 +7922,12 @@ export default class TestSettings extends Settings {
     }
 
 
-    #[test]
-    fn persistent_load_errors_do_not_restart_on_layout_switches() {
-        in_own_process("load_recovery_survives_switches");
+    #[gpui::test]
+    fn persistent_load_errors_do_not_restart_on_layout_switches(cx: &mut TestAppContext) {
+        in_own_process(cx, load_recovery_survives_switches);
     }
 
-    #[gpui::test]
     fn load_recovery_survives_switches(cx: &mut gpui::TestAppContext) {
-        if !running_alone("load_recovery_survives_switches") {
-            return;
-        }
         let home = crate::mods::app_dir();
         std::fs::create_dir_all(home.join("layouts")).unwrap();
         for name in ["broken", "other"] {
@@ -8003,17 +7991,13 @@ export default class TestSettings extends Settings {
         });
     }
 
-    #[test]
-    fn layout_terminals_survive_stream_loss_until_confirmed_closed() {
-        in_own_process("layout_terminal_stream_loss");
+    #[gpui::test]
+    fn layout_terminals_survive_stream_loss_until_confirmed_closed(cx: &mut TestAppContext) {
+        in_own_process(cx, layout_terminal_stream_loss);
     }
 
-    #[gpui::test]
     fn layout_terminal_stream_loss(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
-        if !running_alone("layout_terminal_stream_loss") {
-            return;
-        }
         let (view, cx) = open_window(cx, "neighbor", "", json!({
             "id": "root", "type": "row", "children": [
                 { "id": "left", "type": "column", "children": [
@@ -8067,19 +8051,15 @@ export default class TestSettings extends Settings {
         }));
     }
 
-    #[test]
-    fn a_new_vm_loads_the_open_popup_again() {
-        in_own_process("new_vm_keeps_popup");
+    #[gpui::test]
+    fn a_new_vm_loads_the_open_popup_again(cx: &mut TestAppContext) {
+        in_own_process(cx, new_vm_keeps_popup);
     }
 
     /// A popup's copy loads when it opens, not with the layout's. When the
     /// window moves its mods to a new VM, the open popup loads there too
     /// instead of staying an empty frame that holds the keyboard.
-    #[gpui::test]
     fn new_vm_keeps_popup(cx: &mut gpui::TestAppContext) {
-        if !running_alone("new_vm_keeps_popup") {
-            return;
-        }
         let (view, cx) = open_heavy(cx, 1);
         cx.update(|window, cx| view.update(cx, |this, cx| this.open_overlay("menu".into(), serde_json::json!({ "kind": "popup", "mod": "heavy" }), window, cx)));
         cx.run_until_parked();
@@ -8104,21 +8084,17 @@ export default class TestSettings extends Settings {
         assert_eq!(view.update(cx, |this, _| this.copies.values().filter(|c| c.root.is_some()).count()), 2, "the block and the popup");
     }
 
-    #[test]
-    fn mods_post_system_notifications() {
-        in_own_process("system_notifications");
+    #[gpui::test]
+    fn mods_post_system_notifications(cx: &mut TestAppContext) {
+        in_own_process(cx, system_notifications);
     }
 
     /// A mod posts and withdraws its own notifications; the same tag replaces.
     /// A click comes back to the mod that posted it, also one from before the
     /// mod loaded (a click that started Herdr), and never to another mod.
-    #[gpui::test]
     fn system_notifications(cx: &mut gpui::TestAppContext) {
         use gpui::SystemNotificationResponse;
         use serde_json::json;
-        if !running_alone("system_notifications") {
-            return;
-        }
         // The window's frame reads settings.json on a thread of its own; when
         // the machine is busy that read lands after the executor went idle.
         cx.executor().allow_parking();
@@ -8192,19 +8168,15 @@ export default class extends View {
         cx.update(|_, cx| assert!(view.read(cx).overlays.iter().any(|o| o.id == "settings")));
     }
 
-    #[test]
-    fn showing_the_tab_again_gives_its_pane_the_keyboard() {
-        in_own_process("tab_shown_again");
+    #[gpui::test]
+    fn showing_the_tab_again_gives_its_pane_the_keyboard(cx: &mut TestAppContext) {
+        in_own_process(cx, tab_shown_again);
     }
 
     /// A home page in a stack beside the tab: a space made while it shows
     /// gets the keyboard once `layout.select` shows the tab again.
-    #[gpui::test]
     fn tab_shown_again(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
-        if !running_alone("tab_shown_again") {
-            return;
-        }
         let (view, cx) = open_window(cx, "home", "", json!({
             "id": "center", "type": "stack", "active": "main", "children": [
                 { "id": "main", "type": "block", "content": { "tab": "active" } },
@@ -8227,17 +8199,13 @@ export default class extends View {
         assert!(pane_focused(cx));
     }
 
-    #[test]
-    fn close_keys_dismiss_the_top_dialog_without_closing_the_tab() {
-        in_own_process("close_keys_dismiss_dialog");
+    #[gpui::test]
+    fn close_keys_dismiss_the_top_dialog_without_closing_the_tab(cx: &mut TestAppContext) {
+        in_own_process(cx, close_keys_dismiss_dialog);
     }
 
-    #[gpui::test]
     fn close_keys_dismiss_dialog(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
-        if !running_alone("close_keys_dismiss_dialog") {
-            return;
-        }
         let (view, cx) = open_window(cx, "unused", "", json!({
             "id": "root", "type": "block", "content": { "tab": "active" }
         }));
@@ -8270,17 +8238,13 @@ export default class extends View {
         }));
     }
 
-    #[test]
-    fn a_second_rename_press_closes_the_prompt() {
-        in_own_process("rename_prompt_opens_once");
+    #[gpui::test]
+    fn a_second_rename_press_closes_the_prompt(cx: &mut TestAppContext) {
+        in_own_process(cx, rename_prompt_opens_once);
     }
 
-    #[gpui::test]
     fn rename_prompt_opens_once(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
-        if !running_alone("rename_prompt_opens_once") {
-            return;
-        }
         let (view, cx) = open_window(cx, "unused", "", json!({
             "id": "root", "type": "block", "content": { "tab": "active" }
         }));
@@ -8297,17 +8261,13 @@ export default class extends View {
         }));
     }
 
-    #[test]
-    fn agent_select_uses_the_list_order() {
-        in_own_process("agent_select_position");
+    #[gpui::test]
+    fn agent_select_uses_the_list_order(cx: &mut TestAppContext) {
+        in_own_process(cx, agent_select_position);
     }
 
-    #[gpui::test]
     fn agent_select_position(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
-        if !running_alone("agent_select_position") {
-            return;
-        }
         let (view, cx) = open_window(cx, "order", r#"
             import { View, div } from "gpui-kit";
             import { setAgentOrder } from "herdr";
@@ -8345,17 +8305,13 @@ export default class extends View {
         }));
     }
 
-    #[test]
-    fn panes_resize_from_the_keyboard() {
-        in_own_process("pane_resize_checks_direction");
+    #[gpui::test]
+    fn panes_resize_from_the_keyboard(cx: &mut TestAppContext) {
+        in_own_process(cx, pane_resize_checks_direction);
     }
 
-    #[gpui::test]
     fn pane_resize_checks_direction(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
-        if !running_alone("pane_resize_checks_direction") {
-            return;
-        }
         let (view, cx) = open_window(cx, "unused", "", json!({
             "id": "root", "type": "block", "content": { "tab": "active" }
         }));
@@ -8416,17 +8372,13 @@ export default class extends View {
         });
     }
 
-    #[test]
-    fn panes_take_names() {
-        in_own_process("pane_rename_names_and_clears");
+    #[gpui::test]
+    fn panes_take_names(cx: &mut TestAppContext) {
+        in_own_process(cx, pane_rename_names_and_clears);
     }
 
-    #[gpui::test]
     fn pane_rename_names_and_clears(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
-        if !running_alone("pane_rename_names_and_clears") {
-            return;
-        }
         let (view, cx) = open_window(cx, "unused", "", json!({
             "id": "root", "type": "block", "content": { "tab": "active" }
         }));
@@ -8447,16 +8399,12 @@ export default class extends View {
         }));
     }
 
-    #[test]
-    fn pane_ring_follows_keyboard_focus() {
-        in_own_process("pane_ring_focus");
+    #[gpui::test]
+    fn pane_ring_follows_keyboard_focus(cx: &mut TestAppContext) {
+        in_own_process(cx, pane_ring_focus);
     }
 
-    #[gpui::test]
     fn pane_ring_focus(cx: &mut gpui::TestAppContext) {
-        if !running_alone("pane_ring_focus") {
-            return;
-        }
         let (view, cx) = open_window(cx, "unused", "", serde_json::json!({
             "id": "pane", "type": "block", "content": { "terminal": "t1" }
         }));
@@ -8478,20 +8426,16 @@ export default class extends View {
         }));
     }
 
-    #[test]
-    fn the_veil_covers_the_panes_that_are_not_selected() {
-        in_own_process("pane_veil");
+    #[gpui::test]
+    fn the_veil_covers_the_panes_that_are_not_selected(cx: &mut TestAppContext) {
+        in_own_process(cx, pane_veil);
     }
 
     /// A frame's `veil` fades every pane but the tab's selected one. It
     /// follows the selection, not the keyboard: a dialog or input taking the
     /// keyboard veils nothing more. A zoomed tab shows one pane, unveiled.
-    #[gpui::test]
     fn pane_veil(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
-        if !running_alone("pane_veil") {
-            return;
-        }
         let (view, cx) = open_window(cx, "unused", "", json!({
             "id": "main", "type": "block", "content": { "tab": "active", "pane": { "veil": 0.5 } }
         }));
@@ -8526,15 +8470,13 @@ export default class extends View {
         }));
     }
 
-    #[test]
-    fn only_the_launching_view_claims_terminal_size_once() {
-        in_own_process("launch_attach_size");
+    #[gpui::test]
+    fn only_the_launching_view_claims_terminal_size_once(cx: &mut TestAppContext) {
+        in_own_process(cx, launch_attach_size);
     }
 
-    #[gpui::test]
     fn launch_attach_size(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
-        if !running_alone("launch_attach_size") { return; }
         let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
         let (send, requests) = std::sync::mpsc::channel();
         let mut channel = 0;
@@ -8597,15 +8539,13 @@ export default class extends View {
         }
     }
 
-    #[test]
-    fn terminal_launch_completes_without_holding_up_the_window() {
-        in_own_process("delayed_terminal_launch");
+    #[gpui::test]
+    fn terminal_launch_completes_without_holding_up_the_window(cx: &mut TestAppContext) {
+        in_own_process(cx, delayed_terminal_launch);
     }
 
-    #[gpui::test]
     fn delayed_terminal_launch(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
-        if !running_alone("delayed_terminal_launch") { return; }
         let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
         let core = crate::hc::with_test_rpc(|request| {
             if request["method"] != "terminal.run" { return Some(Ok(json!({}))); }
@@ -8678,20 +8618,16 @@ export default class extends View {
         });
     }
 
-    #[test]
-    fn new_tabs_without_focus_leave_the_shown_tab() {
-        in_own_process("tab_new_without_focus");
+    #[gpui::test]
+    fn new_tabs_without_focus_leave_the_shown_tab(cx: &mut TestAppContext) {
+        in_own_process(cx, tab_new_without_focus);
     }
 
     /// `tab.new {mod, focus: false}` adds the tab at the end of its space,
     /// in the shown space or another, and keeps what is shown; without focus the
     /// new tab is shown.
-    #[gpui::test]
     fn tab_new_without_focus(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
-        if !running_alone("tab_new_without_focus") {
-            return;
-        }
         let (view, cx) = open_window(cx, "board", "", json!({
             "id": "main", "type": "block", "content": { "tab": "active" }
         }));
@@ -8729,17 +8665,13 @@ export default class extends View {
         assert_eq!(shown(cx), ("s2".into(), tab));
     }
 
-    #[test]
-    fn find_focus_survives_tab_and_space_switches() {
-        in_own_process("find_focus_switches");
+    #[gpui::test]
+    fn find_focus_survives_tab_and_space_switches(cx: &mut TestAppContext) {
+        in_own_process(cx, find_focus_switches);
     }
 
-    #[gpui::test]
     fn find_focus_switches(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
-        if !running_alone("find_focus_switches") {
-            return;
-        }
         cx.update(gpui_base::init);
         let (view, cx) = open_window(cx, "unused", "", json!({
             "id": "main", "type": "block", "content": { "tab": "active" }
@@ -8781,19 +8713,15 @@ export default class extends View {
         }));
     }
 
-    #[test]
-    fn the_toast_clock_runs_only_while_a_toast_is_up() {
-        in_own_process("toast_clock");
+    #[gpui::test]
+    fn the_toast_clock_runs_only_while_a_toast_is_up(cx: &mut TestAppContext) {
+        in_own_process(cx, toast_clock);
     }
 
     /// No mod root wakes for toasts it doesn't have: the clock starts with a
     /// toast and stops once the last one has left.
-    #[gpui::test]
     fn toast_clock(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
-        if !running_alone("toast_clock") {
-            return;
-        }
         let (view, cx) = open_window(cx, "probe", "import { View, div } from \"gpui-kit\";\nexport default class P extends View { render() { return div(); } }", json!({ "id": "probe", "type": "block", "content": { "mod": "probe" } }));
         cx.run_until_parked();
         let roots: Vec<_> = view.update(cx, |this, _| this.copies.values().filter_map(|c| c.root.clone()).collect());
@@ -8812,17 +8740,13 @@ export default class extends View {
         assert_eq!(running(cx), 0, "and the clock stopped with it");
     }
 
-    #[test]
-    fn text_blur_gives_the_keyboard_back_to_the_terminal() {
-        in_own_process("text_blur_handoff");
+    #[gpui::test]
+    fn text_blur_gives_the_keyboard_back_to_the_terminal(cx: &mut TestAppContext) {
+        in_own_process(cx, text_blur_handoff);
     }
 
-    #[gpui::test]
     fn text_blur_handoff(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
-        if !running_alone("text_blur_handoff") {
-            return;
-        }
         let probe = r#"import { View, div } from "gpui-kit";
 import { Input, InputState } from "gpui-base";
 import { nextCommand, setShared } from "herdr";
@@ -8888,18 +8812,14 @@ export default class Probe extends View {
         });
     }
 
-    #[test]
-    fn pane_background_tracks_the_drawable_alternate_screen() {
-        in_own_process("pane_background");
+    #[gpui::test]
+    fn pane_background_tracks_the_drawable_alternate_screen(cx: &mut TestAppContext) {
+        in_own_process(cx, pane_background);
     }
 
-    #[gpui::test]
     fn pane_background(cx: &mut gpui::TestAppContext) {
         use crate::layout::{Content, Kind};
         use serde_json::json;
-        if !running_alone("pane_background") {
-            return;
-        }
         let probe = r#"
 import { View, div } from "gpui-kit";
 import { panes, props, setShared } from "herdr";
@@ -9010,17 +8930,13 @@ export default class Probe extends View {
     /// Mods see window().active follow the focus, losing it too: a probe mod
     /// notes every value it renders with while the window is focused and
     /// blurred, and the poll that checks the focus runs in between.
-    #[test]
-    fn mods_see_the_window_lose_and_regain_focus() {
-        in_own_process("focus_window");
+    #[gpui::test]
+    fn mods_see_the_window_lose_and_regain_focus(cx: &mut TestAppContext) {
+        in_own_process(cx, focus_window);
     }
 
-    #[gpui::test]
     fn focus_window(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
-        if !running_alone("focus_window") {
-            return;
-        }
         let probe = r#"import { View, div } from "gpui-kit";
 import { window, shared, setShared } from "herdr";
 
@@ -9055,18 +8971,14 @@ export default class Probe extends View {
 
     /// Mods see window().visible follow the platform from a timer, which is
     /// all a hidden window runs: it draws no frame to publish it in.
-    #[test]
-    fn mods_see_the_window_hide_and_show_without_a_frame() {
-        in_own_process("visible_window");
+    #[gpui::test]
+    fn mods_see_the_window_hide_and_show_without_a_frame(cx: &mut TestAppContext) {
+        in_own_process(cx, visible_window);
     }
 
-    #[gpui::test]
     fn visible_window(cx: &mut gpui::TestAppContext) {
         use gpui::WindowVisibility::{Hidden, Visible};
         use serde_json::json;
-        if !running_alone("visible_window") {
-            return;
-        }
         let probe = r#"import { View, div } from "gpui-kit";
 import { window, setShared } from "herdr";
 
@@ -9097,17 +9009,13 @@ export default class Probe extends View {
         }
     }
 
-    #[test]
-    fn focused_selection_follows_the_terminal_receiving_commands() {
-        in_own_process("selection_view_focus");
+    #[gpui::test]
+    fn focused_selection_follows_the_terminal_receiving_commands(cx: &mut TestAppContext) {
+        in_own_process(cx, selection_view_focus);
     }
 
-    #[gpui::test]
     fn selection_view_focus(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
-        if !running_alone("selection_view_focus") {
-            return;
-        }
         let probe = r#"import { View, div } from "gpui-kit";
 import { focused, setShared } from "herdr";
 export default class Probe extends View {
@@ -9160,17 +9068,13 @@ export default class Probe extends View {
         }
     }
 
-    #[test]
-    fn terminal_rows_reads_the_current_view_without_reacting_to_output() {
-        in_own_process("terminal_rows_host_bridge");
+    #[gpui::test]
+    fn terminal_rows_reads_the_current_view_without_reacting_to_output(cx: &mut TestAppContext) {
+        in_own_process(cx, terminal_rows_host_bridge);
     }
 
-    #[gpui::test]
     fn terminal_rows_host_bridge(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
-        if !running_alone("terminal_rows_host_bridge") {
-            return;
-        }
         let probe = r#"import { View, div } from "gpui-kit";
 import { nextCommand, setShared, terminalRows } from "herdr";
 
@@ -9291,17 +9195,13 @@ export default class Probe extends View {
         drop((pane, float)); // Detached views still exist when the mod receives null.
     }
 
-    #[test]
-    fn mods_set_the_window_title() {
-        in_own_process("window_title");
+    #[gpui::test]
+    fn mods_set_the_window_title(cx: &mut TestAppContext) {
+        in_own_process(cx, window_title);
     }
 
-    #[gpui::test]
     fn window_title(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
-        if !running_alone("window_title") {
-            return;
-        }
         let probe = r#"import { View, div } from "gpui-kit";
 import { setWindowTitle, shared } from "herdr";
 
@@ -9329,15 +9229,13 @@ export default class Probe extends View {
     include!("window/pane_size_tests.rs");
 
     /// What a `{"command":"tab.move","args":{"by":-1}}` key runs.
-    #[test]
-    fn tab_move_by_steps_the_active_tab() {
-        in_own_process("tab_move_by");
+    #[gpui::test]
+    fn tab_move_by_steps_the_active_tab(cx: &mut TestAppContext) {
+        in_own_process(cx, tab_move_by);
     }
 
-    #[gpui::test]
     fn tab_move_by(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
-        if !running_alone("tab_move_by") { return; }
         let (view, cx) = open_window(cx, "unused", "", json!({
             "id": "context", "type": "block", "content": { "tab": "active" }
         }));
@@ -9365,17 +9263,13 @@ export default class Probe extends View {
         });
     }
 
-    #[test]
-    fn conflicting_pane_style_suppresses_sheet_corners() {
-        in_own_process("conflicting_tab_area");
+    #[gpui::test]
+    fn conflicting_pane_style_suppresses_sheet_corners(cx: &mut TestAppContext) {
+        in_own_process(cx, conflicting_tab_area);
     }
 
-    #[gpui::test]
     fn conflicting_tab_area(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
-        if !running_alone("conflicting_tab_area") {
-            return;
-        }
         let mut layout = json!({
             "id": "sheet",
             "type": "row",
@@ -9423,17 +9317,13 @@ export default class Probe extends View {
         assert!(cover_painted(cx), "an opaque focus line allows the cover");
     }
 
-    #[test]
-    fn pane_corners_follow_the_tab_style() {
-        in_own_process("pane_corners_across_tab_states");
+    #[gpui::test]
+    fn pane_corners_follow_the_tab_style(cx: &mut TestAppContext) {
+        in_own_process(cx, pane_corners_across_tab_states);
     }
 
-    #[gpui::test]
     fn pane_corners_across_tab_states(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
-        if !running_alone("pane_corners_across_tab_states") {
-            return;
-        }
 
         let desk = "#101010";
         let outside = "#d8295f";
@@ -9557,16 +9447,14 @@ export default class Probe extends View {
         assert!(covers(cx, desk).is_empty(), "the pane does not add a second cover");
     }
 
-    #[test]
-    fn directional_navigation_moves_zoom_and_keyboard_focus() {
-        in_own_process("zoomed_navigation");
+    #[gpui::test]
+    fn directional_navigation_moves_zoom_and_keyboard_focus(cx: &mut TestAppContext) {
+        in_own_process(cx, zoomed_navigation);
     }
 
-    #[gpui::test]
     fn zoomed_navigation(cx: &mut gpui::TestAppContext) {
         use crate::model::pane;
         use serde_json::json;
-        if !running_alone("zoomed_navigation") { return; }
         let (view, cx) = open_window(cx, "unused", "", json!({
             "id": "context", "type": "block", "content": { "tab": "active" }
         }));
@@ -9619,17 +9507,13 @@ export default class Probe extends View {
     /// The whole path, in a real window: a layout names the toast mod, a
     /// notification opens it with its props, and it can close itself (as one
     /// that hands notifications to the system does). Unknown: the shipped toast.
-    #[test]
-    fn a_layout_s_toast_mod_gets_every_notification() {
-        in_own_process("toast_window");
+    #[gpui::test]
+    fn a_layout_s_toast_mod_gets_every_notification(cx: &mut TestAppContext) {
+        in_own_process(cx, toast_window);
     }
 
-    #[gpui::test]
     fn toast_window(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
-        if !running_alone("toast_window") {
-            return;
-        }
         let forward = r#"import { View, div } from "gpui-kit";
 import { props, closeOverlay, shared, setShared } from "herdr";
 
@@ -9672,17 +9556,13 @@ export default class SystemToast extends View {
         assert!(shown(&id, cx), "an unknown mod falls back to the shipped toast, which stays");
     }
 
-    #[test]
-    fn overlapping_toasts_and_dialogs_route_input_in_opening_order() {
-        in_own_process("toast_dialog_order");
+    #[gpui::test]
+    fn overlapping_toasts_and_dialogs_route_input_in_opening_order(cx: &mut TestAppContext) {
+        in_own_process(cx, toast_dialog_order);
     }
 
-    #[gpui::test]
     fn toast_dialog_order(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
-        if !running_alone("toast_dialog_order") {
-            return;
-        }
         let fixture = r#"import { View, div } from "gpui-kit";
 import { closeOverlay, props } from "herdr";
 export default class Fixture extends View {
@@ -9742,19 +9622,15 @@ export default class Fixture extends View {
         assert_eq!(scroll_y, gpui::px(-120.0), "the visible card scrolls the stack over the dialog");
     }
 
-    #[test]
-    fn link_runtimes_and_the_live_view_share_one_store() {
-        in_own_process("link_calls_share_view_storage");
+    #[gpui::test]
+    fn link_runtimes_and_the_live_view_share_one_store(cx: &mut TestAppContext) {
+        in_own_process(cx, link_calls_share_view_storage);
     }
 
-    #[gpui::test]
     fn link_calls_share_view_storage(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
         use std::{cell::RefCell, rc::Rc, time::Duration};
 
-        if !running_alone("link_calls_share_view_storage") {
-            return;
-        }
         let (view, cx) = open_window(cx, "viewer", r#"
             import { View, div } from "gpui-kit";
             export default class Viewer extends View {
@@ -9830,17 +9706,13 @@ export default class Fixture extends View {
         });
     }
 
-    #[test]
-    fn link_enrollment_retries_after_an_external_layout_edit() {
-        in_own_process("link_enrollment_loses_to_external_edit");
+    #[gpui::test]
+    fn link_enrollment_retries_after_an_external_layout_edit(cx: &mut TestAppContext) {
+        in_own_process(cx, link_enrollment_loses_to_external_edit);
     }
 
-    #[gpui::test]
     fn link_enrollment_loses_to_external_edit(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
-        if !running_alone("link_enrollment_loses_to_external_edit") {
-            return;
-        }
         let layout = json!({ "id": "root", "type": "row", "children": [] });
         let (view, cx) = open_window(cx, "example", "", layout.clone());
         let home = crate::mods::app_dir();
@@ -9906,16 +9778,12 @@ export default class Fixture extends View {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), external.to_string());
     }
 
-    #[test]
-    fn new_link_rules_enroll_after_the_layout_is_repaired() {
-        in_own_process("link_enrollment_waits_for_layout_repair");
+    #[gpui::test]
+    fn new_link_rules_enroll_after_the_layout_is_repaired(cx: &mut TestAppContext) {
+        in_own_process(cx, link_enrollment_waits_for_layout_repair);
     }
 
-    #[gpui::test]
     fn link_enrollment_waits_for_layout_repair(cx: &mut gpui::TestAppContext) {
-        if !running_alone("link_enrollment_waits_for_layout_repair") {
-            return;
-        }
         let layout = serde_json::json!({ "id": "root", "type": "row", "children": [] });
         let (view, cx) = open_window(cx, "existing", "", layout.clone());
         let home = crate::mods::app_dir();
@@ -9941,17 +9809,13 @@ export default class Fixture extends View {
         assert_eq!(saved.link_handlers, ["existing"]);
     }
 
-    #[test]
-    fn mods_and_layouts_named_with_any_characters_render() {
-        in_own_process("odd_names_render");
+    #[gpui::test]
+    fn mods_and_layouts_named_with_any_characters_render(cx: &mut TestAppContext) {
+        in_own_process(cx, odd_names_render);
     }
 
-    #[gpui::test]
     fn odd_names_render(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
-        if !running_alone("odd_names_render") {
-            return;
-        }
         let name = "zz-probe.off";
         let probe = r#"import { View, div } from "gpui-kit";
 export default class Probe extends View { render() { return div().child("probe"); } }
@@ -9983,17 +9847,13 @@ export default class Probe extends View { render() { return div().child("probe")
         }
     }
 
-    #[test]
-    fn docking_keeps_the_layouts_notification_and_menu_mods() {
-        in_own_process("dock_root_choices");
+    #[gpui::test]
+    fn docking_keeps_the_layouts_notification_and_menu_mods(cx: &mut TestAppContext) {
+        in_own_process(cx, dock_root_choices);
     }
 
-    #[gpui::test]
     fn dock_root_choices(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
-        if !running_alone("dock_root_choices") {
-            return;
-        }
         let layout = json!({
             "id": "root", "type": "row", "toast": "chosen", "terminal_menu": "chosen", "children": []
         });
@@ -10043,17 +9903,13 @@ export default class Probe extends View { render() { return div().child("probe")
         assert_eq!(restored.toast.as_deref(), Some("system-toast"));
     }
 
-    #[test]
-    fn a_missing_or_broken_layout_shows_only_its_problem() {
-        in_own_process("missing_layout_problem");
+    #[gpui::test]
+    fn a_missing_or_broken_layout_shows_only_its_problem(cx: &mut TestAppContext) {
+        in_own_process(cx, missing_layout_problem);
     }
 
-    #[gpui::test]
     fn missing_layout_problem(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
-        if !running_alone("missing_layout_problem") {
-            return;
-        }
         let (view, cx) = open_window(cx, "unused", "", json!({"id":"root","type":"row","children":[]}));
         std::fs::write(super::layout_path("broken"), "{").unwrap();
         view.update_in(cx, |this, window, cx| {

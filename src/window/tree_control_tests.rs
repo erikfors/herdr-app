@@ -1,7 +1,8 @@
 #[gpui::test]
+#[ignore = "requires a prepared tree session with a live test core"]
 fn native_tree_close_observer(cx: &mut gpui::TestAppContext) {
     use serde_json::json;
-    if !running_alone("native_tree_close_observer") { return; }
+    require_window_child("native_tree_close_observer");
     let home = crate::mods::app_dir();
     let parent = home.parent().unwrap();
     assert!(home.is_absolute() && parent.file_name().unwrap().to_str().unwrap().starts_with("herdr-tree-29-fictional-"));
