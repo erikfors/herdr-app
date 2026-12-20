@@ -6840,12 +6840,12 @@ mod tests {
 
     #[gpui::test]
     fn conversations_menu_preserves_native_pointer_and_focus(cx: &mut TestAppContext) {
-        in_own_process_with(cx, chat_menu_native, |name| {
+        in_own_process_with(cx, chat_menu_native, |name, seed| {
             let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).canonicalize().unwrap();
             let home = checkout.parent().unwrap().join(format!("herdr-menu-26-fictional-{}", std::process::id()));
             validate_chat_menu_fixture_home(&home);
             let session = format!("fictional-chat-menu-{}", std::process::id());
-            run_window_child(name, &home, &[("HC_SESSION", &session)]);
+            run_window_child(name, &home, &[("HC_SESSION", &session), ("SEED", seed)]);
         });
     }
 
@@ -6946,13 +6946,20 @@ mod tests {
     }
 
     #[test]
-    fn isolated_window_rejects_a_mismatched_marker() {
+    fn isolated_window_repeats_with_a_fresh_home_and_rejects_a_wrong_marker() {
         let home = tempfile::tempdir_in(crate::test_tmp()).unwrap();
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "window::tests::initial_options_preserve_saved_clicks"])
+        let mut test = std::process::Command::new(std::env::current_exe().unwrap());
+        test.args(["--exact", "window::tests::initial_options_preserve_saved_clicks", "--nocapture"])
             .env("HERDR_APP_HOME", home.path())
-            .env("HERDR_TEST_WINDOW", "another_test")
-            .output().unwrap();
+            .env_remove("HERDR_TEST_WINDOW")
+            .env("ITERATIONS", "2")
+            .env("SEED", "5");
+        let repeated = test.output().unwrap();
+        let stderr = String::from_utf8_lossy(&repeated.stderr);
+        assert!(repeated.status.success() && stderr.contains("seed = 5") && stderr.contains("seed = 6"),
+            "{}{stderr}", String::from_utf8_lossy(&repeated.stdout));
+
+        let output = test.env("HERDR_TEST_WINDOW", "another_test").output().unwrap();
         let log = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
         assert!(!output.status.success() && log.contains("HERDR_TEST_WINDOW must match"), "{log}");
     }
@@ -6964,12 +6971,12 @@ mod tests {
     }
 
     fn in_own_process(cx: &mut TestAppContext, check: fn(&mut TestAppContext)) {
-        in_own_process_with(cx, check, |name| run_in_scratch_home(name, &[]));
+        in_own_process_with(cx, check, |name, seed| run_in_scratch_home(name, &[("SEED", seed)]));
     }
 
     // The app home and mod request channel are process-wide. Re-run the same
     // test in a fresh process and open the window only there.
-    fn in_own_process_with(cx: &mut TestAppContext, check: fn(&mut TestAppContext), launch: impl FnOnce(&str)) {
+    fn in_own_process_with(cx: &mut TestAppContext, check: fn(&mut TestAppContext), launch: impl FnOnce(&str, &str)) {
         let name = cx.test_function_name().expect("expected a GPUI test");
         if std::env::var_os("HERDR_TEST_WINDOW").is_some() {
             require_window_child(name);
@@ -6977,7 +6984,8 @@ mod tests {
             assert!(home.is_absolute() && !home.exists(), "expected a fresh scratch app home");
             check(cx);
         } else {
-            launch(name);
+            // GPUI repeats the parent. Give each child one reproducible scheduler seed.
+            launch(name, &cx.background_executor.rng().random::<u64>().to_string());
         }
     }
 
@@ -6992,6 +7000,7 @@ mod tests {
             .args(["--exact", &test, "--test-threads=1"])
             .env("HERDR_APP_HOME", home)
             .env("HERDR_TEST_WINDOW", name)
+            .env_remove("ITERATIONS")
             .env_remove("HC_SCOPE")
             .env_remove("HC_TERMINAL_ID")
             .env_remove("HC_TERMINAL_SOCKET")
