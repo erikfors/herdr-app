@@ -3409,6 +3409,39 @@ test("runtime title: a title is only shown while its own process can be verified
   assert.ok(f.ui.text.includes("Title from an unverified interval"), "the same process is verified again");
 });
 
+test("runtime title: more titled chats do not require more full-list reads per redraw", async () => {
+  async function redraw(count) {
+    const f = await titleFixture();
+    const key = id => `erik-conversations.chat-title.v1.${JSON.stringify([null, "s", id])}`;
+    const receipt = f.store.get(key("new"));
+    const panes = [], agents = [], terminals = [], expected = [];
+    f.space.tabs = [];
+    for (let i = 0; i < count; i++) {
+      const tab = `chat${i}`, pane = `p${i}`, address = `t${i}`, pid = 100 + i;
+      const title = `Review issue ${i}`;
+      f.space.tabs.push({ ...f.tab, id: tab, index: i + 1 });
+      f.store.set(key(tab), { ...receipt, tab, pane, terminal: address, pid });
+      panes.push({ ...f.pane, tab, pane, terminal: address, title });
+      agents.push({ ...f.agent, tab, pane, address, title });
+      terminals.push({ ...f.terminal, address, pid, title });
+      expected.push(title);
+    }
+    const reads = { spaces: 0, panes: 0, agents: 0, terminals: 0 };
+    const ui = mount(null, f.all, f.calls, f.store, { ...f.host,
+      spaces: () => { reads.spaces++; return f.all; },
+      panes: () => { reads.panes++; return panes; },
+      agents: () => { reads.agents++; return agents; },
+      terminals: () => { reads.terminals++; return terminals; },
+    });
+    assert.deepEqual(ui.text.filter(t => t.startsWith("Review issue ")), expected);
+    return reads;
+  }
+  const small = await redraw(2), large = await redraw(40);
+  for (const list of Object.keys(small)) {
+    assert.ok(large[list] <= small[list], `${list} reads grew from ${small[list]} to ${large[list]}`);
+  }
+});
+
 test("runtime title: ambiguous reports leave one chat unchanged while another title updates", async () => {
   const f = await titleFixture();
   const tab = { ...f.tab, id: "other", index: 2 };
