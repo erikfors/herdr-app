@@ -218,6 +218,9 @@ following until a default is explicitly saved.
 Use + New chat for title, model and reasoning setup. Advanced settings selects
 the agent/project, Autopilot and supported next-launch MCP intent. New chat
 captures its source workspace/folder and preserves newer focus during agent checks.
+When Herdr Conversations starts from a `.copilot-factory` session, its launcher
+clears the inherited Factory profile so Bob uses the normal Copilot home and
+hooks. Other custom Copilot homes and other Herdr sessions keep their settings.
 Inherited folders retain native home fallback; explicit folders never silently
 fall back. If inherited context changes or cannot be verified, reopen New chat
 rather than retargeting it. See `docs/conversations.md` in the source checkout for
