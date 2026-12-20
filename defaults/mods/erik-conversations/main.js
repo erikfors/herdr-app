@@ -13,7 +13,7 @@ import { initializeNativeChatLauncher } from "./native-chat-launch.js";
 import { uiWindow, uiButton, uiSection, uiFooter, uiError } from "./ui.js";
 import { closedOnPurpose, machineReady } from "./shared-state.js";
 import { DragDrop, zone } from "./chat-drag.js";
-import { chatTabs, isWorkspaceTerminal, workspaceTerminal, ensureWorkspaceTerminals } from "./workspace-terminal.js";
+import { chatTabs, workspaceTerminal, ensureWorkspaceTerminals } from "./workspace-terminal.js";
 
 const workspaceMod = { mod: "erik-conversations" };
 const colors = () => /** @type {Record<string, `#${string}`>} */ (theme());
@@ -314,9 +314,8 @@ function moveBeside(space, id, other, after) {
   if (at >= 0) run("tab.move", { id, index: at + (after ? 2 : 1) });
 }
 
-function chat(space, tab, report, connection, expanded, dnd = null, role = null) {
+function chat(space, tab, title, report, connection, expanded, dnd = null, role = null) {
   const t = colors(), helpers = report.helpers.get(tab.id) ?? [];
-  const title = chatDisplayTitle(space, tab);
   const state = displayState(report.state(tab), connection);
   const unread = isUnread(space, tab);
   // A chat marked unread reads like a finished one, so it gets the done blue.
@@ -418,7 +417,7 @@ export default class Conversations extends View {
     const space = spaces().find(s => s.active);
     if (command === "new-chat" && space) return this.newChat(space, cx);
     if (command === "advanced") return currentNewChat()?.openAdvanced(cx);
-    const tab = space?.tabs.find(t => t.active && !isWorkspaceTerminal(space, t));
+    const tab = space && chatTabs(space).find(t => t.active);
     if (!tab) return;
     if (command === "chat-menu") return openChatMenu(workspaceMod.mod, space, tab, "pointer");
     if (command === "mcp") return openChatMcp(workspaceMod.mod, chatTarget(space, tab));
@@ -613,7 +612,7 @@ export default class Conversations extends View {
 
   render(cx) {
     if (this.chatLauncher) {
-      reconcileChatLaunches(cx);
+      reconcileChatLaunches(cx, spaces());
       this.chatLauncher.reconcile();
       return this.failSafe("chat-failed", "New chat", () => this.chatLauncher.render(cx), cx => this.chatLauncher.dismiss(cx));
     }
@@ -622,20 +621,21 @@ export default class Conversations extends View {
     if (this.chatMenu) return this.chatMenu.render(cx);
     if (this.chatSettingsEditor)
       return this.failSafe("settings-failed", "Advanced settings", () => this.chatSettingsEditor.render(cx));
-    reconcileChatLaunches(cx);
-    reconcileChatTitles();
+    const all = spaces();
+    reconcileChatLaunches(cx, all);
+    const titles = reconcileChatTitles(all);
     if (this.workspacePanel) return this.workspacePanel.render(cx);
     reconcileWorkspaceLaunches();
-    const t = colors(), all = spaces(), p = props();
-    // The bar and rail blocks run their own copy of the mod; one copy tidies tabs, or each
-    // would send the same close and all but the first would fail.
+    const t = colors(), p = props();
+    // Only the list may send cleanup commands, never the bar, rail or dialogs.
     if (!p?.space && !p?.part && !p?.overlay) {
-      settleChatPlaceholders();
-      ensureWorkspaceTerminals();
+      settleChatPlaceholders(all);
+      ensureWorkspaceTerminals(all);
     }
-    reconcileUnread();
+    reconcileUnread(all);
     const space = all.find(s => p?.space ? s.id === p.space &&
       (!("machine" in p) || (s.machine ?? null) === p.machine) : s.active);
+    const titleOf = tab => chatDisplayTitle(space, tab, titles);
     if (p?.space) {
       const close = () => closeOverlay(p.overlay);
       if (!space) return uiWindow("chat-dialog", "Edit chat").size_full().child("Workspace unavailable")
@@ -650,7 +650,7 @@ export default class Conversations extends View {
             .when(tint == null, el => el.border_1().border_color(t.muted)))
           .child(div().flex_1().min_w(0).truncate().child(label))
           .when(chosen, el => el.child(div().text_color(t.accent).child("\u2713")));
-        return uiWindow("chat-dialog", tab ? `Edit ${chatDisplayTitle(space, tab)}` : "Edit chat").size_full()
+        return uiWindow("chat-dialog", tab ? `Edit ${titleOf(tab)}` : "Edit chat").size_full()
           .child(h_flex().gap(8)
             .child(uiButton("rename-chat", "Rename", () => { close(); run("tab.rename", { id: p.tab }); }))
             .child(uiButton("chat-paths", "Paths\u2026", () => {
@@ -669,7 +669,7 @@ export default class Conversations extends View {
         .child(div().flex_1())
         .child(uiFooter(null, uiButton("cancel", "Cancel", close), uiButton("save", "Save", () => this.save(), "primary")));
     }
-    if (props()?.part === "bar") {
+    if (p?.part === "bar") {
       return h_flex().size_full().items_center().gap(4).px(8).text_size(13).border_b(1).border_color(t.border)
         .child(button("menu", "Menu", () => run("app.palette")))
         .child(button("chats", "Chats", () => run("layout.toggle", { id: "sidebar" })))
@@ -686,12 +686,12 @@ export default class Conversations extends View {
     const column = v_flex().size_full().min_h(0).p(10).gap(10).bg(t.surface).text_size(13).text_color(t.foreground);
     const connections = new Map(machines().map(m => [m.name, m.layout]));
     const report = reports();
-    if (p?.part === "rail") return this.dnd.frame("drag-rail", this.rail(column, all, space, connections, report), () => this.ghost(all, space));
+    if (p?.part === "rail") return this.dnd.frame("drag-rail", this.rail(column, all, space, connections, report), () => this.ghost(all, space, titleOf));
     if (!space) return column.child(button("open", "Create workspace", newSpace));
     const groups = groupsFor(space);
     const grouped = new Set(groups.flatMap(g => g.members));
     const connection = connections.get(space.machine);
-    const row = (tab, role = null) => dropMark(chat(space, tab, report, connection, this.expanded, this.dnd, role),
+    const row = (tab, role = null) => dropMark(chat(space, tab, titleOf(tab), report, connection, this.expanded, this.dnd, role),
       this.dnd.over("chat", tab.id));
     const list = column.id(`chats-${space.id}`).overflow_y_scrollbar()
       .on_window_mouse_up("left", (_e, cx) => this.release(cx, all, space))
@@ -764,7 +764,7 @@ export default class Conversations extends View {
         const focus = chats.find(tab => tab.active) ?? chats[0];
         if (focus || g.id !== "base") wrapper.child(h_flex().id(`stack-${g.id}`).w_full().px(11).pt(7).pb(9).gap(8).items_center().cursor_pointer()
           .text_size(12).text_color(mix(t.foreground, t.background, 0.15)).on_click(fold)
-          .child(div().flex_1().min_w(0).truncate().child(focus ? chatDisplayTitle(space, focus) : "Empty Tab"))
+          .child(div().flex_1().min_w(0).truncate().child(focus ? titleOf(focus) : "Empty Tab"))
           .child(attention(space, chats, connection, report).flex_none().flex_nowrap()));
         // Two thinner edges peek out below, like chats stacked under it.
         list.child(v_flex().flex_none().child(wrapper)
@@ -779,16 +779,16 @@ export default class Conversations extends View {
       list.child(wrapper);
     }
     return this.dnd.frame(`drag-chats-${space.id}`, list.children(chatTabs(space).filter(tab => !grouped.has(tab.id)).map(tab => row(tab))),
-      () => this.ghost(all, space));
+      () => this.ghost(all, space, titleOf));
   }
 
   // The dragged chat, Tab or workspace's name, drawn beside the pointer.
-  ghost(all, space) {
+  ghost(all, space, titleOf) {
     const t = colors(), { kind, id } = this.dnd.current;
     const tab = kind === "chat" ? space?.tabs.find(tab => tab.id === id) : null;
     const label = kind === "space" ? all.find(s => s.id === id)?.name
       : kind === "group" ? space && groupsFor(space).find(g => g.id === id)?.name
-      : tab && chatDisplayTitle(space, tab);
+      : tab && titleOf(tab);
     return h_flex().h(34).max_w(260).px(12).items_center().rounded(8).border_1().border_color(t.accent)
       .bg(mix(t.background, t.accent, 0.35)).text_color(t.foreground).text_size(13).font_semibold().opacity(0.95)
       .accessibility_label(`Moving ${label ?? ""}`).child(div().truncate().child(label ?? ""));

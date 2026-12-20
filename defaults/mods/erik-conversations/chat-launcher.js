@@ -113,57 +113,54 @@ function pendingLaunch(context) {
   return safe;
 }
 
-export function chatLaunchTitle(space, tab) {
-  if (!profileAdapter) return null;
-  const context = { machine: space.machine ?? null, workspaceId: space.id };
+const placeholder = tab => tab.named && tab.name.startsWith("Chat pending ");
+
+function placeholderTitle(context, tab) {
   const name = shared(nameKey(context, tab.id));
-  if (name?.schemaVersion === 1 && typeof name.token === "string" && name.token.startsWith("Chat pending ") &&
-      typeof name.title === "string" && tab.named && tab.name === name.token)
-    return name.title || `Chat ${tab.index}`;
-  try {
-    const launch = pendingLaunch(context);
-    if (launch?.tab === tab.id && tab.named && tab.name === launch.token)
-      return launch.title || `Chat ${tab.index}`;
-  } catch { /* Unknown bookkeeping must not hide an existing manual title. */ }
-  return null;
+  return name?.schemaVersion === 1 && name.token === tab.name && typeof name.title === "string" ? name.title : null;
 }
 
-// A started chat's tab keeps its "Chat pending" placeholder only while the launch is in flight;
-// after that it takes the chat's title (or none), so every view of the tab shows a real name.
-// The list shows the old name for a few redraws after the rename, so each tab is renamed once.
+// Unknown records block a new launch, but must not block rendering existing chats.
+function visibleLaunch(context) {
+  try { return pendingLaunch(context); } catch { return null; }
+}
+
+export function chatLaunchTitle(space, tab) {
+  if (!profileAdapter || !placeholder(tab)) return null;
+  const context = { machine: space.machine ?? null, workspaceId: space.id };
+  const title = placeholderTitle(context, tab);
+  if (title !== null) return title || `Chat ${tab.index}`;
+  const launch = visibleLaunch(context);
+  if (launch?.tab !== tab.id || launch.token !== tab.name) return null;
+  return launch.title || `Chat ${tab.index}`;
+}
+
+// Herdr can still report the placeholder for several redraws after a rename.
 const settled = new Set();
-function settleChatNames(space, context, launch) {
-  for (const tab of space.tabs) {
-    if (!tab.named || !tab.name.startsWith("Chat pending ") || settled.has(tab.id)) continue;
-    if (launch?.tab === tab.id && ["pending", "created"].includes(launch.status)) continue;
-    const name = shared(nameKey(context, tab.id));
-    if (name?.schemaVersion === 1 && name.token === tab.name && typeof name.title === "string") {
+export function settleChatPlaceholders(all) {
+  if (!profileAdapter && !launchProofs.size) return;
+  for (const space of all) {
+    const tabs = space.tabs.filter(tab => placeholder(tab) && !settled.has(tab.id));
+    if (!tabs.length) continue;
+    const context = { machine: space.machine ?? null, workspaceId: space.id };
+    if (!ready(context)) continue;
+    const launch = visibleLaunch(context);
+    for (const tab of tabs) {
+      if (launch?.tab === tab.id && ["pending", "created"].includes(launch.status)) continue;
+      const name = placeholderTitle(context, tab);
+      if (name === null) continue;
       settled.add(tab.id);
-      run("tab.rename", { id: tab.id, name: name.title });
+      run("tab.rename", { id: tab.id, name });
     }
   }
 }
 
-// The layout runs a copy of the mod in each of its blocks; only the list block calls this.
-export function settleChatPlaceholders() {
+export function reconcileChatLaunches(cx, all) {
   if (!profileAdapter && !launchProofs.size) return;
-  for (const space of spaces()) {
+  for (const space of all) {
     const context = { machine: space.machine ?? null, workspaceId: space.id };
     if (!ready(context)) continue;
-    let launch;
-    try { launch = pendingLaunch(context); } catch { launch = undefined; }
-    settleChatNames(space, context, launch);
-  }
-}
-
-export function reconcileChatLaunches(cx) {
-  if (!profileAdapter && !launchProofs.size) return;
-  for (const space of spaces()) {
-    const context = { machine: space.machine ?? null, workspaceId: space.id };
-    if (!ready(context)) continue;
-    let launch;
-    try { launch = pendingLaunch(context); } catch { launch = undefined; }
-    if (launch === undefined) continue;
+    let launch = visibleLaunch(context);
     if (!launch || !["pending", "created"].includes(launch.status)) continue;
     if (launch.status === "pending") {
       const matches = space.tabs.filter(t => !launch.before.includes(t.id) && t.named && t.name === launch.token);

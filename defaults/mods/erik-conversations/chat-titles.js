@@ -26,10 +26,10 @@ function copilotCommand(argv) {
   const executable = argv[0].split(/[\\/]/).pop().toLowerCase().replace(/\.(?:exe|cmd|bat|ps1)$/, "");
   if (["copilot", "github-copilot"].includes(executable)) return true;
   if (["pwsh", "powershell"].includes(executable)) {
-    const flags = argv.slice(1, -1);
+    const flags = argv.slice(1, -1).join(" ");
+    if (flags !== "-NoExit -Command" && flags !== "-NoLogo -NoExit -Command") return false;
     const words = powershellWords(argv.at(-1));
-    return (flags.join(" ") === "-NoExit -Command" || flags.join(" ") === "-NoLogo -NoExit -Command") &&
-      words !== null && copilotCommand(words);
+    return words !== null && copilotCommand(words);
   }
   return executable === "node" && typeof argv[1] === "string" && /[\\/]@github[\\/]+copilot[\\/]/i.test(argv[1]);
 }
@@ -53,18 +53,27 @@ function powershellWords(line) {
   return words.length ? words : null;
 }
 
-function origin(space, tab) {
-  const candidates = panes().filter(p => p.tab === tab.id);
-  if (candidates.length !== 1) return null;
-  const pane = candidates[0];
-  if (typeof pane.pane !== "string" || !pane.pane || pane.pane.length > 512 ||
+function uniqueBy(rows, field) {
+  const index = new Map();
+  for (const row of rows) {
+    const key = row[field];
+    index.set(key, index.has(key) ? null : row);
+  }
+  return index;
+}
+
+function titleSources() {
+  return { panes: uniqueBy(panes(), "tab"), agents: uniqueBy(agents(), "tab"),
+    terminals: uniqueBy(terminals(), "address") };
+}
+
+function origin(space, tab, sources) {
+  const pane = sources.panes.get(tab.id);
+  if (!pane || typeof pane.pane !== "string" || !pane.pane || pane.pane.length > 512 ||
       typeof pane.terminal !== "string" || !pane.terminal || pane.terminal.length > 512 ||
       pane.program?.key !== "copilot") return null;
-  const live = terminals().filter(t => t.address === pane.terminal);
-  const reported = agents().filter(a => a.tab === tab.id);
-  if (live.length !== 1 || reported.length !== 1) return null;
-  const terminal = live[0], agent = reported[0];
-  if (terminal.state !== "live" || !Number.isSafeInteger(terminal.pid) || terminal.pid <= 0 ||
+  const terminal = sources.terminals.get(pane.terminal), agent = sources.agents.get(tab.id);
+  if (!agent || terminal?.state !== "live" || !Number.isSafeInteger(terminal.pid) || terminal.pid <= 0 ||
       !copilotCommand(terminal.argv) || terminal.program?.key !== "copilot" ||
       (terminal.foreground != null && terminal.foreground.pid !== terminal.pid && !copilotCommand(terminal.foreground.argv)) ||
       agent.address !== pane.terminal || agent.pane !== pane.pane || agent.space !== space.id ||
@@ -92,8 +101,8 @@ function usefulTitle(value, source) {
   return title;
 }
 
-function savedReceipt(space, tab) {
-  const value = shared(titleKey(space, tab));
+function savedReceipt(space, tab, key) {
+  const value = shared(key);
   const id = v => typeof v === "string" && v.length > 0 && v.length <= 512;
   if (value?.schemaVersion !== 1 || value.machine !== (space.machine ?? null) ||
       value.workspaceId !== space.id || value.tab !== tab.id || !id(value.token) ||
@@ -111,19 +120,19 @@ registerChatLaunchObserver(launch => {
       !launch.beforeTerminals.every(id => typeof id === "string" && id.length > 0 && id.length <= 512)) return;
   const key = titleKey({ machine: launch.machine, id: launch.workspaceId }, { id: launch.tab });
   arming.set(key, { launch, until: Date.now() + armWindowMs });
-  arm(key);
+  arm(key, spaces(), titleSources);
 });
 
 // Enrolls a new untitled chat once its own Copilot terminal reports, which can
 // take a moment after the tab appears.
-function arm(key) {
+function arm(key, all, sources) {
   const { launch, until } = arming.get(key);
-  const space = spaces().find(s => s.id === launch.workspaceId && (s.machine ?? null) === launch.machine);
+  const space = all.find(s => s.id === launch.workspaceId && (s.machine ?? null) === launch.machine);
   const tab = space?.tabs.find(t => t.id === launch.tab);
   if (shared(key) != null || Date.now() > until || (space && !tab) ||
       tab && tab.named && tab.name !== launch.token) return void arming.delete(key);
   if (!tab || !machineReady(space)) return;
-  const source = origin(space, tab);
+  const source = origin(space, tab, sources());
   if (!source) return;
   arming.delete(key);
   if (launch.beforeTerminals.includes(source.terminal)) return;
@@ -133,21 +142,27 @@ function arm(key) {
   verified.add(key);
 }
 
-export function reconcileChatTitles() {
-  if (!active()) return;
-  for (const key of [...arming.keys()]) arm(key);
-  for (const space of spaces()) {
+export function reconcileChatTitles(all) {
+  const titles = new Map();
+  if (!active()) return titles;
+  let snapshot;
+  const sources = () => snapshot ??= titleSources();
+  for (const key of arming.keys()) arm(key, all, sources);
+  for (const space of all) {
     if (!machineReady(space)) continue;
     for (const tab of space.tabs) {
-      const key = titleKey(space, tab), receipt = savedReceipt(space, tab);
+      const key = titleKey(space, tab), receipt = savedReceipt(space, tab, key);
       if (!receipt || receipt.manual || receipt.retired) continue;
       if (tab.named && tab.name !== receipt.token) {
         setShared(key, { ...receipt, manual: true });
         verified.delete(key);
         continue;
       }
-      const source = origin(space, tab);
-      if (!source) continue;
+      const source = origin(space, tab, sources());
+      if (!source) {
+        if (receipt.title) titles.set(tab, receipt.title);
+        continue;
+      }
       if (!sameOrigin(source, receipt)) {
         // Only a process this mount saw can be called replaced; a cold restore stays uncertain.
         if (verified.has(key)) setShared(key, { ...receipt, retired: true });
@@ -155,25 +170,15 @@ export function reconcileChatTitles() {
         continue;
       }
       verified.add(key);
-      const title = sessionTitle(source);
-      if (title !== null && title !== receipt.title) setShared(key, { ...receipt, title });
+      const title = sessionTitle(source) ?? receipt.title;
+      if (title !== receipt.title) setShared(key, { ...receipt, title });
+      if (title) titles.set(tab, title);
     }
   }
+  return titles;
 }
 
-function automaticTitle(space, tab) {
-  if (!active() || !machineReady(space)) return null;
-  const receipt = savedReceipt(space, tab);
-  if (!receipt?.title || receipt.manual || receipt.retired || tab.named && tab.name !== receipt.token) return null;
-  const source = origin(space, tab);
-  return !source || sameOrigin(source, receipt) ? receipt.title : null;
-}
-
-export function chatDisplayTitle(space, tab) {
-  const fallback = tab.panes > 1 ? `${tab.index}  ${tab.panes} panes` : `Chat ${tab.index}`;
-  const automatic = automaticTitle(space, tab);
-  if (automatic !== null) return automatic;
-  const pending = chatLaunchTitle(space, tab);
-  if (pending !== null) return pending;
-  return tab.named ? tab.name : fallback;
+export function chatDisplayTitle(space, tab, titles) {
+  return titles.get(tab) ?? chatLaunchTitle(space, tab) ??
+    (tab.named ? tab.name : tab.panes > 1 ? `${tab.index}  ${tab.panes} panes` : `Chat ${tab.index}`);
 }
