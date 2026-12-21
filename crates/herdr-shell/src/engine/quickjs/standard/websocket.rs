@@ -34,8 +34,9 @@ const INCOMING_QUEUE_LIMIT: usize = 8;
 const READ_SLICE: Duration = Duration::from_millis(50);
 #[cfg(not(test))]
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
+// A short timeout can expire in the resolver or before the script fills the write queue.
 #[cfg(test)]
-const IO_TIMEOUT: Duration = Duration::from_millis(100);
+const IO_TIMEOUT: Duration = Duration::from_secs(1);
 
 pub(super) struct WebSocketModule;
 
