@@ -36,7 +36,7 @@ and terminals, open dialogs, popups and floating blocks, show a live
 terminal inside a block, run any app command, run programs (`exec`) and
 fetch URLs, keep state per mod or shared between mods, animate natively.
 
-You can't: use HTML, CSS, a web view, Node APIs or `setTimeout`; draw
+You can't: build a mod with HTML, CSS, a web view, Node APIs or `setTimeout`; draw
 outside your block except through overlays; change how a terminal itself
 draws text; read or change other mods' code at run time.
 
@@ -337,7 +337,12 @@ wash on the chat (working). Idle and chats with
 no report (plain terminals) have no marker.
 The session strip sits below the native terminal; the CLI owns its prompt.
 Offline and Connecting override last reports, which are not heartbeats.
-Documents toggles a resizable, read-only Files panel beside the active tab.
+Documents toggles a resizable Files panel to the right of the active tab.
+Selecting HTML shows source. Use **Run HTML** only for a trusted, standalone
+page. **View PDF**, **View SVG** and **View PNG** show the document instead
+of its bytes. **Files** ends the preview and returns to the file list or
+source. **Reload** reads the file again. **Close** ends the preview and
+hides Documents. Switching chats ends the preview.
 Files with `rememberPreview: true` remembers only the relative filename
 per machine, space and folder. The back arrow clears that choice.
 `sheet-side` groups spaces by machine and shows agents and their helpers.
@@ -1010,6 +1015,14 @@ The main ones:
   Terminals display Kitty graphics, including Unicode placeholder images used by
   programs such as yazi; partial images and scrolling follow the placeholder cells.
 - Agents: `agent.next`, `agent.prev`, `agent.select {index}`, `agent.focus {terminal}`.
+- Documents: `document.open {path, terminal, interactive?}`. When asked to put a
+  file beside this chat, use the focused local Windows terminal's address.
+  In PowerShell, run `herdr-app do document.open --terminal $env:HC_TERMINAL_ID --path report.pdf`.
+  For trusted HTML with inline scripts and styles, add `--interactive true`.
+  PDF, SVG and PNG need no flag. The file must be inside the terminal's
+  current folder and at most 16 MiB. No remote files, URLs or sibling assets.
+  Check `herdr-app status` for the matching `document.path`, `ready` and
+  `visible` before reporting success. A request alone does not prove display.
 - Layout: `layout.switch {name?}`, `layout.toggle {id}`, `layout.show {id}`, `layout.hide {id}`,
   `layout.resize {id, px | weight}`, `layout.select {stack, child}`, `layout.set {layout}`
   (personal tree edits; on shipped layouts only click/look fields change),

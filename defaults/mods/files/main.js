@@ -1,7 +1,7 @@
 // A lazy file browser for the focused pane's folder, with bounded read-only previews.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";
+import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props, run } from "herdr";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
@@ -247,6 +247,11 @@ export default class Files extends View {
     }
     this.code?.release(); this.code = null; this.file = path; this.fileError = null;
     if (!path || !cx) return;
+    if (this.previewAction() && /\.(pdf|png)$/i.test(path)) {
+      this.fileError = "Use the viewer above to open this file.";
+      cx.notify();
+      return;
+    }
     const context = this.context, root = this.root, on = this.on;
     cx.spawn(async cx => {
       try {
@@ -261,6 +266,19 @@ export default class Files extends View {
       } catch { if (this.file === path && this.current(context)) this.fileError = "Cannot preview this file (binary, too large, or unreadable)"; }
       finally { cx.notify(); }
     });
+  }
+
+  previewAction() {
+    if (!this.file || !this.rememberPreview || this.on || window()?.platform !== "windows" || settings().wsl) return;
+    const terminal = focused()?.terminal;
+    if (!terminal) return;
+    const ext = this.file.match(/\.(html?|pdf|svg|png)$/i)?.[1].toLowerCase();
+    if (!ext) return;
+    const interactive = ext === "html" || ext === "htm";
+    return {
+      label: interactive ? "Run HTML" : `View ${ext.toUpperCase()}`,
+      args: { path: under(this.root, this.file), terminal, interactive },
+    };
   }
 
   rows(prefix, depth, out, t) {
@@ -285,6 +303,7 @@ export default class Files extends View {
     const t = theme();
     const font = this.code ? settings() : null;
     const bare = props()?.bare === true;
+    const preview = this.previewAction();
     return v_flex().id("files").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
       .when(!bare, el => el.rounded(10).bg(t.background).border_1().border_color(t.border))
       .child(h_flex().h(bare ? 32 : 42).flex_none().px(14).gap(8).items_center()
@@ -292,7 +311,9 @@ export default class Files extends View {
         .when(!bare, el => el.border_b(1).border_color(t.border))
         .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null, cx); cx.notify(); }).child("←")))
         .child((bare ? div().font_medium() : div().font_semibold()).child("Files"))
-        .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? "")))
+        .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? ""))
+        .when(Boolean(preview), el => el.child(div().id("files-preview").flex_none().cursor_pointer().text_color(t.accent)
+          .on_click(() => run("document.open", preview.args)).child(preview.label))))
       .when(!this.file, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.rows("", 0, [], t))
         .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
         .when(this.limited, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")))))

@@ -117,7 +117,11 @@ pub fn client(args: &[String]) -> i32 {
         return fail("the window hung up");
     }
     let reply: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
-    if args.first().is_some_and(|v| v == "shot") {
+    print_reply(&reply, args.first().is_some_and(|v| v == "shot"))
+}
+
+pub(crate) fn print_reply(reply: &Value, shot: bool) -> i32 {
+    if shot {
         if let Some(error) = reply.get("error") {
             return fail(error.as_str().unwrap_or("screenshot failed"));
         }
@@ -126,7 +130,7 @@ pub fn client(args: &[String]) -> i32 {
         };
         println!("{path}");
     } else {
-        println!("{}", serde_json::to_string_pretty(&reply).unwrap_or_default());
+        println!("{}", serde_json::to_string_pretty(reply).unwrap_or_default());
     }
     if reply.get("error").is_some() { 1 } else { 0 }
 }

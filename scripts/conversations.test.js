@@ -2932,6 +2932,37 @@ test("Documents toggles a hidden Files panel without touching the selected tab",
   assert.deepEqual(calls, Array(2).fill(["layout.toggle", { id: "documents" }]));
 });
 
+test("Documents keeps HTML inert until Run HTML and targets the selected terminal for PDFs too", async () => {
+  const calls = [], reads = [], store = new Map();
+  const space = { id: "a", active: true, folder: "C:\\Trial files" };
+  const open = () => mount({ rememberPreview: true }, [space], calls, store, {
+    localStorage: { getItem: k => store.get(k), setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k) },
+    focused: () => ({ terminal: "t4" }), window: () => ({ platform: "windows" }),
+    exec: async cmd => cmd === "powershell" ? { code: 0, stdout: '[{"name":"Prototype.HTML"},{"name":"Guide.pdf"}]' } : { code: 1 },
+    readTextFile: async path => { reads.push(path); return null; },
+  }, "files");
+  const first = open();
+  await first.settle();
+  first.click("file-Prototype.HTML");
+  await first.settle();
+  const ui = open();
+  await ui.settle();
+  assert.ok(ui.text.includes("Run HTML"));
+  assert.deepEqual(calls, []);
+  ui.click("files-preview");
+  ui.click("files-back");
+  await ui.flush();
+  ui.click("file-Guide.pdf");
+  await ui.flush();
+  assert.ok(ui.text.includes("View PDF"));
+  ui.click("files-preview");
+  assert.deepEqual(reads, ["C:\\Trial files/Prototype.HTML", "C:\\Trial files/Prototype.HTML"]);
+  assert.deepEqual(calls, [
+    ["document.open", { path: "C:\\Trial files/Prototype.HTML", terminal: "t4", interactive: true }],
+    ["document.open", { path: "C:\\Trial files/Guide.pdf", terminal: "t4", interactive: false }],
+  ]);
+});
+
 test("Files reopens the chosen document only in the original workspace and folder", async () => {
   const store = new Map(), reads = [];
   const space = { id: "a", active: true, folder: "/project", machine: "host" };

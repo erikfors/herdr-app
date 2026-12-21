@@ -1,11 +1,12 @@
 //! The window. The chrome (`layouts/<name>.json`) is a tree of the locked
 //! primitives; a `{ "tab": "active" }` block shows the selected
-//! tab's terminals as it arranges them. Every visible part that isn't a
-//! terminal is a mod. Commands (commands.rs) are the one way to change
+//! tab's terminals as it arranges them. Commands (commands.rs) are the one way to change
 //! anything: keys, mods, menus and agents all run them.
 
 use crate::hc::Core;
 mod corners;
+mod document_preview;
+mod document_view;
 mod floats;
 mod movable;
 mod pane_drag;
@@ -501,6 +502,8 @@ pub struct AppWindow {
     /// Mod copies by slot (block id, `<stack>#header`, or `overlay:<id>`).
     copies: HashMap<String, Copy>,
     overlays: Vec<Overlay>,
+    preview: Option<Rc<document_preview::Preview>>,
+    preview_request: u64,
     toast_scroll: ScrollHandle,
     folders: BTreeMap<String, Found>,
     link_handlers: Rc<RefCell<crate::links::Handlers>>,
@@ -639,6 +642,8 @@ impl AppWindow {
             terms: HashMap::new(),
             copies: HashMap::new(),
             overlays: Vec::new(),
+            preview: None,
+            preview_request: 0,
             toast_scroll: ScrollHandle::new(),
             folders: mods::scan(&BTreeMap::new()),
             link_handlers: Rc::default(),
@@ -1135,6 +1140,7 @@ impl AppWindow {
     /// it. A missing or broken file shows only why, and is never written to
     /// (nor its clicks) until it's fixed.
     fn load_layout(&mut self, name: &str) {
+        self.close_preview();
         self.reset_divider_interaction();
         self.layout_name = name.to_owned();
         self.failed_link_enrollments.clear();
@@ -3424,6 +3430,9 @@ impl AppWindow {
         if let Some(arg) = crate::commands::missing(command, &args) {
             return json!({ "error": format!("{name} needs {arg}") });
         }
+        if name == "document.open" {
+            return self.open_preview(args, reply, window, cx);
+        }
         if name == "space.new" {
             let machine = new_space_machine(&args, person, &self.model);
             if !args.is_object() { args = json!({}); }
@@ -4014,6 +4023,9 @@ impl AppWindow {
                     "layout.show" => false,
                     _ => true,
                 };
+                if id == "documents" && n.hidden {
+                    self.preview_request += 1;
+                }
             }
             "layout.resize" => {
                 let id = Self::arg(a, "id").unwrap_or_default();
@@ -4586,6 +4598,7 @@ impl AppWindow {
                 "space": self.model.active,
                 "tab": self.model.active_tab().map(|c| c.id.clone()),
                 "focused_pane": self.focused_pane,
+                "document": self.preview.as_ref().map(|p| p.status()),
                 "layout": self.layout_name,
                 "agent": self.shown_agent(),
                 "floats": self.float_status(),
@@ -5188,6 +5201,9 @@ impl AppWindow {
                 }
                 None => div().into_any_element(),
             },
+            Content::Mod { .. } if self.preview.is_some() && document_preview::is_panel(n) => {
+                self.render_preview(cx)
+            }
             Content::Mod { .. } => self.render_slot(&n.id, cx),
             Content::Agent { .. } => match self.shown_agent() {
                 Some(addr) => match self.agent_view(&n.id, &addr) {
@@ -6146,6 +6162,7 @@ impl Render for AppWindow {
             self.publish(cx);
         }
         self.publish_focused_selection(window, cx);
+        self.sync_preview(window);
         self.tick_floats(window);
         self.apply_titlebar(window);
         self.apply_blur(window);
@@ -6219,7 +6236,12 @@ impl Render for AppWindow {
                     }
                 }
             }))
-            .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _, _| this.pointer = ev.position))
+            .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, window, _| {
+                this.pointer = ev.position;
+                if this.preview.is_some() {
+                    document_preview::return_keyboard(window);
+                }
+            }))
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
                 this.drag_window(ev, window);
                 if this.drag.is_none() {
@@ -6997,7 +7019,7 @@ mod tests {
     fn run_window_child(name: &str, home: &std::path::Path, env: &[(&str, &str)]) {
         let test = format!("window::tests::{name}");
         let out = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", &test, "--test-threads=1"])
+            .args(["--exact", &test, "--include-ignored", "--test-threads=1"])
             .env("HERDR_APP_HOME", home)
             .env("HERDR_TEST_WINDOW", name)
             .env_remove("ITERATIONS")
@@ -8537,6 +8559,86 @@ export default class extends View {
             assert_eq!(request["cols"], cols);
             assert_eq!(request["rows"], rows);
         }
+    }
+
+    #[test]
+    #[ignore = "requires the Windows WebView2 runtime"]
+    fn document_open_replies_to_the_cli_in_a_hidden_window() {
+        use gpui::AppContext;
+        use serde_json::json;
+        use std::sync::mpsc;
+
+        fn open(this: &mut super::AppWindow, terminal: &str, window: &mut Window, cx: &mut Context<super::AppWindow>) -> mpsc::Receiver<serde_json::Value> {
+            let (reply, result) = mpsc::channel();
+            let cmd = json!({"do":"document.open","args":{"path":"chart.svg","terminal":terminal}});
+            this.handle(super::Request::Control { cmd, reply }, window, cx);
+            result
+        }
+
+        let name = "document_open_replies_to_the_cli_in_a_hidden_window";
+        if std::env::var_os("HERDR_TEST_WINDOW").is_none() {
+            let scratch = tempfile::tempdir_in(crate::test_tmp()).unwrap();
+            let temp = scratch.path().to_str().unwrap();
+            run_window_child(name, &scratch.path().join("home"), &[("TMP", temp), ("TEMP", temp)]);
+            scratch.close().unwrap();
+            return;
+        }
+        require_window_child(name);
+        let home = crate::mods::app_dir();
+        assert!(home.is_absolute() && !home.exists());
+        std::fs::create_dir_all(home.join("layouts")).unwrap();
+        std::fs::write(home.join("layouts/test.json"), json!({
+            "id":"root", "type":"row", "children":[
+                {"id":"terminal", "type":"block", "content":{"tab":"active"}},
+                {"id":"documents", "type":"block", "hidden":true, "content":{"mod":"files"}}
+            ]
+        }).to_string()).unwrap();
+        std::fs::write(home.join("chart.svg"), r#"<svg xmlns="http://www.w3.org/2000/svg"/>"#).unwrap();
+        let (done, result) = mpsc::channel();
+        gpui_platform::application().run(move |cx| {
+            crate::mods::init(cx);
+            crate::mods::set_shared("layout".into(), json!("test"));
+            crate::mods::set_shared("frame.welcomed".into(), json!(true));
+            let requests = crate::mods::install_policy();
+            let options = gpui::WindowOptions { show: false, focus: false, ..Default::default() };
+            let app = cx.open_window(options, |window, cx| {
+                cx.new(|cx| super::AppWindow::with_file_events(crate::hc::offline(), requests, None, window, cx))
+            }).unwrap();
+            let (wrong, moved) = app.update(cx, |this, window, cx| {
+                this.model = swap_model();
+                this.cwds.insert("t1".into(), home.display().to_string());
+                this.cwds.insert("t2".into(), home.display().to_string());
+                let wrong = open(this, "t2", window, cx);
+                let moved = open(this, "t1", window, cx);
+                this.model.focus_pane("x2");
+                (wrong, moved)
+            }).unwrap();
+            cx.spawn(async move |cx| {
+                let receive = |rx: mpsc::Receiver<serde_json::Value>| rx.recv_timeout(std::time::Duration::from_secs(5));
+                let [wrong, moved] = cx.background_executor().spawn(async move { [wrong, moved].map(receive) }).await;
+                let replies = app.update(cx, |this, window, cx| {
+                    [open(this, "t2", window, cx), open(this, "t2", window, cx)]
+                }).unwrap();
+                let [superseded, accepted] = cx.background_executor().spawn(async move { replies.map(receive) }).await;
+                done.send(([wrong, moved, superseded], accepted)).unwrap();
+                cx.update(|cx| cx.quit());
+            }).detach();
+        });
+        let (rejected, accepted) = result.try_recv().unwrap();
+        for (reply, error) in rejected.into_iter().zip([
+            "The requested terminal is not the focused chat",
+            "Document request superseded or chat changed",
+            "Document request superseded or chat changed",
+        ]) {
+            let reply = reply.unwrap();
+            assert_eq!(reply["error"], error);
+            assert_eq!(crate::control::print_reply(&reply, false), 1);
+        }
+        let reply = accepted.unwrap();
+        assert_eq!(reply["terminal"], "t2", "{reply}");
+        assert_eq!(reply["tab"], "c1");
+        assert!(reply.get("error").is_none(), "{reply}");
+        assert_eq!(crate::control::print_reply(&reply, false), 0);
     }
 
     #[gpui::test]

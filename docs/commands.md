@@ -412,6 +412,16 @@ Show an agent by position (1 = first), in the same navigation order as `agent.ne
 |---|---|
 | `index` | yes |
 
+## `document.open`
+
+Show a local PDF, SVG or PNG in Documents beside the focused terminal. For a trusted standalone HTML file, pass interactive true to run its JavaScript. Paths are relative to or inside the terminal's folder. Check status for the result.
+
+| Argument | Required |
+|---|---|
+| `path` | yes |
+| `terminal` | yes |
+| `interactive` | no |
+
 ## `layout.switch`
 
 Show a layout (layouts/<name>.json), or the next one.

@@ -55,6 +55,28 @@ its terminals.
 
 ## Show something when asked
 
+To put a generated file in the right-side Documents panel beside this chat,
+use Conversations or Workspaces and the current terminal's address. In PowerShell:
+
+```powershell
+herdr-app do document.open --terminal $env:HC_TERMINAL_ID --path "report.pdf"
+herdr-app do document.open --terminal $env:HC_TERMINAL_ID --path "prototype.html" --interactive true
+herdr-app status
+```
+
+Use `--interactive true` only when asked to run a trusted HTML page.
+Bundle CSS, scripts and images into one UTF-8 file. Files still shows HTML
+source by default. PDF, SVG and PNG previews do not need the flag.
+Use a relative or absolute path inside the focused terminal's current
+Windows folder (16 MiB maximum). No URLs, WSL or remote files. If the target
+is not focused, don't switch chats to force the request through.
+
+Opening starts WebView2. Wait for `status.document` to match the terminal
+and path with `ready` and `visible` both true. Report `error` or a missing
+preview instead of claiming success. Repeat the command to reload.
+`layout.hide` and `layout.show` with `--id documents` hide and restore
+the current preview. Close or switch chats to discard it.
+
 New spaces and tabs are shown immediately unless the person moves elsewhere
 while the launch starts (use the returned IDs rather than assuming focus): only
 create them when asked.

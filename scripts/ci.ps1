@@ -120,6 +120,14 @@ $groups = @(
         '& ./scripts/test-install-windows.ps1; & ./scripts/test-uninstall-windows.ps1') }
 )
 $afterwards = @(
+    $appTests = @($tests | Where-Object Name -eq 'herdr-app (unit)')
+    if ($appTests.Count -ne 1) { Fail 'expected one herdr-app test binary for WebView2' }
+    $documents = @(
+        'window::document_view::tests::hidden_document_renders_sandboxed_html_svg_and_pdf',
+        'window::tests::document_open_replies_to_the_cli_in_a_hidden_window'
+    )
+    @{ Name = 'WebView2 Documents'; File = $appTests[0].Exe; Dir = $repo
+       Args = $documents + @('--ignored', '--exact', '--test-threads=1'); Expected = $documents.Count }
     foreach ($test in $tests) {
         if ($alone[$test.Name]) {
             @{ Name = "$($test.Name -replace ' \(unit\)', '') timing"; File = $test.Exe; Dir = $test.Dir
