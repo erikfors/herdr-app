@@ -125,12 +125,12 @@ export class ChatProfileDraft {
     return !this.ownerScoped && adapter
       ? describeLegacyChatProfile(adapter, this.captured.context) : selection;
   }
-  async refresh() {
+  async refresh(savedDraft) {
     const revision = ++this.revision;
     this.loading = true;
     this.error = null;
     try {
-      const view = await this.binding.describe(this.captured, clone(this.edits), this);
+      const view = await this.binding.describe(this.captured, clone(this.edits), this, savedDraft);
       if (revision !== this.revision || this.closed) return {};
       this.view = view;
       if (this.ownerScoped && !owns(this.edits, "rememberModel"))
@@ -157,13 +157,12 @@ export class ChatProfileDraft {
   refreshOwner() {
     return this.ownerScoped ? this.refresh() : Promise.resolve({});
   }
-  // Takes a copy's choices. Reads the agent again only when the copy changed
-  // what the description depends on (saved defaults, another project or agent).
   async apply(draft) {
     this.captured = draft.captured;
     this.edits = clone(draft.edits);
     this.view = clone(draft.view);
-    if (this.ownerScoped && !draft.stale && this.view && this.binding.adopt?.(draft, this)) {
+    if (this.ownerScoped && draft.stale) return this.refresh(draft);
+    if (this.ownerScoped && this.view && this.binding.adopt?.(draft, this)) {
       ++this.revision;
       this.loading = false;
       this.error = null;
@@ -186,7 +185,7 @@ export function createChatProfileBinding(service, { lastPick = null } = {}) {
   }
   return {
     protocol: "launch-profile-v1",
-    async describe(captured, edits = {}, owner = captured) {
+    async describe(captured, edits = {}, owner = captured, savedDraft) {
       if (owner.closed) throw asError(failure("unavailable", "target", "Setup expired."));
       const revision = (revisions.get(owner) ?? 0) + 1, previous = sessions.get(owner);
       revisions.set(owner, revision);
@@ -196,6 +195,7 @@ export function createChatProfileBinding(service, { lastPick = null } = {}) {
       if (captured.focus?.space === request.workspace && captured.focus?.tab === captured.source &&
           typeof captured.focus.pane === "string") request.sourcePane = captured.focus.pane;
       if (owns(edits, "agent")) request.preset = edits.agent ?? "copilot";
+      if (savedDraft) request.afterSave = sessions.get(savedDraft)?.description;
       const result = await service.describeLaunchProfile(request);
       if (owner.closed || revisions.get(owner) !== revision)
         throw asError(failure("unavailable", "target", "Setup refresh was superseded or expired."));

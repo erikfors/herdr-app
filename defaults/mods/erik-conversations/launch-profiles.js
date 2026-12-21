@@ -22,12 +22,15 @@ export function createLaunchProfileService(host) {
     try { return await operation(request); }
     catch { return failure("unavailable", "target", "Setup unavailable."); }
   };
-  async function describeLaunchProfile(request) {
+  async function describeLaunchProfile({ afterSave, ...request }) {
     const target = copy(host.captureTarget(request));
     const state = await readState(target);
-    const runtime = copy(await host.readRuntime(target));
-    const models = await readCatalog(target, runtime);
-    const connections = await describeConnections(host, target, runtime);
+    // A host call started as Advanced closes loses its owner. Save and launch both recheck the runtime.
+    const reuse = descriptions.has(afterSave) && same(target, afterSave.target);
+    const runtime = reuse ? afterSave.runtime : copy(await host.readRuntime(target));
+    const models = reuse ? afterSave.capabilities.models : await readCatalog(target, runtime);
+    const connections = reuse ? { mcp: afterSave.capabilities.mcp, plugins: afterSave.capabilities.plugins }
+      : await describeConnections(host, target, runtime);
     if (!same(host.captureTarget(target), target)) return failure("stale-target", "target", "Target changed.");
     const presetMode = hasFlag(runtime.argv, ["--mode", "--autopilot", "--plan"]);
     const draft = { model: null, reasoning: null, autopilot: runtime.flags.mode && !presetMode ? true : null, connections: null,

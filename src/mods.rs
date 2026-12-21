@@ -1362,6 +1362,9 @@ fn settings_frame_declarations() -> String {
     format!("{DECLARATIONS}\nexport function unavailableLayoutOptions(): unknown;")
 }
 
+#[cfg(test)]
+pub(crate) static TEST_HOST: OnceLock<fn(HostModule) -> HostModule> = OnceLock::new();
+
 fn module(inst: Instance, copy: u64) -> HostModule {
     let reads = Rc::new(RefCell::new(LiveReads::default()));
     LIVE_READS.with_borrow_mut(|copies| {
@@ -1608,6 +1611,11 @@ fn module(inst: Instance, copy: u64) -> HostModule {
                 Ok(HostObject::new().field("tag", tag).into())
             })
         });
+    #[cfg(test)]
+    let module = match TEST_HOST.get() {
+        Some(install) => install(module),
+        None => module,
+    };
     if settings_frame {
         module
             .function("unavailableLayoutOptions", reader(reads, "unavailableLayoutOptions", |s| &s.unavailable_layout_options))

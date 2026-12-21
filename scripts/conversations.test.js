@@ -693,14 +693,14 @@ test("draft setup puts title first and agent then project in a read-only row wit
   assert.deepEqual(remembered, []);
 });
 
-function profileFixture(remembered = []) {
+function profileFixture(remembered = [], agentKey = "copilot", argv = ["my-copilot"]) {
   return {
     describeLaunchProfile: async () => ({ ok: true, value: {
       schemaVersion: 1, savedDefaults: {}, rememberedSelection: null,
-      effective: { agentKey: "copilot" }, provenance: {}, capabilities: {},
+      effective: { agentKey }, provenance: {}, capabilities: {},
     } }),
     prepareProfileLaunch: async context => ({ ok: true, value: {
-      schemaVersion: 1, argv: ["my-copilot"], snapshot: { context, agentKey: "copilot" },
+      schemaVersion: 1, argv, snapshot: { context, agentKey },
     } }),
     recordSuccessfulProfileLaunch: (context, launch) => {
       remembered.push({ context, ...launch });
@@ -840,6 +840,31 @@ test("Advanced reopens after Apply or Close, and Start retries once after saved 
   ui.input(0, "After a save elsewhere");
   await ui.click("chat-submit"); await ui.idle(); await ui.settle();
   assert.equal(calls.filter(call => Array.isArray(call) && call[0] === "tab.new").length, 1, "stale state refreshes and starts");
+});
+
+test("Apply saves project defaults and starts without waiting for unrelated discovery", async () => {
+  const f = canonicalProfileFixture(), calls = [];
+  let discovery = true;
+  const blocked = new Promise(() => {});
+  const bridge = createChatProfileBinding(createStoredLaunchProfileService({ ...f.host,
+    readCatalog: async () => discovery ? { status: "empty", models: [] } : blocked,
+    readConnections: () => discovery ? f.host.readConnections() : blocked,
+  }));
+  const space = { id: "s", active: true, machine: null, folder: "/fictional-transient", tabs: [] };
+  const ui = mount(null, [space], calls, f.store, {
+    launchProfiles: bridge, settingsBinding: bridge, nativeDispatch: true,
+    knownAgents: async () => [{ key: "copilot", installed: true }],
+  });
+  ui.click("new-chat"); await ui.settle();
+  discovery = false;
+  ui.click("chat-advanced-settings");
+  const editor = ui.openOverlay(); await editor.settle();
+  editor.click("advanced-autopilot"); await editor.settle();
+  editor.click("advanced-save"); await editor.settle();
+  editor.click("advanced-apply"); await editor.flush(); await ui.flush();
+  assert.equal(f.store.get("erik-conversations.launch-profiles.v1").workspaces[0].fields.autopilot, false);
+  ui.click("chat-submit"); await ui.flush();
+  assert.deepEqual(calls.filter(chatLaunch).map(([, args]) => args.argv), [["fictional-copilot", "--mode", "interactive"]]);
 });
 
 test("an open dropdown closes on a press outside it, and picking closes it at once", async () => {
@@ -3310,22 +3335,19 @@ test("runtime title: enrollment stops waiting when the chat never reports", asyn
   } finally { Date.now = now; }
 });
 
-function titleProfileFixture() {
-  return { ...profileFixture(), prepareProfileLaunch: async context => ({ ok: true, value: {
-    schemaVersion: 1, argv: ["copilot"], snapshot: { context, agentKey: "copilot" },
-  } }) };
-}
-
 async function titleFixture(options = {}) {
   const calls = [], store = options.store ?? new Map();
-  const space = { id: "s", machine: null, active: true, tabs: options.tabs ?? [] };
+  const { machine = null, key = "copilot", run = ["copilot"], argv = run } = options;
+  const space = { id: "s", machine, active: true, tabs: options.tabs ?? [] };
   const all = [space];
-  const pane = { pane: "p", tab: "new", terminal: "t", title: "Copilot", program: { key: "copilot" } };
-  const terminal = { address: "t", state: "live", pid: 41, argv: ["copilot"], title: "Copilot", program: { key: "copilot" } };
-  const agent = { address: "t", pane: "p", tab: "new", space: "s", title: "Copilot", program: { key: "copilot" } };
+  const address = machine ? `${machine}/t` : "t";
+  const pane = { pane: "p", tab: "new", terminal: address, title: "Copilot", program: { key } };
+  const terminal = { address, state: "live", pid: 41, argv, title: "Copilot", program: { key } };
+  const agent = { address, pane: "p", tab: "new", space: "s", title: "Copilot", program: { key } };
   const host = {
-    launchProfiles: titleProfileFixture(), chatTitles: true,
-    knownAgents: async () => [{ key: "copilot", installed: true }],
+    launchProfiles: profileFixture([], key, run), chatTitles: true,
+    machines: () => [{ name: machine, layout: "ready" }],
+    knownAgents: async () => [{ key, installed: true, run }],
     panes: () => space.tabs.length ? [pane] : [],
     terminals: () => options.existingOrigin || space.tabs.length ? [terminal] : [],
     agents: () => space.tabs.length ? [agent] : [],
@@ -3344,6 +3366,53 @@ async function titleFixture(options = {}) {
   await ui.settle();
   return { ui, open, space, all, tab, pane, terminal, agent, calls, store, host,
     title(value) { pane.title = terminal.title = agent.title = value; } };
+}
+
+const unsupported = { native: false, powershell: false, wsl: false, remoteWindows: false, remoteUnix: false };
+const firstPromptTitles = {
+  claude: unsupported, codex: unsupported, pi: unsupported, pig: unsupported,
+  opencode: unsupported, cursor: unsupported, amp: unsupported, grok: unsupported,
+  "dsh-tui": unsupported, goose: unsupported, antigravity: unsupported, kimi: unsupported,
+  kiro: unsupported, hermes: unsupported, qoder: unsupported, crush: unsupported,
+  gemini: unsupported, omp: unsupported, shell: unsupported,
+  copilot: { native: true, powershell: true, wsl: false, remoteWindows: true, remoteUnix: false },
+};
+const shippedLaunchers = Object.entries(JSON.parse(read("programs.json")).programs)
+  .filter(([, entry]) => entry.run?.length);
+shippedLaunchers.push(["shell", { run: [] }]);
+
+test("runtime title: every shipped launcher declares first-prompt title support", () => {
+  assert.deepEqual(Object.keys(firstPromptTitles).sort(), shippedLaunchers.map(([key]) => key).sort());
+});
+
+for (const [key, { run }] of shippedLaunchers) {
+  test(`runtime title: ${key} on native, PowerShell, WSL and remote machines`, async () => {
+    const line = "& " + run.map(word => `'${word.replaceAll("'", "''")}'`).join(" ");
+    const paths = {
+      native: { argv: run.length ? run : ["pwsh.exe"] },
+      powershell: { argv: ["pwsh.exe", "-NoExit", "-Command", line] },
+      wsl: { argv: ["/bin/bash", "-lic", '"$@"; exec "$0" -li', "/bin/bash", ...run] },
+      remoteWindows: { machine: "win", argv: ["powershell.exe", "-NoLogo", "-NoExit", "-Command", line] },
+      remoteUnix: { machine: "box", argv: ["sh", "-c", `exec "$SHELL" -lic '"$@"; exec "$0" -li' "$SHELL" "$@"`, "sh", ...run] },
+    };
+    for (const [path, process] of Object.entries(paths)) {
+      const f = await titleFixture({ key, run, ...process });
+      assert.deepEqual(f.calls[0][1].argv ?? [], run, path);
+      assert.ok(f.ui.text.includes("Chat 1"), path);
+      f.title("Plan fictional gardens - GitHub Copilot"); await f.ui.settle();
+      const supported = firstPromptTitles[key][path];
+      assert.equal(typeof supported, "boolean", path);
+      assert.ok(f.ui.text.includes(supported ? "Plan fictional gardens" : "Chat 1"), path);
+      if (!supported) continue;
+      f.terminal.pid++;
+      f.title("Replacement session - GitHub Copilot"); await f.ui.settle();
+      assert.ok(f.ui.text.includes("Chat 1"), path);
+
+      const manual = await titleFixture({ key, run, ...process, title: "Personal notes" });
+      manual.title("Generated elsewhere - GitHub Copilot"); await manual.ui.settle();
+      assert.ok(manual.ui.text.includes("Personal notes"), path);
+    }
+  });
 }
 
 test("runtime title: generic, correlation and inconsistent observations retain fallback", async () => {
@@ -3540,7 +3609,7 @@ test("runtime title: native manual ownership wins even at the cached text and is
 });
 
 test("runtime title: enrollment does not depend on profile remembrance and a later launch retains earlier caches", async () => {
-  const adapter = titleProfileFixture();
+  const adapter = profileFixture([], "copilot", ["copilot"]);
   adapter.recordSuccessfulProfileLaunch = async () => { throw new Error("fictional remember failure"); };
   const f = await titleFixture({ host: { launchProfiles: adapter } });
   assert.ok([...f.store.values()].some(value => value.status === "remember-failed"));

@@ -17,7 +17,9 @@ Agents selects or launches a direct tab. A saved chat does not confirm a
 running agent. Start fresh and New chat open separate tabs, not resumed sessions.
 New chat opens a small setup window beside the chat list (title, model,
 reasoning). Advanced settings opens beside it for agent/project, Autopilot and
-supported next-launch MCP intent. Right-click a chat for Rename, Edit chat,
+supported next-launch MCP intent. Apply returns focus to the title field,
+even when saving project defaults. Press Enter or click Start chat to submit.
+Right-click a chat for Rename, Edit chat,
 New tab, Mark unread, MCP servers (read-only On/Off), Stop, Force stop and
 Close; the last three confirm once and cover the chat's subagents. Mod commands
 `erik-conversations.new-chat`, `.advanced`, `.chat-menu`, `.close-chat`,

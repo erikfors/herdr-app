@@ -6849,6 +6849,7 @@ mod tests {
 
     include!("window/tree_control_tests.rs");
     include!("window/tree_root_tab_tests.rs");
+    include!("window/new_chat_tests.rs");
 
     fn validate_chat_menu_fixture_home(home: &std::path::Path) {
         assert!(home.is_absolute(), "the fictional app home must be absolute");

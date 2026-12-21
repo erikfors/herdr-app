@@ -230,9 +230,11 @@ model and reasoning that agent last started with anywhere (this beats a
 per-project remembered pick), else the first available model (reasoning Medium when offered). Start always passes that
 model explicitly, so administrator-managed model overrides don't replace it. A source-only UI projection renders
 supplied model/reasoning choices and connection counts/names, with names also
-available on keyboard focus. Its separate Advanced dialog edits the draft;
-Apply is temporary, Cancel discards edits, and an explicit project-default save
-uses the binding's selected fields. Model fields are opt-in for that save.
+available on keyboard focus. The separate Advanced dialog edits the draft.
+Apply returns focus to the optional title field. Press Enter or click Start chat
+to submit. Cancel discards edits. Apply affects only this chat unless you select
+Save as project defaults. That saves the binding's selected fields. Model fields
+are opt-in for that save.
 `chat-profile-view.js` projects canonical v1 descriptions without retaining runtime
 paths/argv. Its caller keeps the original description and service identity outside
 the view DTO. Connection entries/counts now follow the canonical #34 contract:
