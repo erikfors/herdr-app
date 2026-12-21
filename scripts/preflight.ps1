@@ -32,21 +32,22 @@ $repo = Git rev-parse --show-toplevel
 $headCommit = Get-Commit $Head
 if (-not $headCommit) { throw "Cannot find the commit $Head." }
 
-# A killed run leaves its worktree locked to a process that is gone.
+# A killed run leaves its locked worktree behind. It may hold work, so only name it.
 foreach ($entry in (Git worktree list --porcelain) -join "`n" -split "`n`n") {
     if ($entry -notmatch '(?m)^locked herdr preflight (\d+)$') { continue }
     if (Get-Process -Id $Matches[1] -ErrorAction SilentlyContinue) { continue }
     $null = $entry -match '(?m)^worktree (.+)$'
-    $ErrorActionPreference = 'Continue'
-    & git.exe worktree remove --force --force $Matches[1]
-    $ErrorActionPreference = 'Stop'
+    Write-Host "preflight: left $($Matches[1]) from a preflight that stopped. Check it, then remove it with git worktree unlock `"$($Matches[1])`" and git worktree remove `"$($Matches[1])`"."
 }
 
 # ci.ps1 refuses a checkout inside another repository, and deep paths break Git tests.
 $tempRoot = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Temp' } else { [IO.Path]::GetTempPath() }
-$work = Join-Path $tempRoot "hpf\$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+$id = [guid]::NewGuid().ToString('N').Substring(0, 8)
+$work = Join-Path $tempRoot "hpf\$id"
+$created = $false
 try {
     Git worktree add --quiet --detach --no-checkout --lock --reason "herdr preflight $PID" $work $headCommit
+    $created = $true
     # FETCH_HEAD belongs to the disposable worktree, so the caller's refs stay as they were.
     Git -C $work fetch --quiet --no-tags --no-recurse-submodules --no-auto-maintenance --refmap= $Remote "refs/heads/$Target"
     $base = Git -C $work rev-parse --verify 'FETCH_HEAD^{commit}'
@@ -87,17 +88,18 @@ try {
     } finally {
         Pop-Location
     }
-    $logs = Join-Path $repo ('target\preflight\{0}-{1}' -f $base.Substring(0, 12), $headCommit.Substring(0, 12))
-    if (Test-Path -LiteralPath $logs) { Remove-Item -Recurse -Force -LiteralPath $logs }
+    $logs = Join-Path $repo ('target\preflight\{0}-{1}-{2}' -f $base.Substring(0, 12), $headCommit.Substring(0, 12), $id)
     New-Item -ItemType Directory -Force $logs | Out-Null
     Set-Content -LiteralPath (Join-Path $logs 'output.log') -Value $lines
     if (Test-Path -LiteralPath "$work\target\ci") { Copy-Item -Recurse "$work\target\ci\*" $logs }
 } finally {
-    if (Test-Path -LiteralPath $work) {
+    if ($created) {
         $ErrorActionPreference = 'Continue'
         & git.exe worktree remove --force --force $work
         if ($LASTEXITCODE) { Write-Warning "preflight: remove $work with: git worktree remove --force --force $work" }
         $ErrorActionPreference = 'Stop'
+    } elseif (Test-Path -LiteralPath $work) {
+        Write-Host "preflight: left $work as it was, because this run did not create it"
     }
 }
 

@@ -180,5 +180,7 @@ It checks out the merge in a disposable worktree under `%LOCALAPPDATA%\Temp\hpf`
 and runs `just test` there, so Cargo builds from an empty `target`. Then it
 prints the base, head, merged tree and check summary. A conflict stops it before
 the check. If `master` or the branch moves before it finishes, it rejects the
-result as stale. Logs stay in `target\preflight`. It never approves, merges or
-pushes. Name another target branch with `just preflight <branch> <target>`.
+result as stale. Each run keeps its logs in its own folder under
+`target\preflight`. A stopped run leaves its locked worktree in place, and later
+runs name it so you can check it and remove it yourself. It never approves,
+merges or pushes. Name another target branch with `just preflight <branch> <target>`.
