@@ -40,6 +40,9 @@ foreach ($tool in 'bun', 'git', 'sh', 'pwsh') {
 $bunVersion = (& bun --version).Trim()
 if ($bunVersion -ne '1.4.4') { Write-Host "ci: Bun $bunVersion, the tests expect 1.4.4" -ForegroundColor Yellow }
 
+& bun scripts/check-fixture-parent.js
+if ($LASTEXITCODE) { exit 1 }
+
 $commit = (& git rev-parse --short HEAD).Trim()
 $dirty = [bool](& git status --porcelain)
 $logs = Join-Path $repo 'target\ci'

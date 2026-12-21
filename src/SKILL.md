@@ -295,6 +295,12 @@ and warn during checks. Never call a mod done without a passing check.
 Then confirm it is shown correctly in the running window with `shot`; don't claim a visual
 check you haven't made.
 
+`check` can generate `gpui-kit.d.ts` and `jsconfig.json` beside the source.
+Add `--print-log` to see `console.log` and `console.info` on stdout.
+In the source checkout, run `bun scripts/check-mod.js <mod folder>` after
+`just build` to check a copy in a fresh home. Add `--result` to require one
+`HERDR_RESULT=` log line.
+
 `herdr-app shot [file.png]` saves the window's current frame and prints its
 absolute path (default: `herdr-shot.png` in your current folder). It is the
 app's own rendering at full pixel size: terminals, images, overlays and

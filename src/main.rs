@@ -47,7 +47,7 @@ Usage:
   herdr-app commands               every command, its arguments, what it does
   herdr-app status                 what the window shows, and any errors
   herdr-app shot [file.png]        save the current window frame (default: herdr-shot.png)
-  herdr-app check <mod folder>     load a mod once and report what's wrong
+  herdr-app check <mod folder> [--print-log]  load a mod once, optionally print script logs
   herdr-app --skill                Agent Skill: driving the window, and where hc fits
   herdr-app --version              this executable's version and the source revision it was built from
 
@@ -78,7 +78,7 @@ fn attach_console() {
 }
 
 fn link_check_path(args: &[String]) -> Option<&std::path::Path> {
-    let mut paths = args.iter().filter(|arg| !matches!(arg.as_str(), "--print-spec" | "--watch" | "--dev"));
+    let mut paths = args.iter().filter(|arg| !matches!(arg.as_str(), "--print-spec" | "--print-log" | "--watch" | "--dev"));
     let path = paths.next()?;
     (!path.starts_with('-') && paths.next().is_none()).then(|| std::path::Path::new(path))
 }

@@ -60,6 +60,11 @@ commands. They're rewritten on every start to match this version.
   stands in. Fix or restore the file and it shows at once.
 - `herdr-app check <mod folder>` loads a mod once and checks its initial
   description and eager native elements, including virtual lists and motion.
+  It can write `gpui-kit.d.ts` and `jsconfig.json` in the mod folder.
+  Add `--print-log` to see `console.log` and `console.info` on stdout.
+  In the source checkout, `bun scripts/check-mod.js <mod folder>` checks a
+  disposable copy with a fresh app home. Add `--result` to require one
+  `console.log("HERDR_RESULT=" + value)` line.
   It does not lay out the mod or run deferred rows, nested renders, or later
   async states. Never call a mod done without a passing check; also try it
   in the app.

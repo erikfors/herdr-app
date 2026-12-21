@@ -23,8 +23,24 @@ herdr-app status
 ```
 
 The check loads a mod and renders it once. It does not replace looking at the result in the window.
+It can generate `gpui-kit.d.ts` and `jsconfig.json` in the mod folder for your editor.
+Add `--print-log` to see `console.log` and `console.info` on stdout. Warnings still go to stderr.
 
-Mods can run programs, read files and use the network. Only install code you trust.
+## Check a mod without changing its source
+
+In the source checkout, run `just build` first. The script copies your current files
+to a fresh app home and removes the copy and home after the check.
+
+```sh
+bun scripts/check-mod.js defaults/mods/toast
+```
+
+To return a result, log one line such as `console.log("HERDR_RESULT=" + JSON.stringify(value))`
+and run `bun scripts/check-mod.js <mod folder> --result`. On success, stdout contains
+only the marked line. An invalid mod or a missing, empty, or duplicate result fails the check.
+Run `bun test scripts/check-mod.test.js` on a Windows desktop to test this path.
+
+The copy is not a sandbox. Mods can run programs, read files and use the network. Only check code you trust.
 See [security](security.md).
 
 [Back to Herdr](../README.md)

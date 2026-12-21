@@ -16,6 +16,7 @@ use std::{
     rc::Rc,
 };
 
+use crate::engine::quickjs::host::SCRIPT_TARGET;
 use crate::{AppAssets, Capabilities, ShellRoot, ShellRuntime};
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, IntoElement, Render,
@@ -73,9 +74,7 @@ pub fn main_with_brand_and_components(
             return;
         }
         Ok(Invocation::Check(arguments)) => {
-            // A check reports diagnostics, not progress, so only warnings and
-            // errors reach the terminal.
-            install_log_sink(Level::WARN);
+            install_log_sink(Level::WARN, arguments.print_log);
             check(arguments, components);
         }
         Ok(Invocation::Print(text)) => {
@@ -92,11 +91,8 @@ pub fn main_with_brand_and_components(
     // Installed before anything else: the runtime reports script errors,
     // unhandled promise rejections and illegal-phase calls through `tracing`,
     // and until a subscriber exists every one of them is discarded silently.
-    install_log_sink(if arguments.is_development() {
-        Level::DEBUG
-    } else {
-        Level::INFO
-    });
+    let level = if arguments.is_development() { Level::DEBUG } else { Level::INFO };
+    install_log_sink(level, false);
 
     run(arguments, components, brand);
 }
@@ -226,6 +222,7 @@ fn parse(
     let mut check = false;
     let mut types = false;
     let mut print_spec = false;
+    let mut print_log = false;
 
     for argument in arguments {
         match argument.as_str() {
@@ -236,6 +233,7 @@ fn parse(
             "--watch" => watch = true,
             "--dev" => development = true,
             "--print-spec" => print_spec = true,
+            "--print-log" if check => print_log = true,
             // A path is never mistaken for a flag, and an unknown flag is never
             // mistaken for a path: silently treating a mistyped `--watch` as a directory
             // would report a missing entry file instead of the typo.
@@ -260,6 +258,7 @@ fn parse(
         return Ok(Invocation::Check(CheckArguments {
             directory,
             print_spec,
+            print_log,
         }));
     }
 
@@ -279,6 +278,7 @@ fn parse(
 struct CheckArguments {
     directory: PathBuf,
     print_spec: bool,
+    print_log: bool,
 }
 
 /// One line per flag, no decoration — the tone the repository's documentation
@@ -289,7 +289,7 @@ fn help(brand: HostBrand) -> String {
 {version}
 
 Usage: {name} <directory> [options]
-       {name} check <directory> [--print-spec]
+       {name} check <directory> [--print-spec] [--print-log]
        {name} types <directory>
 
 Arguments:
@@ -309,6 +309,7 @@ Options:
   --watch      Reload the application when its sources change.
   --dev        Development mode: implies --watch, and relaxes the sandbox.
   --print-spec With check, also print the element description that was built.
+  --print-log  With check, send console.log and console.info to stdout.
   --help       Print this message and exit.
   --version    Print the version and exit.",
         name = brand.name(),
@@ -784,35 +785,27 @@ impl Render for LoadFailure {
 // Logging
 // ---------------------------------------------------------------------------
 
-/// Sends `tracing` events to stderr.
-///
-/// The crate depends on `tracing` but not on `tracing-subscriber`, so without
-/// this every `tracing::error!` the runtime emits — a throwing event handler, an
-/// unhandled promise rejection, an overlay opened from the wrong phase — is
-/// dropped on the floor and the author sees a view that simply stopped
-/// responding. One line per event on stderr is the whole requirement here;
-/// filtering, spans, and formatting are what `tracing-subscriber` is for, and
-/// the day this binary wants any of them it should take that dependency rather
-/// than grow the subscriber below.
-fn install_log_sink(max_level: Level) {
+fn install_log_sink(max_level: Level, print_log: bool) {
     // An error means something already installed a subscriber, which is a
     // better sink than this one by definition.
-    let _ = tracing::subscriber::set_global_default(StderrSubscriber { max_level });
+    let _ = tracing::subscriber::set_global_default(HostSubscriber { max_level, print_log });
 }
 
-struct StderrSubscriber {
+struct HostSubscriber {
     max_level: Level,
+    print_log: bool,
 }
 
-impl Subscriber for StderrSubscriber {
+impl Subscriber for HostSubscriber {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
         *metadata.level() <= self.max_level
+            || (self.print_log && metadata.target() == SCRIPT_TARGET && *metadata.level() == Level::INFO)
     }
 
     /// Lets `tracing` skip the callsite entirely instead of asking on every
     /// event, which is what keeps a disabled `debug!` in a render path free.
     fn max_level_hint(&self) -> Option<LevelFilter> {
-        Some(LevelFilter::from_level(self.max_level))
+        Some(LevelFilter::from_level(if self.print_log { Level::INFO } else { self.max_level }))
     }
 
     /// Spans are not recorded, so every span shares one id. A subscriber that
@@ -828,6 +821,10 @@ impl Subscriber for StderrSubscriber {
     fn event(&self, event: &Event<'_>) {
         let mut fields = EventFields::default();
         event.record(&mut fields);
+        if self.print_log && *event.metadata().level() == Level::INFO {
+            println!("{}", fields.0);
+            return;
+        }
         eprintln!(
             "{:<5} {}: {}",
             event.metadata().level(),
@@ -894,13 +891,19 @@ mod tests {
     }
 
     #[test]
-    fn check_takes_a_directory_and_an_optional_spec_dump() {
+    fn check_takes_a_directory_and_optional_spec_and_log_output() {
         let arguments = check_args(&["check", "examples/js_todolist"]);
         assert_eq!(arguments.directory, PathBuf::from("examples/js_todolist"));
         assert!(!arguments.print_spec);
+        assert!(!arguments.print_log);
 
         let arguments = check_args(&["check", "examples/js_todolist", "--print-spec"]);
         assert!(arguments.print_spec);
+        assert!(!arguments.print_log);
+
+        let arguments = check_args(&["check", "examples/js_todolist", "--print-log"]);
+        assert!(arguments.print_log);
+        assert!(!arguments.print_spec);
     }
 
     #[test]
