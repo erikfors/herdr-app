@@ -99,6 +99,17 @@ Install [just](https://github.com/casey/just) to use these recipes.
 `just test` builds once and runs every test group in parallel; it is the check
 a change must pass (there is no hosted CI).
 `just install` builds a release and installs it to `%LOCALAPPDATA%\Programs\herdr-app`.
+It records the source revision, branch and any uncommitted changes in
+`herdr-app.build.json` next to the executable, and `herdr-app --version` prints them.
+Before it replaces an installed build, it lists the changes the new build adds and
+the ones it may drop, counting cherry-picked and squashed changes as kept. It asks
+first when the new build may drop changes or the installed one cannot be verified.
+Only `y` or `yes`, in any letter case, installs; any other answer, or none, cancels
+and leaves the installed build and its shortcuts as they were.
+An open Herdr window keeps running the build it started with, even after an earlier
+install replaced that build on disk. The install compares against that build too,
+reporting `revision unknown` when it has no readable record, and says which build
+still runs.
 Quit and reopen Herdr to use the new build.
 
 Script tests and documentation checks also need [Bun](https://bun.sh): `just docs-check` checks generated pages and CLI examples; `just docs-generate` refreshes the reference pages.

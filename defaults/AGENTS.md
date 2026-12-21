@@ -1070,6 +1070,7 @@ herdr-app do pane.split:right
 herdr-app ls          # spaces, their tabs and terminals (sub-agents under their parent)
 herdr-app status      # what's on screen: layout, focus, overlays, zoom, errors from files and mods
 herdr-app commands    # every command and its arguments
+herdr-app --version   # this executable's source revision; a window opened earlier may still run an older build
 ```
 
 `herdr-app do` prints what the command made (`{ "space", "tab",

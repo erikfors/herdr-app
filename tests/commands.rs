@@ -124,3 +124,28 @@ fn commands_need_no_window_or_app_home() {
     }
     assert!(!home.exists(), "listing commands must not initialize an app home");
 }
+
+#[test]
+fn version_names_the_source_recorded_next_to_the_executable() {
+    let built = std::path::Path::new(env!("CARGO_BIN_EXE_herdr-app"));
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let folder = std::env::temp_dir().join(format!("herdr-app-version-{}-{stamp}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let installed = folder.join(built.file_name().unwrap());
+    if std::fs::hard_link(built, &installed).is_err() {
+        std::fs::copy(built, &installed).unwrap();
+    }
+    let version = || {
+        let output = Command::new(&installed).arg("--version").output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let package = env!("CARGO_PKG_VERSION");
+    assert_eq!(version(), format!("herdr-app {package} (revision unknown: no readable build record next to this executable)\n"));
+    let record = folder.join("herdr-app.build.json");
+    std::fs::write(&record, r#"{"revision":"0123456789abcdef0123456789abcdef01234567","branch":"feat/fictional","dirty":false}"#).unwrap();
+    assert_eq!(version(), format!("herdr-app {package} 0123456789abcdef0123456789abcdef01234567 (feat/fictional)\n"));
+    std::fs::write(&record, r#"{"revision":"0123456789abcdef0123456789abcdef01234567","branch":null,"dirty":true}"#).unwrap();
+    assert_eq!(version(), format!("herdr-app {package} 0123456789abcdef0123456789abcdef01234567 (uncommitted changes)\n"));
+    std::fs::remove_dir_all(folder).unwrap();
+}

@@ -71,7 +71,13 @@ refuses uncommitted changes or pushing a commit that isn't checked out.
 A failure is a bug to fix or track, never a baseline.
 `just install` builds and installs the desktop app into
 `%LOCALAPPDATA%\Programs\herdr-app` and the Start menu; quit and reopen
-Herdr to use the new build.
+Herdr to use the new build. It first compares the installed build with the new
+one and asks before replacing a build it may drop changes from or cannot
+verify. Only `y` or `yes`, in any letter case, installs; any other answer, or
+none, cancels and changes nothing. `herdr-app --version` prints the source
+revision the installed executable was built from; a window opened before the
+install still runs its older build, which `just install` compares against and
+names.
 
 Never run a bare `target/*/herdr-app` (no arguments) without
 `HERDR_APP_HOME` pointing at a scratch home: it opens a second window on
