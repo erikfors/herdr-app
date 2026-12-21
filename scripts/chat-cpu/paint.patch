@@ -1,0 +1,37 @@
+diff --git a/src/terminal.rs b/src/terminal.rs
+--- a/src/terminal.rs
++++ b/src/terminal.rs
+@@ -258,3 +258,4 @@
+ pub fn next_frame() {
++    eprintln!("cpu91 {} window", std::time::UNIX_EPOCH.elapsed().unwrap().as_millis());
+     FRAME.fetch_add(1, Ordering::Relaxed);
+ }
+@@ -262,2 +263,3 @@
+ pub fn flush_output_clock(cx: &mut gpui::App) {
++    eprintln!("cpu91 {} flush", std::time::UNIX_EPOCH.elapsed().unwrap().as_millis());
+     for view in OUTPUT_CLOCK.with(|c| std::mem::take(&mut *c.borrow_mut())) {
+@@ -2774,3 +2776,4 @@
+ fn paint_grid(bounds: Bounds<Pixels>, grid: &Rc<RefCell<Grid>>, focused: bool, frame: Option<vt::Frame>, window: &mut Window, cx: &mut App) {
++    eprintln!("cpu91 {} grid", std::time::UNIX_EPOCH.elapsed().unwrap().as_millis());
+     #[derive(PartialEq)]
+     enum ImageLayer {
+diff --git a/crates/herdr-shell/src/view.rs b/crates/herdr-shell/src/view.rs
+--- a/crates/herdr-shell/src/view.rs
++++ b/crates/herdr-shell/src/view.rs
+@@ -296,5 +296,6 @@
+         }
++        eprintln!("cpu91 {} {}", std::time::UNIX_EPOCH.elapsed().unwrap().as_millis(), if self.is_dirty() { "dirty" } else { "cached" });
+         if self.is_dirty() {
+             self.rebuild(window, cx);
+         }
+         self.draw(window, cx)
+diff --git a/crates/herdr-shell/src/materialize.rs b/crates/herdr-shell/src/materialize.rs
+--- a/crates/herdr-shell/src/materialize.rs
++++ b/crates/herdr-shell/src/materialize.rs
+@@ -3336,5 +3336,6 @@
+         });
++        eprintln!("cpu91 {} loop", std::time::UNIX_EPOCH.elapsed().unwrap().as_millis());
+         cx.update(|cx| cx.notify(view));
+     })
+     .detach();
+ }
