@@ -29,11 +29,12 @@ function Fail($message) {
 
 # Prerequisites. Tests that need `sh` skip without it, so a missing `sh` is
 # an error here rather than a quietly smaller run.
+. "$PSScriptRoot\windows-env.ps1"
 if (-not (Get-Command sh -ErrorAction SilentlyContinue)) {
-    $gitSh = Join-Path $env:ProgramFiles 'Git\usr\bin'
+    $gitSh = Join-Path $env:ProgramFiles 'Git\bin'
     if (Test-Path (Join-Path $gitSh 'sh.exe')) { $env:PATH = "$env:PATH;$gitSh" }
 }
-foreach ($tool in 'cargo', 'bun', 'git', 'sh', 'pwsh') {
+foreach ($tool in 'bun', 'git', 'sh', 'pwsh') {
     if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { Fail "$tool is not on PATH" }
 }
 $bunVersion = (& bun --version).Trim()
@@ -78,11 +79,16 @@ if ($LASTEXITCODE -ne 0) {
     Fail "build failed, see $build"
 }
 $buildSeconds = ((Get-Date) - $buildStart).TotalSeconds
+$app = $null
 foreach ($line in $json) {
     if (-not $line.StartsWith('{')) { continue }
     $message = $line | ConvertFrom-Json
-    if ($message.reason -ne 'compiler-artifact' -or -not $message.executable -or -not $message.profile.test) { continue }
+    if ($message.reason -ne 'compiler-artifact' -or -not $message.executable) { continue }
     $name = $message.target.name
+    if (-not $message.profile.test) {
+        if ($name -eq 'herdr-app' -and $message.target.kind -contains 'bin') { $app = $message.executable }
+        continue
+    }
     if ($name -eq 'shot_pixels') { continue }
     $tests += [pscustomobject]@{
         Name = if ($message.target.kind -contains 'test') { "tests/$name" } else { "$name (unit)" }
@@ -90,7 +96,7 @@ foreach ($line in $json) {
         Dir = Split-Path $message.manifest_path -Parent
     }
 }
-if (-not (Test-Path 'target\debug\herdr-app.exe')) { Fail 'the build did not produce target\debug\herdr-app.exe' }
+if (-not $app -or -not (Test-Path -LiteralPath $app -PathType Leaf)) { Fail 'the build did not produce herdr-app.exe' }
 if ($tests.Count -lt 6) { Fail "expected at least 6 test binaries, the build listed $($tests.Count)" }
 
 # Tests that measure real time (two timings compared, or a deadline in
@@ -107,6 +113,7 @@ $alone = @{ 'herdr_shell (unit)' = @(
 
 # Every group: a name, a program, its arguments and folder.
 $powershell = (Get-Command powershell.exe).Source
+$env:HERDR_CI_APP = $app
 $groups = @(
     foreach ($test in $tests) {
         $skips = @($alone[$test.Name] | Where-Object { $_ } | ForEach-Object { '--skip', $_ })
@@ -115,7 +122,7 @@ $groups = @(
     # Bun's 5 s per-test default is too tight with every group running at once.
     @{ Name = 'scripts'; File = (Get-Command bun).Source; Args = @('run', 'test:scripts', '--timeout', '30000'); Dir = $repo }
     @{ Name = 'docs'; File = $powershell; Dir = $repo; Args = @('-NoProfile', '-Command',
-        'bun test scripts/docs.test.ts; if ($LASTEXITCODE) { exit $LASTEXITCODE }; bun scripts/docs.ts check; exit $LASTEXITCODE') }
+        'bun test scripts/docs.test.ts; if ($LASTEXITCODE) { exit $LASTEXITCODE }; bun scripts/docs.ts check $env:HERDR_CI_APP; exit $LASTEXITCODE') }
     @{ Name = 'installer'; File = $powershell; Dir = $repo; Args = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
         '& ./scripts/test-install-windows.ps1; & ./scripts/test-uninstall-windows.ps1') }
 )

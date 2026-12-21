@@ -87,7 +87,8 @@ See the [command reference](docs/commands.md) for arguments.
 
 ## Build from source
 
-Use Rust 1.95.0, Zig 0.16.0, Bun 1.4.4, PowerShell 7 and Git for Windows. Clone with submodules.
+Use the MSVC build tools, Rust 1.95.0, Zig 0.16.0, libclang, Bun 1.4.4,
+PowerShell 7 and Git for Windows. Clone with submodules.
 
 ```powershell
 just build
@@ -98,6 +99,7 @@ just install
 Install [just](https://github.com/casey/just) to use these recipes.
 `just test` builds once and runs every test group in parallel; it is the check
 a change must pass (there is no hosted CI).
+`just release` builds the locked release without installing it.
 `just install` builds a release and installs it to `%LOCALAPPDATA%\Programs\herdr-app`.
 It records the source revision, branch and any uncommitted changes in
 `herdr-app.build.json` next to the executable, and `herdr-app --version` prints them.
@@ -113,3 +115,35 @@ still runs.
 Quit and reopen Herdr to use the new build.
 
 Script tests and documentation checks also need [Bun](https://bun.sh): `just docs-check` checks generated pages and CLI examples; `just docs-generate` refreshes the reference pages.
+
+### Use local build tools
+
+If your tools aren't on `PATH`, save a JSON file outside the checkout.
+Use absolute paths and omit any defaults you don't need.
+
+```json
+{
+  "Path": ["C:/tools/rust/bin", "C:/tools/zig"],
+  "LIBCLANG_PATH": "C:/tools/clang/bin",
+  "CARGO_HOME": "C:/cache/cargo",
+  "ZIG_GLOBAL_CACHE_DIR": "C:/cache/zig"
+}
+```
+
+Set `$env:HERDR_BUILD_ENV` to the file's full path in the shell that runs
+`just` or Git. For example, `$env:HERDR_BUILD_ENV = 'C:\tools\herdr.json'`.
+The build, release, test and install recipes use these defaults only in
+their child processes. Existing environment variables and tools on `PATH`
+take precedence. The pre-push hook runs the same `just test` recipe.
+
+### Limit local checks
+
+Set `$env:HERDR_CHECK_CPUS = '4'` before `just test` or a push to run the
+check and its children at below-normal priority on four logical processors.
+Choose a positive count within the caller's processor allocation.
+Run `Remove-Item Env:HERDR_CHECK_CPUS` to restore the default.
+You can also run `./scripts/run-check.ps1` followed by a command and its arguments.
+
+Keep the worktree's `target` directory through the push. If you set
+`CARGO_TARGET_DIR`, use the same persistent directory for both commands.
+Cargo rebuilds changed sources. The hook always runs the full suite.
