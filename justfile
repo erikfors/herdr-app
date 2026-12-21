@@ -14,6 +14,10 @@ release:
 test:
     ./scripts/run-check.ps1 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/ci.ps1; exit $LASTEXITCODE
 
+# Run `just test` on a head merged into the live target branch, in a disposable worktree.
+preflight head target="master":
+    ./scripts/preflight.ps1 -Head '{{head}}' -Target '{{target}}'; exit $LASTEXITCODE
+
 # Run `just test` before every push from this clone (all its worktrees).
 hooks:
     git config core.hooksPath scripts/hooks

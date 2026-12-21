@@ -34,7 +34,7 @@ if (-not (Get-Command sh -ErrorAction SilentlyContinue)) {
     $gitSh = Join-Path $env:ProgramFiles 'Git\bin'
     if (Test-Path (Join-Path $gitSh 'sh.exe')) { $env:PATH = "$env:PATH;$gitSh" }
 }
-foreach ($tool in 'bun', 'git', 'sh', 'pwsh') {
+foreach ($tool in 'bun', 'git', 'sh', 'pwsh', 'just') {
     if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { Fail "$tool is not on PATH" }
 }
 $bunVersion = (& bun --version).Trim()
@@ -134,6 +134,7 @@ $groups = @(
         'bun test scripts/docs.test.ts; if ($LASTEXITCODE) { exit $LASTEXITCODE }; bun scripts/docs.ts check $env:HERDR_CI_APP; exit $LASTEXITCODE') }
     @{ Name = 'installer'; File = $powershell; Dir = $repo; Args = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
         '& ./scripts/test-install-windows.ps1; & ./scripts/test-uninstall-windows.ps1') }
+    @{ Name = 'preflight'; File = $powershell; Dir = $repo; Args = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'scripts/test-preflight.ps1') }
 )
 $afterwards = @(
     $appTests = @($tests | Where-Object Name -eq 'herdr-app (unit)')
@@ -204,7 +205,7 @@ foreach ($run in $running) {
     $run.Seconds = ($run.Process.ExitTime - $run.Start).TotalSeconds
     Add-Content $run.Log (Get-Content "$($run.Log).err" -Raw -ErrorAction SilentlyContinue)
     Remove-Item "$($run.Log).err" -ErrorAction SilentlyContinue
-    $text = Get-Content $run.Log -Raw
+    $text = [string](Get-Content $run.Log -Raw)
     $counts = ''
     $sum = 0, 0, 0
     $rust = [regex]::Matches($text, 'test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored')

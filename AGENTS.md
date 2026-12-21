@@ -55,10 +55,10 @@ remote Linux machines are still supported as places to run herdr-core.
 `just build`, `just test`, `just check` (the tests). There is no hosted CI:
 `just test` (`scripts/ci.ps1`) is the check. It builds once, then runs every
 group in parallel (app and shell unit tests, each integration test, the Bun
-script tests, the docs check, the installer tests), then the few tests that
-measure real time on their own, and prints a summary with the commit it
-tested; logs stay in `target/ci/`. A warm run takes under a minute, a first
-build in a new worktree about five more.
+script tests, the docs check, the installer and preflight tests), then the
+few tests that measure real time on their own, and prints a summary with the
+commit it tested; logs stay in `target/ci/`. A warm run takes under a minute,
+a first build in a new worktree about five more.
 It needs `just`, cargo (Rust 1.95), Bun 1.4.4, PowerShell 7 and Git for
 Windows, plus the WebView2 runtime for the hidden Documents checks.
 It adds Git's `sh` to PATH itself and fails if a tool is missing
@@ -68,6 +68,9 @@ runs there. For the opt-in Documents window trial, see
 `.github/skills/verify-documents/SKILL.md`.
 `just hooks` makes every `git push` from the clone run `just test` first; it
 refuses uncommitted changes or pushing a commit that isn't checked out.
+`just preflight <branch>` runs `just test` on the branch merged into the live
+`master`, in a disposable worktree outside the clone, and rejects the result if
+either ref moves meanwhile; it never approves, merges or pushes.
 A failure is a bug to fix or track, never a baseline.
 `just install` builds and installs the desktop app into
 `%LOCALAPPDATA%\Programs\herdr-app` and the Start menu; quit and reopen

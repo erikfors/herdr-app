@@ -170,3 +170,15 @@ You can also run `./scripts/run-check.ps1` followed by a command and its argumen
 Keep the worktree's `target` directory through the push. If you set
 `CARGO_TARGET_DIR`, use the same persistent directory for both commands.
 Cargo rebuilds changed sources. The hook always runs the full suite.
+
+### Check the merge before it lands
+
+The pre-push hook tests a branch head. After another change lands on `master`,
+run `just preflight <branch>` to test the merge itself. It fetches the live
+`master` from `origin` and leaves your branches and worktrees as they are.
+It checks out the merge in a disposable worktree under `%LOCALAPPDATA%\Temp\hpf`
+and runs `just test` there, so Cargo builds from an empty `target`. Then it
+prints the base, head, merged tree and check summary. A conflict stops it before
+the check. If `master` or the branch moves before it finishes, it rejects the
+result as stale. Logs stay in `target\preflight`. It never approves, merges or
+pushes. Name another target branch with `just preflight <branch> <target>`.
