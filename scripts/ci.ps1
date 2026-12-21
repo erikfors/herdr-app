@@ -104,14 +104,20 @@ if ($tests.Count -lt 6) { Fail "expected at least 6 test binaries, the build lis
 
 # Tests that measure real time (two timings compared, or a deadline in
 # milliseconds): they only mean something on a quiet machine, so they run
-# after the parallel groups, alone.
+# after the parallel groups, alone. Heavy renders count too: the render
+# budget is 50 ms of wall time.
 $alone = @{ 'herdr_shell (unit)' = @(
     'tests::template::a_templated_panel_against_the_chain_it_replaces',
     'tests::template::what_automatic_templating_of_the_safe_helpers_would_buy',
     'engine::quickjs::standard::connect::tests::dns_resolution_is_bounded_by_the_shared_deadline',
     'engine::quickjs::standard::connect::tests::dns_resolution_consumes_the_same_deadline_as_connect',
     'engine::quickjs::standard::connect::tests::concurrent_dns_work_uses_a_small_fixed_worker_pool',
-    'engine::quickjs::standard::connect::tests::queued_dns_work_observes_its_own_deadline'
+    'engine::quickjs::standard::connect::tests::queued_dns_work_observes_its_own_deadline',
+    'process::tests::windows_timeout_terminates_the_job',
+    'process::tests::windows_cancellation_terminates_the_job',
+    'tests::render::registered_argument_conversion_has_recursive_depth_and_aggregate_budgets'
+); 'herdr-app (unit)' = @(
+    'mods::render_tests::shipped_initial_descriptions'
 ) }
 
 # Every group: a name, a program, its arguments and folder.
