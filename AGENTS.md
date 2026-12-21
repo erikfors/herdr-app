@@ -60,10 +60,12 @@ measure real time on their own, and prints a summary with the commit it
 tested; logs stay in `target/ci/`. A warm run takes under a minute, a first
 build in a new worktree about five more.
 It needs `just`, cargo (Rust 1.95), Bun 1.4.4, PowerShell 7 and Git for
-Windows; it adds Git's `sh` to PATH itself and fails if a tool is missing
+Windows, plus the WebView2 runtime for the hidden Documents checks.
+It adds Git's `sh` to PATH itself and fails if a tool is missing
 rather than skipping tests. A test that measures real time goes in `$alone`
 in `scripts/ci.ps1`. `tests/shot_pixels.rs` opens a real window, so it never
-runs there.
+runs there. For the opt-in Documents window trial, see
+`.github/skills/verify-documents/SKILL.md`.
 `just hooks` makes every `git push` from the clone run `just test` first; it
 refuses uncommitted changes or pushing a commit that isn't checked out.
 A failure is a bug to fix or track, never a baseline.
