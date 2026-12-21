@@ -104,8 +104,7 @@ if ($tests.Count -lt 6) { Fail "expected at least 6 test binaries, the build lis
 
 # Tests that measure real time (two timings compared, or a deadline in
 # milliseconds): they only mean something on a quiet machine, so they run
-# after the parallel groups, alone. Heavy renders count too: the render
-# budget is 50 ms of wall time.
+# after the parallel groups, alone.
 $alone = @{ 'herdr_shell (unit)' = @(
     'tests::template::a_templated_panel_against_the_chain_it_replaces',
     'tests::template::what_automatic_templating_of_the_safe_helpers_would_buy',
@@ -113,11 +112,20 @@ $alone = @{ 'herdr_shell (unit)' = @(
     'engine::quickjs::standard::connect::tests::dns_resolution_consumes_the_same_deadline_as_connect',
     'engine::quickjs::standard::connect::tests::concurrent_dns_work_uses_a_small_fixed_worker_pool',
     'engine::quickjs::standard::connect::tests::queued_dns_work_observes_its_own_deadline',
+    'engine::quickjs::sandbox::tests::the_interrupt_handler_stops_an_infinite_loop',
+    'engine::quickjs::sandbox::tests::an_interrupt_cannot_be_swallowed_by_a_catch_block',
+    'engine::quickjs::sandbox::tests::detached_host_executions_receive_independent_budgets',
     'process::tests::windows_timeout_terminates_the_job',
     'process::tests::windows_cancellation_terminates_the_job',
-    'tests::render::registered_argument_conversion_has_recursive_depth_and_aggregate_budgets'
+    'tests::benchmark::describing_a_panel_stays_inside_the_frame_budget',
+    'tests::benchmark::materializing_a_snapshot_stays_inside_the_frame_budget',
+    'tests::benchmark::one_recorded_call_is_priced_stage_by_stage',
+    'tests::structure::one_row_against_the_panel_that_holds_it',
+    'tests::structure::the_fill_path_against_the_rebuild_it_would_replace'
 ); 'herdr-app (unit)' = @(
-    'mods::render_tests::shipped_initial_descriptions'
+    'hc::tests::calls_after_disconnect_fail_without_waiting_for_a_reply',
+    'mods::lifecycle_tests::final_close_stops_waiting_at_its_deadline',
+    'mods::lifecycle_tests::close_interrupts_a_synchronous_loop_at_the_shared_deadline'
 ) }
 
 # Every group: a name, a program, its arguments and folder.

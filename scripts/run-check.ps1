@@ -25,6 +25,8 @@ if (-not $env:HERDR_CHECK_CPUS) {
     if ($remaining) { throw 'HERDR_CHECK_CPUS exceeds the available logical processors.' }
     $process.ProcessorAffinity = [IntPtr]$mask
     $process.PriorityClass = 'BelowNormal'
+    # libtest sizes its thread pool from the machine's processor count, not the affinity mask.
+    if (-not $env:RUST_TEST_THREADS) { $env:RUST_TEST_THREADS = $env:HERDR_CHECK_CPUS }
     & $program @arguments
     exit $LASTEXITCODE
 } -Args $command,$arguments

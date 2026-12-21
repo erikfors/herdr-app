@@ -163,6 +163,7 @@ take precedence. The pre-push hook runs the same `just test` recipe.
 
 Set `$env:HERDR_CHECK_CPUS = '4'` before `just test` or a push to run the
 check and its children at below-normal priority on four logical processors.
+Rust tests then run four test threads unless `RUST_TEST_THREADS` is already set.
 Choose a positive count within the caller's processor allocation.
 Run `Remove-Item Env:HERDR_CHECK_CPUS` to restore the default.
 You can also run `./scripts/run-check.ps1` followed by a command and its arguments.
