@@ -1599,6 +1599,14 @@ including a small herdr-core skill you can install with the user's permission.
 - Other machines: `hc machine ls`; `hc run --on <machine> ...` starts a
   terminal there (`vps/t7`), `hc exec --on <machine> git status` runs one
   command there and prints exactly its output.
+- `HC_SESSION` names this window's core session, and `hc` in its terminals
+  reaches it. When Herdr runs from a launch profile (`launch-profile.ps1`),
+  only the profile starts that session: its desktop shortcut, or
+  `launch-profile.ps1 -ProfileRoot <profile> -Session <name> -Connect`, the
+  entry SSH clients such as a phone run. A plain `hc connect --session <name>`
+  joins the session while it runs. Don't start a stopped session from a shell
+  outside the profile. That core gets separate state and config, and the
+  launcher refuses to open Herdr on it until it is stopped.
 
 ## Keep in mind
 

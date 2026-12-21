@@ -43,6 +43,29 @@ Spaces on that machine run their terminals there, not on your computer.
 
 Each machine keeps its spaces, tabs and splits in its core. Connected screens share that structure and the live terminals, but keep their own focus and zoom.
 Remote work keeps running when your local window closes or your laptop sleeps, as long as the remote machine and core stay up.
+[SSH helpers after a connection timeout](docs/connection-helpers.md) covers what a timed-out connection leaves running on Windows, and a workaround for your own wrapper.
+
+## Use it from your phone
+
+The Herdr phone app reaches herdr-core on this computer over SSH.
+When `%LOCALAPPDATA%\HerdrConversations` holds your profile, the Start menu and desktop shortcuts open Herdr in the `erik-conversations` core session, with the profile's state, config and core.
+The same launcher has an SSH entry that starts or joins that session with the same profile.
+In cmd.exe, the default shell of Windows OpenSSH, it reads:
+
+```cmd
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%LOCALAPPDATA%\Programs\herdr-app\launch-profile.ps1" -ProfileRoot "%LOCALAPPDATA%\HerdrConversations" -Session erik-conversations -Connect
+```
+
+A client that lets you set the command it runs over SSH can use this entry. Then either side can start the session first.
+
+A plain client runs `hc connect --session erik-conversations` itself.
+While the profile's core runs, it joins the session and sees the same spaces, layout and terminals.
+It can't start the session with the profile. If it starts the session first, herdr-core keeps a separate session with the default state folder `%LOCALAPPDATA%\herdr-core\erik-conversations`, the default `%APPDATA%\herdr-core\config.toml` and the `hc` on PATH.
+The desktop launcher and the SSH entry then refuse to join that core and say why.
+Stop it with `hc server stop` while `HC_SESSION=erik-conversations`, then open Herdr again. Its folder stays where it is.
+With a plain client, open Herdr on this computer before you connect from the phone.
+
+`scripts\check-session-startup.ps1 -Core <herdr-core folder>` checks all of this with copies of that core in a scratch profile and disposable sessions: both startup orders, the profile's state, config and core, the refusal of a plain client's core, and an unrelated session.
 
 ## Make it yours
 
