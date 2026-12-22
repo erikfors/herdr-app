@@ -5,6 +5,9 @@ $trials = foreach ($dir in $Results) {
     Get-ChildItem "$dir\*\result.json" | ForEach-Object { Get-Content -Raw $_ | ConvertFrom-Json }
 }
 if (!$trials -or ($trials.mode | Select-Object -Unique) -ne 'Measure') { throw 'Expected a measurement directory' }
+if (@($trials | ForEach-Object { [string]$_.placement } | Select-Object -Unique).Count -ne 1) {
+    throw 'Mixed window placements'
+}
 foreach ($key in 'exeHash','coreHash','shippedMain') {
     if (@($trials.$key | Select-Object -Unique).Count -ne 1) { throw "Mixed $key" }
 }

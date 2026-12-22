@@ -1,5 +1,22 @@
 # Windows chat CPU, 2026-12-21
 
+**The five-round baseline below is withdrawn.** A check against the coordinator's job history found that two PowerShell connection diagnostics overlapped 10 of 30 release samples. The original process guard did not detect those scripts. The numbers below and [raw samples](samples.csv) document the original run. They are not an isolated five-round comparison.
+
+All times below are local, UTC-05:00.
+
+| Original release samples | Other work | Disposition |
+|---|---|---|
+| Round 1, 15:55:31 to 15:58:12 | `diagE`, 15:54:31 to 15:58:12 | Exclude all six samples. |
+| Round 2, 16:01:58 to 16:03:44 | `diagF`, 15:58:22 to 16:03:55 | Exclude all four current samples. |
+| Round 2, 16:12:34 to 16:13:22 | No identified overlap | Exclude the unmatched classic pair. |
+| Rounds 3 to 5, 16:13:31 to 16:21:53 | No identified overlap | Three complete rounds, not five. |
+
+The last three rounds had median window CPU of 6.14 ms/s for one idle chat, 4.61 for five idle chats and 26.16 during output. The classic and current active badges used 36.04 and 13.10 ms/s respectively. All 18 samples passed a 10% mean and 14% peak host CPU filter. A 10% peak filter leaves only one of the original 30 samples and no valid comparison.
+
+Before any accepted release samples, the trial changed the initial 10% host cap to 12% before sampling, 12% mean and 15% peak. That change followed the idle host check described below. The separate 16:22:10 to 16:25:59 profile did not overlap the diagnostics. It is not a second-monitor profile.
+
+## Original run, including the overlapping samples
+
 The window used 6.14 ms of CPU per wall second with one idle chat and 4.62 with five. The ranges overlap. This trial does not show that adding four idle chats raised window CPU. With one chat reporting `working` and printing ten lines a second, the window used 25.30 ms/s. This includes its working badge. The emitter and console hosts used another 16.95 ms/s.
 
 These are the medians and ranges of five release samples per case, in CPU ms/s. Each sample lasted 20.28 to 20.41 seconds. [Raw CPU deltas](samples.csv) are in milliseconds before division by wall time.

@@ -1,6 +1,8 @@
 #requires -Version 7.0
 param(
     [string]$App = "$PSScriptRoot\..\..\target\release\herdr-app.exe",
+    [switch]$SecondMonitor,
+    [string[]]$ExcludeProcess = @(),
     [ValidateSet('Smoke', 'Measure', 'Profile')][string]$Mode = 'Smoke',
     [ValidateRange(1, 100)][int]$FirstRound = 1,
     [ValidateSet('one', 'classic', 'current')][string]$StartAt = 'one',
@@ -24,7 +26,8 @@ if ($Mode -ne 'Measure') { $Rounds = 1 }
 $duration = if ($Mode -eq 'Smoke') { 3 } else { $Seconds }
 $load = [Diagnostics.PerformanceCounter]::new('Processor','% Processor Time','_Total')
 $queue = [Diagnostics.PerformanceCounter]::new('System','Processor Queue Length')
-$builds = 'cargo','rustc','rustdoc','link','cl','zig','just','msbuild','ninja','bun','vstest.console'
+$excluded = @('cargo','rustc','rustdoc','link','cl','zig','just','msbuild','ninja','bun','vstest.console') + $ExcludeProcess
+if ($SecondMonitor) { . "$PSScriptRoot\display.ps1" }
 
 function Invoke-Json($Exe, [string[]]$Arguments) {
     # A Windows GUI executable needs a pipeline for PowerShell to wait for its reply.
@@ -59,8 +62,14 @@ function Get-TrialTree {
 }
 
 function Assert-Quiet {
-    $busy = Get-Process -Name $builds -ErrorAction SilentlyContinue
+    $busy = Get-Process -Name $excluded -ErrorAction SilentlyContinue
     if ($busy) { throw "Discard sample. Competing processes: $($busy.ProcessName -join ', ')" }
+    # The trial itself uses PowerShell, so exclude the connection diagnostics by script name.
+    $filter = "(Name='pwsh.exe' OR Name='powershell.exe') AND " +
+        "(CommandLine LIKE '%diagnose-connection-helpers.ps1%' OR CommandLine LIKE '%connection-job.ps1%')"
+    if (Get-CimInstance Win32_Process -Filter $filter -Property ProcessId) {
+        throw 'Discard sample. Connection diagnostic running'
+    }
 }
 
 function Measure-Case($Name) {
@@ -81,6 +90,7 @@ function Measure-Case($Name) {
     $ambient = $load.NextValue()
     Assert-Quiet
     if ($ambient -gt 12 -or $queue.NextValue() -gt 0) { throw "Discard sample. Host busy before sample ($ambient%)" }
+    if ($SecondMonitor) { Assert-Placement }
     $before = @{}
     foreach ($p in $processes) { $before[$p.Id] = $p.TotalProcessorTime.Ticks }
     $start = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
@@ -89,6 +99,7 @@ function Measure-Case($Name) {
     $loads = while ($clock.Elapsed.TotalSeconds -lt $duration) {
         Start-Sleep -Milliseconds 1000
         Assert-Quiet
+        if ($SecondMonitor) { Assert-Placement }
         if ($queue.NextValue() -gt 1) { throw 'Discard sample. Processor queue busy' }
         $load.NextValue()
     }
@@ -157,6 +168,7 @@ function Invoke-Trial([string]$Side, [int]$Count) {
     $env:HERDR_CORE_DIRS = Split-Path $core
     $env:HERDR_APP_NO_SOUND = $env:POWERSHELL_TELEMETRY_OPTOUT = '1'
     Set-Content "$homeDir\shared.json" '{"frame.welcomed":true}'
+    if ($SecondMonitor) { $place | ConvertTo-Json | Set-Content "$homeDir\window.json" }
     @{core=$core} | ConvertTo-Json | Set-Content "$homeDir\settings.json"
     $config = New-Item -Type Directory "$env:XDG_CONFIG_HOME\herdr-core"
     Set-Content "$config\config.toml" 'shell = ["cmd.exe", "/d", "/q"]'
@@ -176,6 +188,11 @@ function Invoke-Trial([string]$Side, [int]$Count) {
         $window = [Diagnostics.Process]::Start($info)
         $stderr = $window.StandardError.ReadToEndAsync()
         Wait-For 'scratch socket' { Test-Path "$homeDir\herdr-app.sock" }
+        if ($SecondMonitor) {
+            Wait-For 'owned window' { $window.Refresh(); $window.MainWindowHandle -ne 0 }
+            $placement = Get-Placement
+            Write-Host "Verified $placement"
+        }
         $main = "$homeDir\$modPath"
         $source = [IO.File]::ReadAllText($main)
         $shipped = (Get-FileHash $main).Hash
@@ -238,6 +255,10 @@ function Invoke-Trial([string]$Side, [int]$Count) {
         $result = @{ mode=$Mode; session=$token; coreVersion=$server.version; app=$app; exeHash=(Get-FileHash $app).Hash
             coreHash=(Get-FileHash $core).Hash; shippedMain=$shipped; trialMain=(Get-FileHash $main).Hash
             side=$side; samples=$samples }
+        if ($SecondMonitor) {
+            Assert-Placement
+            $result.placement = $placement
+        }
     } finally {
         if ($window -and !$window.HasExited) {
             & $app do app.quit | Out-Null
@@ -273,12 +294,12 @@ $restore = Get-ChildItem Env: | Where-Object Name -Match $variables
 try {
     Get-ChildItem Env: | Where-Object Name -Match '^(HC_|HERDR_)' | ForEach-Object { Remove-Item "Env:$($_.Name)" }
     for ($round = $FirstRound; $round -lt $FirstRound + $Rounds; $round++) {
-        if ($Mode -ne 'Smoke') { Assert-Quiet }
         $order = if ($round % 2) { 'classic','current' } else { 'current','classic' }
         foreach ($trial in 'one',$order[0],$order[1]) {
             if ($StartAt -ne 'one' -and $trial -ne $StartAt) { continue }
             $StartAt = 'one'
             for ($attempt = 1; $attempt -le 3; $attempt++) {
+                if ($Mode -ne 'Smoke') { Assert-Quiet }
                 try {
                     if ($trial -eq 'one') { Invoke-Trial current 1 } else { Invoke-Trial $trial 5 }
                     break
@@ -286,7 +307,6 @@ try {
                     if ($attempt -eq 3 -or $_.Exception.Message -notlike 'Discard sample.*') { throw }
                     Write-Warning $_.Exception.Message
                     Start-Sleep -Seconds 10
-                    Assert-Quiet
                 }
             }
         }

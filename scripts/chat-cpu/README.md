@@ -20,11 +20,13 @@ pwsh -NoProfile -File scripts/chat-cpu/run.ps1 -App ./target/cpu-release.exe -Mo
 - One chat reports `idle`, then `working`. During the second sample it prints 230 numbered lines, one every 100 ms. The last second lets the window catch up. The chat returns to `idle` after verification.
 - Five idle chats switch to four `working` and one `blocked`. They print no replies. Run this pair twice, once with each badge implementation. Odd rounds run the old badges first. Even rounds run the current badges first.
 
+On a two-monitor system, pass `-SecondMonitor` to every command that launches a trial to open on the non-primary monitor. This option needs PowerShell 7.4 or later and a 96 DPI secondary display. It writes only the scratch home's `window.json`. It checks the trial window's owner, monitor, rectangle and DPI before and during measurement. If placement changes, discard the series and restart. The summary rejects mixed placements.
+
 Every window has its own temporary home, core session and base terminal. The chats are local PowerShell jobs with profiles disabled. They send OSC 7501 reports, then wait on named events. No agent account is involved. The script stops the scratch window and its core. Temporary homes remain under the printed paths in `%TEMP%`.
 
 The same executable runs both sides. The classic side replaces only `signal()` in the scratch Conversations mod with the version before #88. Both sides add a command to read `terminalRows` outside the samples. The command reports which mod ran. The script checks every nonblank line, every tab's reported state and the selected chat. It saves `status`, tab data and `shot` frames beside each result.
 
-`Measure` and `Profile` require a quiet host with no known build process and an empty processor queue before each sample. They reject a change to the trial process tree, a build, more than one queued thread, average host CPU above 12 percent or a peak above 15 percent. The guard checks once a second. It cannot detect every short job. Discard a run if you know it overlapped other work. No timing checks run in CI.
+`Measure` and `Profile` require a quiet host with an empty processor queue and at most 12 percent CPU before each sample. The guard checks for known build processes and the PowerShell connection diagnostics before each window and during sampling. Pass `-ExcludeProcess <name>` to block another known job by process name. The trial also rejects a change to its process tree, more than one queued thread, average host CPU above 12 percent or a peak above 15 percent. The guard checks roughly once a second. It cannot detect every short job. Discard a run if you know it overlapped other work. No timing checks run in CI.
 
 After a load spike the script discards the whole pair and retries in a fresh session, at most twice. Rejected attempts have no `result.json`. The summary refuses incomplete rounds.
 
