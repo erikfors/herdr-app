@@ -17,7 +17,9 @@ Agents selects or launches a direct tab. A saved chat does not confirm a
 running agent. Start fresh and New chat open separate tabs, not resumed sessions.
 New chat opens a small setup window beside the chat list (title, model,
 reasoning). Advanced settings opens beside it for agent/project, Autopilot and
-supported next-launch MCP intent. Right-click a chat for Rename, Edit chat,
+supported next-launch MCP intent. Apply returns focus to the title field,
+even when saving project defaults. Press Enter or click Start chat to submit.
+Right-click a chat for Rename, Edit chat,
 New tab, Mark unread, MCP servers (read-only On/Off), Stop, Force stop and
 Close; the last three confirm once and cover the chat's subagents. Mod commands
 `erik-conversations.new-chat`, `.advanced`, `.chat-menu`, `.close-chat`,
@@ -54,6 +56,28 @@ signal or restart the person's app or core. A window closing does not kill
 its terminals.
 
 ## Show something when asked
+
+To put a generated file in the right-side Documents panel beside this chat,
+use Conversations or Workspaces and the current terminal's address. In PowerShell:
+
+```powershell
+herdr-app do document.open --terminal $env:HC_TERMINAL_ID --path "report.pdf"
+herdr-app do document.open --terminal $env:HC_TERMINAL_ID --path "prototype.html" --interactive true
+herdr-app status
+```
+
+Use `--interactive true` only when asked to run a trusted HTML page.
+Bundle CSS, scripts and images into one UTF-8 file. Files still shows HTML
+source by default. PDF, SVG and PNG previews do not need the flag.
+Use a relative or absolute path inside the focused terminal's current
+Windows folder (16 MiB maximum). No URLs, WSL or remote files. If the target
+is not focused, don't switch chats to force the request through.
+
+Opening starts WebView2. Wait for `status.document` to match the terminal
+and path with `ready` and `visible` both true. Report `error` or a missing
+preview instead of claiming success. Repeat the command to reload.
+`layout.hide` and `layout.show` with `--id documents` hide and restore
+the current preview. Close or switch chats to discard it.
 
 New spaces and tabs are shown immediately unless the person moves elsewhere
 while the launch starts (use the returned IDs rather than assuming focus): only
@@ -272,6 +296,12 @@ check and false in a live window; `exec`, `hc` and `writeTextFile` still run
 and warn during checks. Never call a mod done without a passing check.
 Then confirm it is shown correctly in the running window with `shot`; don't claim a visual
 check you haven't made.
+
+`check` can generate `gpui-kit.d.ts` and `jsconfig.json` beside the source.
+Add `--print-log` to see `console.log` and `console.info` on stdout.
+In the source checkout, run `bun scripts/check-mod.js <mod folder>` after
+`just build` to check a copy in a fresh home. Add `--result` to require one
+`HERDR_RESULT=` log line.
 
 `herdr-app shot [file.png]` saves the window's current frame and prints its
 absolute path (default: `herdr-shot.png` in your current folder). It is the

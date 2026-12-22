@@ -47,9 +47,9 @@ Usage:
   herdr-app commands               every command, its arguments, what it does
   herdr-app status                 what the window shows, and any errors
   herdr-app shot [file.png]        save the current window frame (default: herdr-shot.png)
-  herdr-app check <mod folder>     load a mod once and report what's wrong
+  herdr-app check <mod folder> [--print-log]  load a mod once, optionally print script logs
   herdr-app --skill                Agent Skill: driving the window, and where hc fits
-  herdr-app --version
+  herdr-app --version              this executable's version and the source revision it was built from
 
 The terminals run in herdr-core (`hc`), which keeps them alive when the
 window closes. `hc --help`: start, read, wait on and talk to terminals and
@@ -78,9 +78,27 @@ fn attach_console() {
 }
 
 fn link_check_path(args: &[String]) -> Option<&std::path::Path> {
-    let mut paths = args.iter().filter(|arg| !matches!(arg.as_str(), "--print-spec" | "--watch" | "--dev"));
+    let mut paths = args.iter().filter(|arg| !matches!(arg.as_str(), "--print-spec" | "--print-log" | "--watch" | "--dev"));
     let path = paths.next()?;
     (!path.starts_with('-') && paths.next().is_none()).then(|| std::path::Path::new(path))
+}
+
+/// The package version and the source `just install` recorded next to this
+/// executable. A window opened before an install still runs its older build.
+fn version() -> String {
+    #[derive(serde::Deserialize)]
+    struct Build { revision: String, branch: Option<String>, dirty: bool }
+    let version = env!("CARGO_PKG_VERSION");
+    let record = std::env::current_exe().map(|exe| exe.with_file_name("herdr-app.build.json"));
+    let Some(build) = record.ok().and_then(|path| serde_json::from_slice::<Build>(&std::fs::read(path).ok()?).ok()) else {
+        return format!("{version} (revision unknown: no readable build record next to this executable)");
+    };
+    let notes: Vec<&str> = build.branch.as_deref().into_iter().chain(build.dirty.then_some("uncommitted changes")).collect();
+    if notes.is_empty() {
+        format!("{version} {}", build.revision)
+    } else {
+        format!("{version} {} ({})", build.revision, notes.join(", "))
+    }
 }
 
 fn prepare_wsl_check() -> Result<(), String> {
@@ -135,7 +153,7 @@ fn main() {
         None => {}
         Some("-h" | "--help" | "help") => return print!("{HELP}"),
         Some("--skill") => return print!("{}", include_str!("SKILL.md")),
-        Some("-V" | "--version" | "version") => return println!("herdr-app {}", env!("CARGO_PKG_VERSION")),
+        Some("-V" | "--version" | "version") => return println!("herdr-app {}", version()),
         Some(other) => {
             eprint!("herdr-app: unknown argument {other:?}\n\n{HELP}");
             std::process::exit(2);

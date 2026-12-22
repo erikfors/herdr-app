@@ -776,24 +776,56 @@ mod tests {
     }
 
     fn check_replaced_directory(rename: bool) {
+        use std::sync::mpsc::{self, RecvTimeoutError};
+
+        // The future's deadline cannot interrupt git, watch registration, or a blocked poll.
+        let (progress, steps) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            replace_directory(rename, |step| progress.send(step).unwrap());
+        });
+        let mut step = "start the watcher test";
+        loop {
+            match steps.recv_timeout(std::time::Duration::from_secs(10)) {
+                Ok(next) => step = next,
+                Err(RecvTimeoutError::Timeout) => panic!("timed out waiting to {step}"),
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        worker.join().unwrap_or_else(|_| panic!("failed to {step}"));
+    }
+
+    fn replace_directory(rename: bool, step: impl Fn(&'static str)) {
+        step("initialize the test repository with git");
         let root = test_repo(if rename { "renamed" } else { "replaced" });
+        step("create sub/deep");
         std::fs::create_dir_all(root.join("sub/deep")).unwrap();
+        step("install the folder watch");
         install_watch(&root);
         // The old paths survive in the selected set, but now name new inodes.
         if rename {
+            step("rename sub to moved");
             std::fs::rename(root.join("sub"), root.join("moved")).unwrap();
         } else {
+            step("remove sub");
             std::fs::remove_dir_all(root.join("sub")).unwrap();
         }
+        step("recreate sub/deep");
         std::fs::create_dir_all(root.join("sub/deep")).unwrap();
+        step("receive the replacement event for sub");
         wait_for_change(&root, &root.join("sub"));
+        step("write sub/deep/after");
         std::fs::write(root.join("sub/deep/after"), "yes").unwrap();
+        step("receive the write event for sub/deep/after");
         wait_for_change(&root, &root.join("sub/deep/after"));
         if rename {
+            step("write moved/deep/after");
             std::fs::write(root.join("moved/deep/after"), "yes").unwrap();
+            step("receive the write event for moved/deep/after");
             wait_for_change(&root, &root.join("moved/deep/after"));
         }
+        step("remove the folder watch");
         folders().remove(&root);
+        step("remove the test repository");
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -36,7 +36,7 @@ and terminals, open dialogs, popups and floating blocks, show a live
 terminal inside a block, run any app command, run programs (`exec`) and
 fetch URLs, keep state per mod or shared between mods, animate natively.
 
-You can't: use HTML, CSS, a web view, Node APIs or `setTimeout`; draw
+You can't: build a mod with HTML, CSS, a web view, Node APIs or `setTimeout`; draw
 outside your block except through overlays; change how a terminal itself
 draws text; read or change other mods' code at run time.
 
@@ -60,6 +60,11 @@ commands. They're rewritten on every start to match this version.
   stands in. Fix or restore the file and it shows at once.
 - `herdr-app check <mod folder>` loads a mod once and checks its initial
   description and eager native elements, including virtual lists and motion.
+  It can write `gpui-kit.d.ts` and `jsconfig.json` in the mod folder.
+  Add `--print-log` to see `console.log` and `console.info` on stdout.
+  In the source checkout, `bun scripts/check-mod.js <mod folder>` checks a
+  disposable copy with a fresh app home. Add `--result` to require one
+  `console.log("HERDR_RESULT=" + value)` line.
   It does not lay out the mod or run deferred rows, nested renders, or later
   async states. Never call a mod done without a passing check; also try it
   in the app.
@@ -225,9 +230,11 @@ model and reasoning that agent last started with anywhere (this beats a
 per-project remembered pick), else the first available model (reasoning Medium when offered). Start always passes that
 model explicitly, so administrator-managed model overrides don't replace it. A source-only UI projection renders
 supplied model/reasoning choices and connection counts/names, with names also
-available on keyboard focus. Its separate Advanced dialog edits the draft;
-Apply is temporary, Cancel discards edits, and an explicit project-default save
-uses the binding's selected fields. Model fields are opt-in for that save.
+available on keyboard focus. The separate Advanced dialog edits the draft.
+Apply returns focus to the optional title field. Press Enter or click Start chat
+to submit. Cancel discards edits. Apply affects only this chat unless you select
+Save as project defaults. That saves the binding's selected fields. Model fields
+are opt-in for that save.
 `chat-profile-view.js` projects canonical v1 descriptions without retaining runtime
 paths/argv. Its caller keeps the original description and service identity outside
 the view DTO. Connection entries/counts now follow the canonical #34 contract:
@@ -337,7 +344,12 @@ wash on the chat (working). Idle and chats with
 no report (plain terminals) have no marker.
 The session strip sits below the native terminal; the CLI owns its prompt.
 Offline and Connecting override last reports, which are not heartbeats.
-Documents toggles a resizable, read-only Files panel beside the active tab.
+Documents toggles a resizable Files panel to the right of the active tab.
+Selecting HTML shows source. Use **Run HTML** only for a trusted, standalone
+page. **View PDF**, **View SVG** and **View PNG** show the document instead
+of its bytes. **Files** ends the preview and returns to the file list or
+source. **Reload** reads the file again. **Close** ends the preview and
+hides Documents. Switching chats ends the preview.
 Files with `rememberPreview: true` remembers only the relative filename
 per machine, space and folder. The back arrow clears that choice.
 `sheet-side` groups spaces by machine and shows agents and their helpers.
@@ -1010,6 +1022,14 @@ The main ones:
   Terminals display Kitty graphics, including Unicode placeholder images used by
   programs such as yazi; partial images and scrolling follow the placeholder cells.
 - Agents: `agent.next`, `agent.prev`, `agent.select {index}`, `agent.focus {terminal}`.
+- Documents: `document.open {path, terminal, interactive?}`. When asked to put a
+  file beside this chat, use the focused local Windows terminal's address.
+  In PowerShell, run `herdr-app do document.open --terminal $env:HC_TERMINAL_ID --path report.pdf`.
+  For trusted HTML with inline scripts and styles, add `--interactive true`.
+  PDF, SVG and PNG need no flag. The file must be inside the terminal's
+  current folder and at most 16 MiB. No remote files, URLs or sibling assets.
+  Check `herdr-app status` for the matching `document.path`, `ready` and
+  `visible` before reporting success. A request alone does not prove display.
 - Layout: `layout.switch {name?}`, `layout.toggle {id}`, `layout.show {id}`, `layout.hide {id}`,
   `layout.resize {id, px | weight}`, `layout.select {stack, child}`, `layout.set {layout}`
   (personal tree edits; on shipped layouts only click/look fields change),
@@ -1057,6 +1077,7 @@ herdr-app do pane.split:right
 herdr-app ls          # spaces, their tabs and terminals (sub-agents under their parent)
 herdr-app status      # what's on screen: layout, focus, overlays, zoom, errors from files and mods
 herdr-app commands    # every command and its arguments
+herdr-app --version   # this executable's source revision; a window opened earlier may still run an older build
 ```
 
 `herdr-app do` prints what the command made (`{ "space", "tab",
@@ -1585,6 +1606,14 @@ including a small herdr-core skill you can install with the user's permission.
 - Other machines: `hc machine ls`; `hc run --on <machine> ...` starts a
   terminal there (`vps/t7`), `hc exec --on <machine> git status` runs one
   command there and prints exactly its output.
+- `HC_SESSION` names this window's core session, and `hc` in its terminals
+  reaches it. When Herdr runs from a launch profile (`launch-profile.ps1`),
+  only the profile starts that session: its desktop shortcut, or
+  `launch-profile.ps1 -ProfileRoot <profile> -Session <name> -Connect`, the
+  entry SSH clients such as a phone run. A plain `hc connect --session <name>`
+  joins the session while it runs. Don't start a stopped session from a shell
+  outside the profile. That core gets separate state and config, and the
+  launcher refuses to open Herdr on it until it is stopped.
 
 ## Keep in mind
 

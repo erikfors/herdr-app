@@ -997,7 +997,7 @@ pub(super) fn log_object<'js>(ctx: &Ctx<'js>) -> JsResult<Object<'js>> {
 }
 
 /// Script output is separable from host output in a log filter.
-const SCRIPT_TARGET: &str = "gpui_shell::script";
+pub(crate) const SCRIPT_TARGET: &str = "gpui_shell::script";
 
 /// Extra arguments are appended space-separated after the message, the way
 /// `console.log` behaves — JS authors write `console.info("loaded", count)` without

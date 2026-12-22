@@ -55,21 +55,32 @@ remote Linux machines are still supported as places to run herdr-core.
 `just build`, `just test`, `just check` (the tests). There is no hosted CI:
 `just test` (`scripts/ci.ps1`) is the check. It builds once, then runs every
 group in parallel (app and shell unit tests, each integration test, the Bun
-script tests, the docs check, the installer tests), then the few tests that
-measure real time on their own, and prints a summary with the commit it
-tested; logs stay in `target/ci/`. A warm run takes under a minute, a first
-build in a new worktree about five more.
+script tests, the docs check, the installer and preflight tests), then the
+few tests that measure real time on their own, and prints a summary with the
+commit it tested; logs stay in `target/ci/`. A warm run takes under a minute,
+a first build in a new worktree about five more.
 It needs `just`, cargo (Rust 1.95), Bun 1.4.4, PowerShell 7 and Git for
-Windows; it adds Git's `sh` to PATH itself and fails if a tool is missing
+Windows, plus the WebView2 runtime for the hidden Documents checks.
+It adds Git's `sh` to PATH itself and fails if a tool is missing
 rather than skipping tests. A test that measures real time goes in `$alone`
 in `scripts/ci.ps1`. `tests/shot_pixels.rs` opens a real window, so it never
-runs there.
+runs there. For the opt-in Documents window trial, see
+`.github/skills/verify-documents/SKILL.md`.
 `just hooks` makes every `git push` from the clone run `just test` first; it
 refuses uncommitted changes or pushing a commit that isn't checked out.
+`just preflight <branch>` runs `just test` on the branch merged into the live
+`master`, in a disposable worktree outside the clone, and rejects the result if
+either ref moves meanwhile; it never approves, merges or pushes.
 A failure is a bug to fix or track, never a baseline.
 `just install` builds and installs the desktop app into
 `%LOCALAPPDATA%\Programs\herdr-app` and the Start menu; quit and reopen
-Herdr to use the new build.
+Herdr to use the new build. It first compares the installed build with the new
+one and asks before replacing a build it may drop changes from or cannot
+verify. Only `y` or `yes`, in any letter case, installs; any other answer, or
+none, cancels and changes nothing. `herdr-app --version` prints the source
+revision the installed executable was built from; a window opened before the
+install still runs its older build, which `just install` compares against and
+names.
 
 Never run a bare `target/*/herdr-app` (no arguments) without
 `HERDR_APP_HOME` pointing at a scratch home: it opens a second window on

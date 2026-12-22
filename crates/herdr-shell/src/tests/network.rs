@@ -237,8 +237,12 @@ export default class Probe extends View {
   init(_props, cx) {
     this.state = "pending";
     cx.spawn(async (cx) => {
-      this.socket = await WebSocket.connect("__URL__");
-      this.state = "connected";
+      try {
+        this.socket = await WebSocket.connect("__URL__");
+        this.state = "connected";
+      } catch (error) {
+        this.state = `rejected:${error.message}`;
+      }
       cx.notify();
     });
   }
@@ -845,10 +849,12 @@ fn websocket_answers_ping_while_javascript_has_no_pending_read(cx: &mut TestAppC
     let server = thread::spawn(move || {
         let (stream, _) = listener.accept().expect("WebSocket connection");
         stream
-            .set_read_timeout(Some(Duration::from_millis(500)))
+            .set_read_timeout(Some(Duration::from_secs(5)))
             .expect("server read timeout");
         let mut socket = tungstenite::accept(stream).expect("WebSocket handshake");
-        let _ = connected.send(());
+        connected_receiver
+            .recv_timeout(Duration::from_secs(5))
+            .expect("client connected");
         socket
             .send(Message::Ping(vec![9].into()))
             .expect("server ping");
@@ -859,12 +865,10 @@ fn websocket_answers_ping_while_javascript_has_no_pending_read(cx: &mut TestAppC
     });
 
     let source = WEBSOCKET_IDLE_PROBE.replace("__URL__", &format!("ws://{address}/idle"));
-    let (_runtime, _view, context) = probe(cx, &source);
-    context.run_until_parked();
-    connected_receiver
-        .recv_timeout(Duration::from_millis(500))
-        .expect("client connected");
-
+    let (_runtime, view, mut context) = probe(cx, &source);
+    let rendered = wait_for_websocket_result(&mut context, &view);
+    assert!(rendered.contains("text \"connected\""), "{rendered}");
+    connected.send(()).expect("send ping to idle client");
     server.join().expect("WebSocket server");
 }
 
@@ -877,7 +881,9 @@ fn websocket_connect_rejects_when_the_server_stalls_the_handshake(cx: &mut TestA
     let server = thread::spawn(move || {
         let (_stream, _) = listener.accept().expect("WebSocket connection");
         accepted.send(()).expect("accepted signal");
-        let _ = release_receiver.recv_timeout(Duration::from_secs(1));
+        release_receiver
+            .recv_timeout(Duration::from_secs(10))
+            .expect("release stalled handshake");
     });
 
     let source = WEBSOCKET_HANDSHAKE_PROBE.replace("__URL__", &format!("ws://{address}/stalled"));
@@ -886,11 +892,7 @@ fn websocket_connect_rejects_when_the_server_stalls_the_handshake(cx: &mut TestA
     accepted_receiver
         .recv_timeout(Duration::from_millis(500))
         .expect("client connected to the stalled server");
-    thread::sleep(Duration::from_millis(200));
-    context.executor().advance_clock(Duration::from_millis(200));
-    context.run_until_parked();
-    draw(&mut context, &view);
-    let rendered = snapshot(&mut context, &view);
+    let rendered = wait_for_websocket_result(&mut context, &view);
 
     let _ = release.send(());
     server.join().expect("WebSocket server");
@@ -947,19 +949,7 @@ fn websocket_write_rejects_when_the_peer_stops_reading(cx: &mut TestAppContext) 
     accepted_receiver
         .recv_timeout(Duration::from_millis(500))
         .expect("WebSocket handshake completed");
-    // Real time has to pass for the stalled write to time out; on a busy
-    // machine it can take longer than the timeout itself.
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let rendered = loop {
-        thread::sleep(Duration::from_millis(50));
-        context.executor().advance_clock(Duration::from_millis(50));
-        context.run_until_parked();
-        draw(&mut context, &view);
-        let rendered = snapshot(&mut context, &view);
-        if !rendered.contains("pending") || Instant::now() >= deadline {
-            break rendered;
-        }
-    };
+    let rendered = wait_for_websocket_result(&mut context, &view);
 
     let _ = release.send(());
     server.join().expect("WebSocket server");
@@ -979,7 +969,9 @@ fn websocket_large_writes_reject_when_the_command_queue_is_full(cx: &mut TestApp
         let (stream, _) = listener.accept().expect("WebSocket connection");
         let _socket = tungstenite::accept(stream).expect("WebSocket handshake");
         accepted.send(()).expect("accepted signal");
-        let _ = release_receiver.recv_timeout(Duration::from_secs(2));
+        release_receiver
+            .recv_timeout(Duration::from_secs(10))
+            .expect("release stalled reader");
     });
 
     let source = WEBSOCKET_QUEUE_LIMIT_PROBE.replace("__URL__", &format!("ws://{address}/queue"));
@@ -988,13 +980,7 @@ fn websocket_large_writes_reject_when_the_command_queue_is_full(cx: &mut TestApp
     accepted_receiver
         .recv_timeout(Duration::from_millis(500))
         .expect("WebSocket handshake completed");
-    for _ in 0..20 {
-        thread::sleep(Duration::from_millis(25));
-        context.executor().advance_clock(Duration::from_millis(25));
-        context.run_until_parked();
-    }
-    draw(&mut context, &view);
-    let rendered = snapshot(&mut context, &view);
+    let rendered = wait_for_websocket_result(&mut context, &view);
 
     let _ = release.send(());
     server.join().expect("WebSocket server");
@@ -1212,6 +1198,20 @@ fn draw(context: &mut VisualTestContext, view: &Entity<ScriptView>) {
         gpui::size(gpui::px(400.), gpui::px(300.)),
         move |_, _| view.into_any_element(),
     );
+}
+
+fn wait_for_websocket_result(context: &mut VisualTestContext, view: &Entity<ScriptView>) -> String {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        context.executor().advance_clock(Duration::from_millis(10));
+        context.run_until_parked();
+        draw(context, view);
+        let rendered = snapshot(context, view);
+        if !rendered.contains("pending") || Instant::now() >= deadline {
+            return rendered;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
 }
 
 fn wait_for_socket_snapshot(

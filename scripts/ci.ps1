@@ -29,15 +29,19 @@ function Fail($message) {
 
 # Prerequisites. Tests that need `sh` skip without it, so a missing `sh` is
 # an error here rather than a quietly smaller run.
+. "$PSScriptRoot\windows-env.ps1"
 if (-not (Get-Command sh -ErrorAction SilentlyContinue)) {
-    $gitSh = Join-Path $env:ProgramFiles 'Git\usr\bin'
+    $gitSh = Join-Path $env:ProgramFiles 'Git\bin'
     if (Test-Path (Join-Path $gitSh 'sh.exe')) { $env:PATH = "$env:PATH;$gitSh" }
 }
-foreach ($tool in 'cargo', 'bun', 'git', 'sh', 'pwsh') {
+foreach ($tool in 'bun', 'git', 'sh', 'pwsh', 'just') {
     if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { Fail "$tool is not on PATH" }
 }
 $bunVersion = (& bun --version).Trim()
 if ($bunVersion -ne '1.4.4') { Write-Host "ci: Bun $bunVersion, the tests expect 1.4.4" -ForegroundColor Yellow }
+
+& bun scripts/check-fixture-parent.js
+if ($LASTEXITCODE) { exit 1 }
 
 $commit = (& git rev-parse --short HEAD).Trim()
 $dirty = [bool](& git status --porcelain)
@@ -78,11 +82,16 @@ if ($LASTEXITCODE -ne 0) {
     Fail "build failed, see $build"
 }
 $buildSeconds = ((Get-Date) - $buildStart).TotalSeconds
+$app = $null
 foreach ($line in $json) {
     if (-not $line.StartsWith('{')) { continue }
     $message = $line | ConvertFrom-Json
-    if ($message.reason -ne 'compiler-artifact' -or -not $message.executable -or -not $message.profile.test) { continue }
+    if ($message.reason -ne 'compiler-artifact' -or -not $message.executable) { continue }
     $name = $message.target.name
+    if (-not $message.profile.test) {
+        if ($name -eq 'herdr-app' -and $message.target.kind -contains 'bin') { $app = $message.executable }
+        continue
+    }
     if ($name -eq 'shot_pixels') { continue }
     $tests += [pscustomobject]@{
         Name = if ($message.target.kind -contains 'test') { "tests/$name" } else { "$name (unit)" }
@@ -90,7 +99,7 @@ foreach ($line in $json) {
         Dir = Split-Path $message.manifest_path -Parent
     }
 }
-if (-not (Test-Path 'target\debug\herdr-app.exe')) { Fail 'the build did not produce target\debug\herdr-app.exe' }
+if (-not $app -or -not (Test-Path -LiteralPath $app -PathType Leaf)) { Fail 'the build did not produce herdr-app.exe' }
 if ($tests.Count -lt 6) { Fail "expected at least 6 test binaries, the build listed $($tests.Count)" }
 
 # Tests that measure real time (two timings compared, or a deadline in
@@ -102,11 +111,26 @@ $alone = @{ 'herdr_shell (unit)' = @(
     'engine::quickjs::standard::connect::tests::dns_resolution_is_bounded_by_the_shared_deadline',
     'engine::quickjs::standard::connect::tests::dns_resolution_consumes_the_same_deadline_as_connect',
     'engine::quickjs::standard::connect::tests::concurrent_dns_work_uses_a_small_fixed_worker_pool',
-    'engine::quickjs::standard::connect::tests::queued_dns_work_observes_its_own_deadline'
+    'engine::quickjs::standard::connect::tests::queued_dns_work_observes_its_own_deadline',
+    'engine::quickjs::sandbox::tests::the_interrupt_handler_stops_an_infinite_loop',
+    'engine::quickjs::sandbox::tests::an_interrupt_cannot_be_swallowed_by_a_catch_block',
+    'engine::quickjs::sandbox::tests::detached_host_executions_receive_independent_budgets',
+    'process::tests::windows_timeout_terminates_the_job',
+    'process::tests::windows_cancellation_terminates_the_job',
+    'tests::benchmark::describing_a_panel_stays_inside_the_frame_budget',
+    'tests::benchmark::materializing_a_snapshot_stays_inside_the_frame_budget',
+    'tests::benchmark::one_recorded_call_is_priced_stage_by_stage',
+    'tests::structure::one_row_against_the_panel_that_holds_it',
+    'tests::structure::the_fill_path_against_the_rebuild_it_would_replace'
+); 'herdr-app (unit)' = @(
+    'hc::tests::calls_after_disconnect_fail_without_waiting_for_a_reply',
+    'mods::lifecycle_tests::final_close_stops_waiting_at_its_deadline',
+    'mods::lifecycle_tests::close_interrupts_a_synchronous_loop_at_the_shared_deadline'
 ) }
 
 # Every group: a name, a program, its arguments and folder.
 $powershell = (Get-Command powershell.exe).Source
+$env:HERDR_CI_APP = $app
 $groups = @(
     foreach ($test in $tests) {
         $skips = @($alone[$test.Name] | Where-Object { $_ } | ForEach-Object { '--skip', $_ })
@@ -115,11 +139,20 @@ $groups = @(
     # Bun's 5 s per-test default is too tight with every group running at once.
     @{ Name = 'scripts'; File = (Get-Command bun).Source; Args = @('run', 'test:scripts', '--timeout', '30000'); Dir = $repo }
     @{ Name = 'docs'; File = $powershell; Dir = $repo; Args = @('-NoProfile', '-Command',
-        'bun test scripts/docs.test.ts; if ($LASTEXITCODE) { exit $LASTEXITCODE }; bun scripts/docs.ts check; exit $LASTEXITCODE') }
+        'bun test scripts/docs.test.ts; if ($LASTEXITCODE) { exit $LASTEXITCODE }; bun scripts/docs.ts check $env:HERDR_CI_APP; exit $LASTEXITCODE') }
     @{ Name = 'installer'; File = $powershell; Dir = $repo; Args = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
         '& ./scripts/test-install-windows.ps1; & ./scripts/test-uninstall-windows.ps1') }
+    @{ Name = 'preflight'; File = $powershell; Dir = $repo; Args = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'scripts/test-preflight.ps1') }
 )
 $afterwards = @(
+    $appTests = @($tests | Where-Object Name -eq 'herdr-app (unit)')
+    if ($appTests.Count -ne 1) { Fail 'expected one herdr-app test binary for WebView2' }
+    $documents = @(
+        'window::document_view::tests::hidden_document_renders_sandboxed_html_svg_and_pdf',
+        'window::tests::document_open_replies_to_the_cli_in_a_hidden_window'
+    )
+    @{ Name = 'WebView2 Documents'; File = $appTests[0].Exe; Dir = $repo
+       Args = $documents + @('--ignored', '--exact', '--test-threads=1'); Expected = $documents.Count }
     foreach ($test in $tests) {
         if ($alone[$test.Name]) {
             @{ Name = "$($test.Name -replace ' \(unit\)', '') timing"; File = $test.Exe; Dir = $test.Dir
@@ -180,7 +213,7 @@ foreach ($run in $running) {
     $run.Seconds = ($run.Process.ExitTime - $run.Start).TotalSeconds
     Add-Content $run.Log (Get-Content "$($run.Log).err" -Raw -ErrorAction SilentlyContinue)
     Remove-Item "$($run.Log).err" -ErrorAction SilentlyContinue
-    $text = Get-Content $run.Log -Raw
+    $text = [string](Get-Content $run.Log -Raw)
     $counts = ''
     $sum = 0, 0, 0
     $rust = [regex]::Matches($text, 'test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored')

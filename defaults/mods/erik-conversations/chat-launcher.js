@@ -419,6 +419,7 @@ export class ChatLauncher {
         });
         if (opening === this.advancedOpening) this.finishSettings = null;
         if (!draft || this.closed || this.state !== "editing") return;
+        this.title.focus();
         this.captured = draft.captured;
         this.context = this.captured.context;
         this.source = this.captured.source;
