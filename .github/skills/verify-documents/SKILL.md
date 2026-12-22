@@ -13,7 +13,11 @@ description: "Check the Windows Documents panel, WebView2 rendering, and documen
    Use the debug binary built by `just test`. The script opens a muted window
    with a disposable app home and core session. Leave the trial window focused.
    Never send input to the desktop or substitute a running session.
+   Add `-SecondMonitor` to open the window on the non-primary display. It
+   writes only the scratch home's `window.json` and checks the window's
+   monitor, bounds and DPI at the start and the end.
 3. Report the two results separately. The hidden checks cover HTML interaction,
    SVG and PDF pixels, and command replies. The visible trial checks the native
-   panel, keyboard focus, and chat selection. A successful command alone does
+   panel, keyboard focus, and switching to another chat and back, which must
+   leave the preview closed. A successful command alone does
    not prove a document appeared.

@@ -1,4 +1,4 @@
-param([string]$Binary = "$PSScriptRoot\..\target\debug\herdr-app.exe")
+param([string]$Binary = "$PSScriptRoot\..\target\debug\herdr-app.exe", [switch]$SecondMonitor)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
@@ -8,6 +8,7 @@ $session = 'doc' + [guid]::NewGuid().ToString('N').Substring(0, 16)
 $trial = Join-Path ([IO.Path]::GetTempPath()) $session
 $work = Join-Path $trial 'Work'
 $appHome = Join-Path $trial 'app'
+if ($SecondMonitor) { . "$PSScriptRoot\chat-cpu\display.ps1" }
 
 Add-Type @'
 using System;
@@ -80,7 +81,7 @@ function Wait-For($description, [scriptblock]$probe) {
     throw "Timed out waiting for $description"
 }
 
-function Wait-Document($name, [switch]$Hidden, [switch]$Overlay, [int]$LeftOf, $Replacing) {
+function Wait-Document($name, [switch]$Hidden, [switch]$Overlay, [int]$LeftOf, $Replacing, $Tab) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
         Start-Sleep -Milliseconds 150
@@ -92,7 +93,7 @@ function Wait-Document($name, [switch]$Hidden, [switch]$Overlay, [int]$LeftOf, $
         $children = $window.Children
         $visible = @($children.Keys | Where-Object { $_ -notin $baseline.Children.Keys })
         if (!$name) {
-            if ($state.tab -eq $other.tab -and !$doc -and !$visible.Count) { return }
+            if ($state.tab -eq $Tab -and !$doc -and !$visible.Count) { return }
             continue
         }
         if ($state.tab -ne $chat.tab -or $doc.tab -ne $chat.tab -or $doc.terminal -ne $chat.terminal -or
@@ -195,6 +196,7 @@ try {
     Set-Content -LiteralPath "$appHome\shared.json" -Value '{"frame.welcomed":true,"layout":"erik-conversations"}'
     @{ core = $core; sounds = @{ enabled = $false }; notifications = 'in_app' } |
         ConvertTo-Json | Set-Content -LiteralPath "$appHome\settings.json"
+    if ($SecondMonitor) { $place | ConvertTo-Json | Set-Content -LiteralPath "$appHome\window.json" }
     Set-Content -LiteralPath "$trial\terminal.ps1" -Value $terminal.ToString()
     Set-Content -LiteralPath "$work\prototype.html" -Value @'
 <!doctype html><meta charset="utf-8"><style>body{background:#20b299}</style>
@@ -228,6 +230,11 @@ try {
             $null = & $app status | Out-String
             if (!$LASTEXITCODE) { $proc.MainWindowHandle }
         }
+    }
+    if ($SecondMonitor) {
+        $window = $proc
+        $placement = Get-Placement
+        Write-Host "Verified $placement"
     }
     $argv = @("$PSHOME\pwsh.exe", '-NoProfile', '-NonInteractive', '-File', "$trial\terminal.ps1", $app, "$($proc.Id)") | ConvertTo-Json -Compress
     $chat = Invoke-App do space.new --name Fiction --tab 'Preview trial' --folder $work --argv $argv
@@ -272,7 +279,14 @@ try {
     $null = Wait-Document report.pdf
     $other = Invoke-App do tab.new --name Other --folder $work
     if (!$other.tab -or $other.tab -eq $chat.tab) { throw 'Expected a different chat' }
-    Wait-Document
+    Wait-Document -Tab $other.tab
+    $null = Invoke-App do tab.select --id $chat.tab
+    Wait-Document -Tab $chat.tab
+    Write-Host "Switched to $($other.tab) and back to $($chat.tab). The preview stayed closed with no native child."
+    if ($SecondMonitor) {
+        Assert-Placement
+        Write-Host "Still $placement"
+    }
 } catch {
     if ($_.Exception.Message -match 'WebView2.*0x800(70002|70003|40154)') {
         throw "UNAVAILABLE: WebView2 runtime. $($_.Exception.Message)"
