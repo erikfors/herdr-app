@@ -842,6 +842,39 @@ test("Advanced reopens after Apply or Close, and Start retries once after saved 
   assert.equal(calls.filter(call => Array.isArray(call) && call[0] === "tab.new").length, 1, "stale state refreshes and starts");
 });
 
+test("changing agents in Advanced drops the previous agent's edits and Start launches the selected preset", async () => {
+  for (const agent of ["custom-agent", "shell"]) {
+    const f = canonicalProfileFixture(), bridge = createChatProfileBinding(f.service), calls = [];
+    const space = { id: "s", active: true, machine: null, folder: "/fictional-transient", tabs: [] };
+    const ui = mount(null, [space], calls, f.store, {
+      launchProfiles: bridge, settingsBinding: bridge, nativeDispatch: true,
+      knownAgents: async () => [
+        { key: "copilot", name: "Copilot", installed: true },
+        { key: "custom-agent", name: "Custom agent", installed: true },
+      ],
+    });
+    ui.click("new-chat"); await ui.idle();
+    ui.click("chat-model"); await ui.settle();
+    ui.click("chat-model-option-0"); await ui.settle();
+    ui.click("chat-reasoning"); await ui.settle();
+    ui.click("chat-reasoning-option-1"); await ui.settle();
+    ui.click("chat-remember-model"); await ui.settle();
+    ui.click("chat-advanced-settings"); await ui.idle();
+    const editor = ui.openOverlay(); await editor.idle();
+    editor.click("advanced-autopilot"); await editor.settle();
+    editor.click("advanced-agent"); await editor.settle();
+    editor.click(`advanced-agent-option-${agent === "shell" ? 2 : 1}`); await editor.idle();
+    editor.click("advanced-apply"); await editor.idle(); await ui.idle();
+    assert.ok(ui.text.includes(agent === "shell" ? "Terminal" : "Custom agent"), ui.text.join("\n"));
+    await ui.click("chat-submit"); await ui.idle();
+    const launches = calls.filter(call => Array.isArray(call) && call[0] === "tab.new");
+    assert.equal(launches.length, 1, ui.text.join("\n"));
+    assert.deepEqual(launches[0][1].argv, agent === "shell" ? undefined : ["fictional-custom-agent"]);
+    assert.equal(f.prepared[0].snapshot.rememberModel, false);
+    assert.equal(f.writes, 0, "changing, applying and dispatching must not save defaults or preferences");
+  }
+});
+
 test("Apply saves project defaults and starts without waiting for unrelated discovery", async () => {
   const f = canonicalProfileFixture(), calls = [];
   let discovery = true;
