@@ -842,6 +842,80 @@ test("Advanced reopens after Apply or Close, and Start retries once after saved 
   assert.equal(calls.filter(call => Array.isArray(call) && call[0] === "tab.new").length, 1, "stale state refreshes and starts");
 });
 
+test("changing agents in Advanced drops the previous agent's edits and Start launches the selected preset", async () => {
+  for (const [agent, saveDefaults] of [
+    ["custom-agent", false], ["custom-agent", true], ["shell", false], ["shell", true],
+  ]) {
+    const f = canonicalProfileFixture(), bridge = createChatProfileBinding(f.service), calls = [];
+    const space = { id: "s", active: true, machine: null, folder: "/fictional-transient", tabs: [] };
+    const ui = mount(null, [space], calls, f.store, {
+      launchProfiles: bridge, settingsBinding: bridge, nativeDispatch: true,
+      knownAgents: async () => [
+        { key: "copilot", name: "Copilot", installed: true },
+        { key: "custom-agent", name: "Custom agent", installed: true },
+      ],
+    });
+    ui.click("new-chat"); await ui.idle();
+    ui.click("chat-model"); await ui.settle();
+    ui.click("chat-model-option-0"); await ui.settle();
+    ui.click("chat-reasoning"); await ui.settle();
+    ui.click("chat-reasoning-option-1"); await ui.settle();
+    ui.click("chat-remember-model"); await ui.settle();
+    ui.click("chat-advanced-settings"); await ui.idle();
+    const editor = ui.openOverlay(); await editor.idle();
+    editor.click("advanced-autopilot"); await editor.settle();
+    editor.click("advanced-mcp-opaque-a"); await editor.settle();
+    editor.click("advanced-agent"); await editor.settle();
+    editor.click(`advanced-agent-option-${agent === "shell" ? 2 : 1}`); await editor.idle();
+    if (saveDefaults) { editor.click("advanced-save"); await editor.settle(); }
+    editor.click("advanced-apply"); await editor.idle(); await ui.idle();
+    assert.ok(ui.text.includes(agent === "shell" ? "Terminal" : "Custom agent"), ui.text.join("\n"));
+    await ui.click("chat-submit"); await ui.idle();
+    const launches = calls.filter(call => Array.isArray(call) && call[0] === "tab.new");
+    assert.equal(launches.length, 1, ui.text.join("\n"));
+    assert.deepEqual(launches[0][1].argv, agent === "shell" ? undefined : ["fictional-custom-agent"]);
+    assert.equal(f.prepared[0].snapshot.rememberModel, false);
+    assert.equal(f.prepared[0].snapshot.intent.connections, null);
+    assert.equal(f.writes, saveDefaults ? 1 : 0, "only an explicit project-default save may write before creation");
+  }
+});
+
+test("changing agents loads the selected preset's defaults, while Cancel preserves the original draft", async () => {
+  const f = canonicalProfileFixture(), calls = [];
+  const service = createStoredLaunchProfileService({ ...f.host, readRuntime: async target => ({
+    ...await f.host.readRuntime({ ...target, preset: "copilot" }), argv: [`fictional-${target.preset}`],
+  }) });
+  const description = (await service.describeLaunchProfile({ machine: null, workspace: "s", preset: "custom-agent" })).value;
+  assert.equal((await service.saveLaunchDefaults({ description, scope: "workspace",
+    fields: { model: { id: "fictional-model", provider: null }, reasoning: "high", autopilot: false },
+    expectedRevisions: description.state.revisions })).ok, true);
+  const bridge = createChatProfileBinding(service), saved = structuredClone([...f.store]);
+  const ui = mount(null, [{ id: "s", active: true, machine: null, folder: "/fictional-transient", tabs: [] }],
+    calls, f.store, { launchProfiles: bridge, settingsBinding: bridge, nativeDispatch: true,
+      knownAgents: async () => [{ key: "copilot", name: "Copilot", installed: true },
+        { key: "custom-agent", name: "Custom agent", installed: true }] });
+  ui.click("new-chat"); await ui.idle();
+  ui.click("chat-model"); await ui.settle();
+  ui.click("chat-model-option-0"); await ui.settle();
+  ui.click("chat-reasoning"); await ui.settle();
+  ui.click("chat-reasoning-option-0"); await ui.settle();
+  for (const action of ["advanced-cancel", "advanced-apply"]) {
+    ui.click("chat-advanced-settings"); await ui.idle();
+    const editor = ui.openOverlay(); await editor.idle();
+    editor.click("advanced-agent"); await editor.settle();
+    editor.click("advanced-agent-option-1"); await editor.idle();
+    editor.click(action); await editor.idle(); await ui.idle();
+    assert.ok(ui.text.includes(action === "advanced-cancel" ? "Copilot" : "Custom agent"));
+    assert.ok(ui.text.includes(action === "advanced-cancel" ? "Low" : "High"));
+  }
+  await ui.click("chat-submit"); await ui.idle();
+  const launches = calls.filter(call => Array.isArray(call) && call[0] === "tab.new");
+  assert.equal(launches.length, 1, ui.text.join("\n"));
+  assert.deepEqual(launches[0][1].argv,
+    ["fictional-custom-agent", "--model", "fictional-model", "--reasoning-effort", "high", "--mode", "interactive"]);
+  assert.deepEqual([...f.store].filter(([key]) => key === "erik-conversations.launch-profiles.v1"), saved);
+});
+
 test("Apply saves project defaults and starts without waiting for unrelated discovery", async () => {
   const f = canonicalProfileFixture(), calls = [];
   let discovery = true;

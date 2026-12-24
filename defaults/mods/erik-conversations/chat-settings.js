@@ -23,6 +23,8 @@ export function chatSettingsBinding() { return boundSettingsProjection; }
 export class ChatSettingsDraft extends ChatProfileDraft {
   change(field, value, cx) {
     if (this.closed || this.loading) return;
+    if (field === "agent" && value !== this.view?.agent?.value)
+      this.edits = Object.hasOwn(this.edits, "rememberModel") ? { rememberModel: this.edits.rememberModel } : {};
     this.edits[field] = value;
     // Only another agent needs a new description; other picks redraw at once.
     if (field !== "agent" && this.ownerScoped && this.view && this.binding.reproject) {
