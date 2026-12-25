@@ -215,7 +215,8 @@ export function createLaunchProfileStore(host) {
       }
       entry.lastOrder = Math.max(entry.lastOrder ?? 0, snapshot.order);
       let model = "recorded";
-      if (snapshot.revisions.modelDefaults !== state.revisions.modelDefaults ||
+      if (snapshot.runtime && !snapshot.runtime.flags?.model) model = "unsupported";
+      else if (snapshot.revisions.modelDefaults !== state.revisions.modelDefaults ||
           snapshot.revisions.modelPreference !== state.revisions.modelPreference) model = "stale";
       else if (snapshot.order <= (entry.modelOrder ?? 0)) model = "out-of-order";
       if (model === "recorded") {
