@@ -916,6 +916,68 @@ test("changing agents loads the selected preset's defaults, while Cancel preserv
   assert.deepEqual([...f.store].filter(([key]) => key === "erik-conversations.launch-profiles.v1"), saved);
 });
 
+test("saved wrapper overrides never block Start or erase remembered model choices", async () => {
+  for (const alreadySelected of [false, true]) {
+    const f = canonicalProfileFixture(), calls = [];
+    let wrapper = false;
+    const service = createStoredLaunchProfileService({ ...f.host,
+      readRuntime: async target => target.preset === "custom-agent" && wrapper
+        ? { installed: true, identity: "fictional-wrapper", revision: null,
+          argv: ["powershell.exe", "-NoProfile"], flags: {}, source: "knownAgents" }
+        : { ...await f.host.readRuntime({ ...target, preset: "copilot" }), argv: [`fictional-${target.preset}`] },
+      readCatalog: async target => target.preset === "custom-agent" && wrapper
+        ? { status: "unsupported", revision: null, models: [] } : f.host.readCatalog(target),
+    });
+    const description = (await service.describeLaunchProfile({ machine: null, workspace: "s", preset: "custom-agent" })).value;
+    assert.equal((await service.saveLaunchDefaults({ description, scope: "app",
+      fields: { autopilot: true }, expectedRevisions: description.state.revisions })).ok, true);
+    const saved = (await service.describeLaunchProfile({ machine: null, workspace: "s", preset: "custom-agent" })).value;
+    const seed = await service.prepareProfileLaunch({ description: saved,
+      draft: { ...saved.draft, model: { id: "fictional-model", provider: null }, reasoning: "high" },
+      attemptId: `saved-wrapper-${alreadySelected}`, order: 1 });
+    assert.equal(seed.ok, true, seed.message);
+    assert.equal((await service.recordSuccessfulProfileLaunch({ snapshot: seed.value.snapshot,
+      native: { source: "native-reconciliation", status: "created", attemptId: seed.value.snapshot.attemptId,
+        machine: null, workspace: "s", tabId: "fictional-old" } })).ok, true);
+    if (alreadySelected) {
+      const selection = (await service.describeLaunchProfile({ machine: null, workspace: "s", preset: "custom-agent" })).value;
+      assert.equal((await service.saveLaunchDefaults({ description: selection, scope: "workspace",
+        fields: { agent: "custom-agent" }, expectedRevisions: selection.state.revisions })).ok, true);
+    }
+    wrapper = true;
+    const before = (await service.describeLaunchProfile({ machine: null, workspace: "s", preset: "custom-agent" })).value;
+    const bridge = createChatProfileBinding(service), livePanes = [], liveTerminals = [];
+    const space = { id: "s", active: true, machine: null, folder: "/fictional-transient", tabs: [] };
+    const ui = mount(null, [space], calls, f.store, { launchProfiles: bridge, settingsBinding: bridge, nativeDispatch: true,
+      knownAgents: async () => [{ key: "copilot", name: "Copilot", installed: true },
+        { key: "custom-agent", name: "Custom agent", installed: true }],
+      panes: () => livePanes, terminals: () => liveTerminals });
+    ui.click("new-chat"); await ui.idle();
+    if (!alreadySelected) {
+      ui.click("chat-advanced-settings"); await ui.idle();
+      const editor = ui.openOverlay(); await editor.idle();
+      editor.click("advanced-agent"); await editor.settle();
+      editor.click("advanced-agent-option-1"); await editor.idle();
+      editor.click("advanced-apply"); await editor.idle(); await ui.idle();
+    }
+    assert.ok(ui.text.includes("fictional-model"), "saved unavailable model stays visible");
+    await ui.click("chat-submit"); await ui.idle();
+    const launches = calls.filter(call => Array.isArray(call) && call[0] === "tab.new");
+    assert.equal(launches.length, 1, ui.text.join("\n"));
+    assert.deepEqual(launches[0][1].argv, ["powershell.exe", "-NoProfile"]);
+    space.tabs.push({ id: "new-wrapper", named: true, name: launches[0][1].name });
+    livePanes.push({ tab: "new-wrapper", pane: "new-pane", terminal: "new-terminal" });
+    liveTerminals.push({ address: "new-terminal", state: "live", created_ms: 123 });
+    await ui.settle(); await ui.settle(); await ui.idle();
+    const after = (await service.describeLaunchProfile({ machine: null, workspace: "s", preset: "custom-agent" })).value;
+    assert.deepEqual(after.draft.model, before.draft.model, "unsupported launch must not overwrite remembered model");
+    assert.equal(after.draft.reasoning, "high");
+    assert.equal(after.draft.autopilot, true, "saved intent is preserved, not silently reset");
+    assert.equal(after.state.rememberModel, before.state.rememberModel);
+    assert.equal(f.verified.length, 2, "new launch remembrance ran after verified creation");
+  }
+});
+
 test("Apply saves project defaults and starts without waiting for unrelated discovery", async () => {
   const f = canonicalProfileFixture(), calls = [];
   let discovery = true;
