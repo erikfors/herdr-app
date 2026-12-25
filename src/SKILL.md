@@ -30,6 +30,8 @@ Setup is title-first with read-only agent/project and no working-folder
 controls. Remember is model-only (including dependent reasoning); connection
 remembrance is independent. Discovery failures stay visible and offer retry;
 inherited runtime settings remain available when customization is unsupported.
+Start skips unsupported model, reasoning and Autopilot overrides without
+deleting saved choices; wrappers launch with their own runtime settings.
 The canonical bridge connects descriptions, projection, project saves and native
 dispatch. A new tab and live terminal must be verified before remembering.
 Internal correlation names are displayed as the requested or neutral title;

@@ -227,8 +227,11 @@ Remember model includes its dependent reasoning only; connections remember
 independently through the profile engine. Model and Reasoning never offer
 Default or Auto: a new chat starts on the project's saved default, else the
 model and reasoning that agent last started with anywhere (this beats a
-per-project remembered pick), else the first available model (reasoning Medium when offered). Start always passes that
-model explicitly, so administrator-managed model overrides don't replace it. A source-only UI projection renders
+per-project remembered pick), else the first available model (reasoning Medium when offered). When the runtime supports
+model overrides, Start passes that model explicitly, so administrator-managed model overrides don't replace it.
+Wrappers and unsupported runtime options inherit at launch rather than blocking Start.
+Saved choices stay visible; a launch without model-override support does not replace remembered model choices.
+A source-only UI projection renders
 supplied model/reasoning choices and connection counts/names, with names also
 available on keyboard focus. The separate Advanced dialog edits the draft.
 Apply returns focus to the optional title field. Press Enter or click Start chat
