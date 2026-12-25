@@ -66,8 +66,13 @@ function stagedDraft(entry, edits, { launch = false } = {}) {
   }
   if (draft.model !== null)
     draft.reasoning = fitReasoning(description, draft.model, draft.reasoning ?? entry.last?.reasoning ?? null);
-  if (launch && owns(draft, "connections") && description.capabilities.mcp)
-    draft.connections = sanitizeConnections(description, draft.connections);
+  if (launch) {
+    if (!description.runtime.flags.model) draft.model = null;
+    if (draft.model === null || !description.runtime.flags.reasoning) draft.reasoning = null;
+    if (!description.runtime.flags.mode) draft.autopilot = null;
+    if (owns(draft, "connections") && description.capabilities.mcp)
+      draft.connections = sanitizeConnections(description, draft.connections);
+  }
   return draft;
 }
 
