@@ -1,4 +1,39 @@
 #[gpui::test]
+fn agents_divider_resizes_both_lists_and_saves_the_split(cx: &mut TestAppContext) {
+    in_own_process(cx, |cx| {
+        use gpui::{Modifiers, MouseButton, VisualTestContext, point, px, size};
+        let layout = serde_json::from_str(include_str!("../../defaults/layouts/erik-workspaces.json")).unwrap();
+        let (view, cx) = open_window(cx, "erik-conversations",
+            include_str!("../../defaults/mods/erik-conversations/main.js"), layout);
+        cx.simulate_resize(size(px(1200.0), px(800.0)));
+        let lists = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            view.read_with(cx, |this, _| {
+                let bounds = this.bounds.borrow();
+                (bounds["workspaces"], bounds["agents"])
+            })
+        };
+        let (work, agents) = lists(cx);
+        for delta in [-80.0, 80.0] {
+            let start = point(work.center().x, lists(cx).0.bottom());
+            let end = point(start.x, work.bottom() + px(delta));
+            cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+            cx.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+            cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+            let (upper, lower) = lists(cx);
+            assert!((upper.bottom() - end.y).abs() <= px(1.0));
+            assert!((lower.size.height - agents.size.height + px(delta)).abs() <= px(1.0));
+            assert_eq!(lower.size.width, agents.size.width);
+            let saved = super::read_state("test");
+            for id in ["workspaces", "agents"] {
+                assert_eq!(saved.nodes[id].size, view.read_with(cx, |this, _| this.chrome.find(id).unwrap().size));
+            }
+        }
+    });
+}
+
+#[gpui::test]
 fn dividers_follow_the_current_layout(cx: &mut TestAppContext) {
     in_own_process(cx, divider_interaction);
 }

@@ -291,7 +291,8 @@ MCP enable/disable requests are next-launch-only and remain subject to native
 policy; unknown policy is requested-policy-unverified, not connected/healthy.
 Plugin switches remain unsupported without isolated-launch proof.
 Additional MCP configuration augments configuration, never acts as an allowlist.
-Agents selects the workspace's direct tab by ID or launches it on first use;
+Drag the divider above Agents up or down to resize the two lists.
+Each layout remembers its split. Agents selects the workspace's direct tab by ID or launches it on first use;
 it opens in the workspace's Base tab, and after Close the shortcut starts a fresh one.
 Pending launches are matched on workspace updates, including after reload.
 Draft launch proof (the original service and prepared snapshot) stays in RAM;
@@ -299,8 +300,8 @@ raw snapshots, argv, executables and launch folders are never saved in its ledge
 If reload loses that proof, confirmed creation skips both model and connection
 remembrance, applies no staged preferences and shows a warning; it never reprepares.
 An unresolved launch or missing saved tab never triggers an automatic retry.
-Saved chat means no matching live program is confirmed. Start fresh requires
-confirmation and opens a separate session without closing the old tab.
+Saved chat means no matching live program is confirmed. The circular arrow
+beside a shortcut asks before it opens a separate session. The old tab stays open.
 Add agent shortcut pins an installed preset, not a new profile.
 Right-click any chat for a Windows-style menu (it doesn't select the chat):
 Rename, Edit chat…, New tab…, Mark unread | MCP servers… | Stop…, Force

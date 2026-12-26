@@ -597,20 +597,29 @@ test("keyboard menu navigation and outside cancellation do not open the target c
   assert.ok(!mount(null, [space], calls).has("children-t"));
 });
 
-test("workspace and chat selection target existing identities, not new terminals", () => {
-  const layout = JSON.parse(read("layouts/erik-conversations.json"));
+for (const name of ["erik-conversations", "erik-workspaces"]) test(`${name} splits the rail and selects existing workspaces and chats`, () => {
+  const layout = JSON.parse(read(`layouts/${name}.json`));
+  const body = layout.children.find(n => n.id === "body");
+  const rail = body.children.find(n => n.id === "rail");
+  assert.equal(rail.type, "column");
+  assert.notEqual(rail.resizable, false);
+  assert.ok(rail.divider.width > 0 && rail.divider.hover);
+  assert.equal(rail.children.length, 2);
+  assert.ok(rail.children.every(n => n.size.weight > 0 && n.min > 0));
+  const [work, agents] = rail.children;
   const calls = [];
   const spaces = [
     { id: "a", name: "One", tabs: [] },
-    { id: "b", name: "Two", active: true, tabs: [{ id: "t", name: "Chat" }] },
+    { id: "b", name: "Two", machine: null, active: true, tabs: [{ id: "t", name: "Chat" }] },
   ];
-  for (const block of layout.children.find(n => n.id === "body").children) {
-    const content = block.content;
-    if (content.mod !== "erik-conversations") continue;
-    const ui = mount(content.props, spaces, calls);
-    if (block.id === "rail") ui.click("space-a");
-    if (block.id === "sidebar") ui.click("chat-t");
-  }
+  const open = ({ content }, all = spaces) => mount(content.props, all, calls, new Map(), {}, content.mod);
+  const upper = open(work), lower = open(agents);
+  assert.ok(upper.has("add-space") && !upper.has("agent-copilot"));
+  assert.ok(lower.has("agent-copilot") && !lower.has("add-space"));
+  assert.deepEqual(open(work, []).text, ["WORKSPACES", "+ Create workspace"]);
+  assert.deepEqual(open(agents, []).text, []);
+  upper.click("space-a");
+  open(body.children.find(n => n.id === "sidebar")).click("chat-t");
   assert.deepEqual(calls, [["space.select", { id: "a" }], ["tab.select", { id: "t" }]]);
 });
 
@@ -2747,7 +2756,7 @@ test("a late direct tab binds after reload without a second launch", async () =>
   assert.deepEqual(calls.at(-1), ["tab.select", { id: "late" }]);
 });
 
-test("a restored shell is not a live agent and replacement requires confirmation", async () => {
+for (const mod of ["erik-conversations", "erik-workspaces"]) test(`${mod} offers a separate session for a restored shell only after confirmation`, async () => {
   const calls = [], store = new Map();
   const space = { id: "s", active: true, machine: null, tabs: [] };
   const host = {
@@ -2755,14 +2764,25 @@ test("a restored shell is not a live agent and replacement requires confirmation
     panes: () => [{ tab: "saved", terminal: "old", program: { key: "shell" } }],
     terminals: () => [{ address: "old", state: "live" }],
   };
-  const rail = () => mount({ part: "rail" }, [space], calls, store, host);
-  await rail().click("agent-copilot");
+  const open = props => mount(props, [space], calls, store, host, mod);
+  const legacy = open({ part: "rail" });
+  assert.ok(legacy.has("space-s"));
+  await legacy.click("agent-copilot");
   space.tabs.push({ id: "saved", name: calls[0][1].name, named: true });
-  const restored = rail();
+  const restored = open({ part: "agents" });
   assert.ok(restored.text.includes("Saved chat"));
-  assert.ok(mount(null, [space], calls, store, host).text.includes("Bob (saved)"));
+  assert.ok(open(null).text.includes("Bob (saved)"));
+  assert.deepEqual(restored.textAt("recover-copilot"), ["\u21bb"]);
+  assert.ok(!restored.text.includes("Start fresh"));
+  assert.ok(restored.tips.includes("Start a separate session for Bob"));
+  assert.ok(restored.labels.includes("Start a separate session for Bob"));
   calls.length = 0;
   restored.click("agent-copilot");
+  restored.click("recover-copilot");
+  await restored.settle();
+  assert.ok(restored.text.includes("Start a separate session? The previous one may still be running."));
+  restored.click("cancel-copilot");
+  await restored.settle();
   restored.click("recover-copilot");
   await restored.settle();
   assert.deepEqual(calls, [["tab.select", { id: "saved" }]]);
@@ -2842,7 +2862,7 @@ test("a dragged chat or workspace shows its name beside the pointer until it is 
   ui.click("winup:chats-s", { button: "left" });
   await ui.flush();
   assert.ok(!ui.labels.includes("Moving Alpha"));
-  const rail = mount({ part: "rail" }, [space], calls, store);
+  const rail = mount({ part: "workspaces" }, [space], calls, store);
   rail.click("down:space-s", { button: "left", position: { x: 50, y: 100 } });
   rail.click("move:drag-rail", at(50, 140));
   await rail.flush();
@@ -2854,7 +2874,7 @@ test("dragging workspaces in the rail moves them within their machine", () => {
   const all = [{ id: "w1", name: "One", machine: null, active: true, tabs: [] },
     { id: "w2", name: "Two", machine: null, tabs: [] }, { id: "w3", name: "Three", machine: null, tabs: [] },
     { id: "r1", name: "Remote", machine: "box", tabs: [] }];
-  const rail = () => mount({ part: "rail" }, all, calls, store, { machines: () => [{ name: null, layout: "ready" }, { name: "box", layout: "ready" }] });
+  const rail = () => mount({ part: "workspaces" }, all, calls, store, { machines: () => [{ name: null, layout: "ready" }, { name: "box", layout: "ready" }] });
   rail().drag("space-w3", ["space-w1", "workspaces"], 0.2);
   assert.deepEqual(calls.pop(), ["space.move", { id: "w3", index: 1 }]);
   rail().drag("space-w1", ["space-w3", "workspaces"], 0.8);
@@ -2923,8 +2943,7 @@ test("a spare Terminal is closed and a placeholder renamed once, however often t
   const ui = mount(null, [space], calls, store, host());
   await ui.settle();
   await ui.settle();
-  // The layout's bar and rail run their own copy of the mod beside the list.
-  for (const part of ["rail", "bar"]) mount({ part }, [space], calls, store, host());
+  for (const part of ["workspaces", "agents", "bar"]) mount({ part }, [space], calls, store, host());
   assert.deepEqual(calls.filter(c => c[0] === "tab.close"), [["tab.close", { id: "extra", confirmed: true }]]);
   assert.deepEqual(calls.filter(c => c[0] === "tab.rename"), [["tab.rename", { id: "chat", name: "Some nice to haves" }]]);
 });
@@ -3863,13 +3882,11 @@ test("runtime title: production remains dormant without explicit title and profi
   assert.ok(production.has("shell"), "the actual legacy launcher remains functional");
 });
 
-test("New chat opens as a frameless window left of centre in the space beside the chat list", async () => {
+for (const name of ["erik-conversations", "erik-workspaces"]) test(`${name} positions New chat beside the rail and chat list`, async () => {
   const before = globalThis.window;
   globalThis.window = { viewport_size: () => ({ width: 1600, height: 900 }) };
   try {
-    const layout = { type: "row", children: [
-      { type: "block", size: { px: 300 }, content: { mod: "erik-conversations" } },
-      { type: "block", content: { builtin: "terminal" } }] };
+    const layout = JSON.parse(read(`layouts/${name}.json`));
     const ui = mount(null, [{ id: "s", active: true, machine: null, tabs: [] }], [], new Map(), {
       launchProfiles: profileFixture(), knownAgents: async () => [{ key: "copilot", installed: true }],
       layout: () => layout, settings: () => ({ zoom: 1 }),
@@ -3877,9 +3894,7 @@ test("New chat opens as a frameless window left of centre in the space beside th
     ui.click("new-chat"); await ui.settle();
     const { kind, frame, width, at } = ui.newChat.options;
     assert.deepEqual({ kind, frame, width }, { kind: "window", frame: "none", width: 460 });
-    // 300 list + 40% of the 840 px left over, so the list stays uncovered;
-    // vertically centred on the box's usual 360 px height.
-    assert.deepEqual(at, { x: 636, y: 270 });
+    assert.deepEqual(at, { x: 796, y: 270 });
   } finally { globalThis.window = before; }
 });
 
@@ -4064,11 +4079,13 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     ...overrides,
   };
   const moduleExports = overrides.moduleExports ?? {};
-  if (mod === "erik-conversations" && !overrides.moduleExports) {
-    for (const file of ["ui.js", "shared-state.js", "chat-drag.js", "workspace-terminal.js", "profile-helpers.js", "workspace-actions.js", "chat-settings.js", "chat-launcher.js", "chat-titles.js",
+  if (!overrides.moduleExports && (mod === "erik-conversations" || mod === "erik-workspaces")) {
+    const modules = mod === "erik-workspaces" ? ["workspace-actions.js"] :
+      ["ui.js", "shared-state.js", "chat-drag.js", "workspace-terminal.js", "profile-helpers.js", "workspace-actions.js", "chat-settings.js", "chat-launcher.js", "chat-titles.js",
       "unread.js", "tree-controls.js", "tree-panel.js", "chat-mcp.js", "chat-menu.js",
-      ...(overrides.nativeProfiles ? ["native-chat-launch.js"] : [])]) {
-      const module = read(`mods/erik-conversations/${file}`);
+      ...(overrides.nativeProfiles ? ["native-chat-launch.js"] : [])];
+    for (const file of modules) {
+      const module = read(`mods/${mod}/${file}`);
       const names = [...module.matchAll(/^export (?:async )?(?:const|function|class) (\w+)/gm)].map(m => m[1]);
       const src = module.replace(/^import .*;$/gm, "").replace(/^export /gm, "") + `\nreturn { ${names.join(", ")} };`;
       const exports = new Function(...Object.keys(host), src)(...Object.values(host));

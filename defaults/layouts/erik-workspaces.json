@@ -21,13 +21,28 @@
       "children": [
         {
           "id": "rail",
-          "type": "block",
-          "content": {
-            "mod": "erik-conversations",
-            "props": {
-              "part": "rail"
-            }
+          "type": "column",
+          "divider": {
+            "width": 1,
+            "color": "border",
+            "hover": "accent"
           },
+          "children": [
+            {
+              "id": "workspaces",
+              "type": "block",
+              "size": { "weight": 1 },
+              "min": 120,
+              "content": { "mod": "erik-conversations", "props": { "part": "workspaces" } }
+            },
+            {
+              "id": "agents",
+              "type": "block",
+              "size": { "weight": 1 },
+              "min": 120,
+              "content": { "mod": "erik-conversations", "props": { "part": "agents" } }
+            }
+          ],
           "size": {
             "px": 220
           },

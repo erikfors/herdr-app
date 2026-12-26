@@ -142,6 +142,11 @@ function attention(space, tabs, connection, report) {
   return row;
 }
 
+function railSection(id, title) {
+  return v_flex().id(id).flex_1().min_h(0).gap(8).overflow_y_scrollbar()
+    .child(div().text_size(12).font_semibold().text_color(colors().muted).child(title));
+}
+
 function tile(id, title, status, active, action) {
   const t = colors();
   return v_flex().id(id).min_h(64).py(10).flex_none().min_w(0).px(12).gap(5).justify_center().rounded(9)
@@ -490,15 +495,8 @@ export default class Conversations extends View {
     });
   }
 
-  rail(column, all, space, connections, report) {
-    const t = colors();
-    for (const s of all) {
-      if (connections.get(s.machine) !== "ready") continue;
-      for (const key of shortcuts(s).keys()) reconcile(s, key);
-    }
-    const section = (id, title) => v_flex().id(id).flex_1().min_h(0).gap(8).overflow_y_scrollbar()
-      .child(div().text_size(12).font_semibold().text_color(t.muted).child(title));
-    const work = section("workspaces", "WORKSPACES")
+  workspaces(all, connections, report) {
+    return railSection("workspaces", "WORKSPACES")
       .children(all.filter(s => !workspaceHidden(s)).map(s => this.dnd.source(tile(`space-${s.id}`, s.name, attention(s, chatTabs(s), connections.get(s.machine), report),
         s.active, () => run("space.select", { id: s.id })), "space", s.id, e => ({ kind: "space", id: s.id, zone: zone(e, false) }))
         .tooltip(`${s.name}  ${s.machine ?? "Local"}  ${workspaceRoot(s) || "No assigned root"}`)
@@ -510,24 +508,36 @@ export default class Conversations extends View {
       .when(all.some(workspaceHidden), el => el.child(button("hidden-spaces",
         `Hidden workspaces (${all.filter(workspaceHidden).length})`, () => openWorkspacePanel(workspaceMod.mod, "hidden"))
         .tooltip("Hidden on this desktop. Sessions keep running.")
-        .children(all.filter(workspaceHidden).map(s => attention(s, chatTabs(s), connections.get(s.machine), report)))));
-    column.child(work.on_window_mouse_up("left", (_e, cx) => this.release(cx, all, null)).on_mouse_move(this.dnd.backdrop()));
+        .children(all.filter(workspaceHidden).map(s => attention(s, chatTabs(s), connections.get(s.machine), report)))))
+      .on_window_mouse_up("left", (_e, cx) => this.release(cx, all, null)).on_mouse_move(this.dnd.backdrop());
+  }
+
+  agentShortcuts(column, all, space, connections, report) {
+    for (const s of all) {
+      if (connections.get(s.machine) !== "ready") continue;
+      for (const key of shortcuts(s).keys()) reconcile(s, key);
+    }
     if (!space) return column;
-    const agents = section("agents", "AGENTS").border_t(1).border_color(t.border).pt(12);
+    const t = colors();
+    const agents = railSection("agents", "AGENTS")
+      .when(props()?.part === "rail", el => el.border_t(1).border_color(t.border).pt(12));
     for (const [key, preset] of shortcuts(space)) {
       const state = directState(space, key), target = state.tab;
       const ready = connections.get(space.machine) === "ready";
       const saved = target && !report.running(target, key);
       const subtitle = !ready ? "Not connected" : saved ? "Saved chat" : state.kind === "missing" ? "Tab missing"
         : state.kind === "pending" ? "Launch pending" : presets.has(key) ? preset.name : key;
-      agents.child(tile(`agent-${key}`, preset.role, div().text_size(12).text_color(mix(t.foreground, palette[preset.tint], 0.65))
+      const shortcut = tile(`agent-${key}`, preset.role, div().text_size(12).text_color(mix(t.foreground, palette[preset.tint], 0.65))
         .child(subtitle), target?.active, (_, cx) => {
           if (ready) return launch(space, key, cx, true);
-        }).tooltip(target && ready ? "Show direct chat" : subtitle));
-      if (!ready || !(saved || state.kind === "missing" || state.kind === "pending")) continue;
+        }).tooltip(target && ready ? "Show direct chat" : subtitle);
+      if (!ready || !(saved || state.kind === "missing" || state.kind === "pending")) {
+        agents.child(shortcut);
+        continue;
+      }
       const binding = directKey(space, key);
       if (this.recovery?.binding === binding && this.recovery.token === state.token) {
-        agents.child(div().text_size(12).text_color(t.muted)
+        agents.child(shortcut).child(div().text_size(12).text_color(t.muted)
           .child("Start a separate session? The previous one may still be running."))
           .child(button(`confirm-${key}`, "Start new session", (_, cx) => {
             this.recovery = null;
@@ -536,14 +546,16 @@ export default class Conversations extends View {
           }))
           .child(button(`cancel-${key}`, "Cancel", (_, cx) => { this.recovery = null; cx.notify(); }));
       } else {
-        agents.child(button(`recover-${key}`, "Start fresh", (_, cx) => {
+        const label = `Start a separate session for ${preset.role}`;
+        const recover = button(`recover-${key}`, "\u21bb", (_, cx) => {
           if (state.kind === "pending" && state.until > Date.now()) {
             notify({ title: "Still waiting for the direct chat", level: "warning" });
             return;
           }
           this.recovery = { binding, token: state.token };
           cx.notify();
-        }));
+        }).w(28).justify_center().text_size(16).role("button").accessibility_label(label).tooltip(label);
+        agents.child(h_flex().flex_none().gap(4).items_center().child(shortcut.flex_1()).child(recover));
       }
     }
     if (this.picker?.space === space.id) {
@@ -686,7 +698,12 @@ export default class Conversations extends View {
     const column = v_flex().size_full().min_h(0).p(10).gap(10).bg(t.surface).text_size(13).text_color(t.foreground);
     const connections = new Map(machines().map(m => [m.name, m.layout]));
     const report = reports();
-    if (p?.part === "rail") return this.dnd.frame("drag-rail", this.rail(column, all, space, connections, report), () => this.ghost(all, space, titleOf));
+    if (p?.part === "agents") return this.agentShortcuts(column, all, space, connections, report);
+    if (p?.part === "workspaces" || p?.part === "rail") {
+      column.child(this.workspaces(all, connections, report));
+      if (p.part === "rail") this.agentShortcuts(column, all, space, connections, report);
+      return this.dnd.frame("drag-rail", column, () => this.ghost(all, space, titleOf));
+    }
     if (!space) return column.child(button("open", "Create workspace", newSpace));
     const groups = groupsFor(space);
     const grouped = new Set(groups.flatMap(g => g.members));

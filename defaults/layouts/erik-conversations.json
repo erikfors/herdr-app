@@ -15,8 +15,14 @@
     { "id": "body", "type": "row",
       "divider": { "width": 1, "color": "border", "hover": "accent" },
       "children": [
-        { "id": "rail", "type": "block", "size": { "px": 220 }, "min": 190, "max": 340,
-          "content": { "mod": "erik-conversations", "props": { "part": "rail" } } },
+        { "id": "rail", "type": "column", "size": { "px": 220 }, "min": 190, "max": 340,
+          "divider": { "width": 1, "color": "border", "hover": "accent" },
+          "children": [
+            { "id": "workspaces", "type": "block", "size": { "weight": 1 }, "min": 120,
+              "content": { "mod": "erik-conversations", "props": { "part": "workspaces" } } },
+            { "id": "agents", "type": "block", "size": { "weight": 1 }, "min": 120,
+              "content": { "mod": "erik-conversations", "props": { "part": "agents" } } }
+          ] },
         { "id": "sidebar", "type": "block", "size": { "px": 345 }, "min": 280, "max": 480,
           "content": { "mod": "erik-conversations" } },
         { "id": "main", "type": "block", "min": 240, "background": "background",
