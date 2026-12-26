@@ -2756,7 +2756,7 @@ test("a late direct tab binds after reload without a second launch", async () =>
   assert.deepEqual(calls.at(-1), ["tab.select", { id: "late" }]);
 });
 
-for (const mod of ["erik-conversations", "erik-workspaces"]) test(`${mod} offers a separate session for a restored shell only after confirmation`, async () => {
+for (const mod of ["erik-conversations", "erik-workspaces"]) test(`${mod} shows only the agent tile for pending, saved and missing chats`, async () => {
   const calls = [], store = new Map();
   const space = { id: "s", active: true, machine: null, tabs: [] };
   const host = {
@@ -2768,28 +2768,22 @@ for (const mod of ["erik-conversations", "erik-workspaces"]) test(`${mod} offers
   const legacy = open({ part: "rail" });
   assert.ok(legacy.has("space-s"));
   await legacy.click("agent-copilot");
+  const checkAgents = status => {
+    const agents = open({ part: "agents" });
+    assert.deepEqual(agents.textAt("agents"), ["AGENTS", "Bob", status, "Clanker", "Hermes", "+ Add agent shortcut"]);
+    assert.deepEqual(agents.clickTargets, ["agent-copilot", "agent-hermes", "add-agent"]);
+    return agents;
+  };
+  checkAgents("Launch pending");
   space.tabs.push({ id: "saved", name: calls[0][1].name, named: true });
-  const restored = open({ part: "agents" });
-  assert.ok(restored.text.includes("Saved chat"));
+  const restored = checkAgents("Saved chat");
   assert.ok(open(null).text.includes("Bob (saved)"));
-  assert.deepEqual(restored.textAt("recover-copilot"), ["\u21bb"]);
-  assert.ok(!restored.text.includes("Start fresh"));
-  assert.ok(restored.tips.includes("Start a separate session for Bob"));
-  assert.ok(restored.labels.includes("Start a separate session for Bob"));
   calls.length = 0;
   restored.click("agent-copilot");
-  restored.click("recover-copilot");
-  await restored.settle();
-  assert.ok(restored.text.includes("Start a separate session? The previous one may still be running."));
-  restored.click("cancel-copilot");
-  await restored.settle();
-  restored.click("recover-copilot");
   await restored.settle();
   assert.deepEqual(calls, [["tab.select", { id: "saved" }]]);
-  await restored.click("confirm-copilot"); await restored.idle();
-  assert.equal(calls[1][0], "tab.new");
-  assert.deepEqual(calls[1][1].argv, ["copilot"]);
-  assert.equal(space.tabs[0].id, "saved");
+  space.tabs.length = 0;
+  checkAgents("Tab missing");
 });
 
 test("dragging chats reorders them, joins or leaves groups, and dropping on a loose chat asks for a new group", () => {
@@ -3977,7 +3971,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   const overlayViews = overrides.overlayViews ?? new Map();
   const runtimeHost = overrides.runtimeHost ?? {};
   const nativeNodes = new WeakMap(), nodesById = new Map();
-  const text = [], tips = [], labels = [], inputs = [], backgrounds = new Map();
+  const text = [], tips = [], labels = [], inputs = [], clickTargets = [], backgrounds = new Map();
   let view, stopped = 0, dirty = false, snapshot, renderCount = 0;
   function element() {
     let id, checked = false;
@@ -3995,7 +3989,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
       if (key === "children") args[0].forEach(adopt);
       if (key === "id") { id = args[0]; nodesById.set(id, el); }
       if (key === "bg" && id) backgrounds.set(id, args[0]);
-      if (key === "on_click") events.set(id, args[0]);
+      if (key === "on_click") { clickTargets.push(id); events.set(id, args[0]); }
       if (key === "checked") checked = args[0];
       if (key === "on_change") events.set(id, (_event, cx) => args[0](!checked, cx));
       if (key === "on_mouse_down" && args[0] === "right") events.set(`right:${id}`, args[1]);
@@ -4144,6 +4138,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     dirty = false;
     tips.length = 0;
     labels.length = 0;
+    clickTargets.length = 0;
     text.length = 0;
     events.clear();
     nodesById.clear();
@@ -4151,7 +4146,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     runtimeHost.element = element;
     snapshot = withContext(cx => view.render(cx)); ++renderCount;
   }
-  const own = { text, tips, labels, get visibleText() { return materialized(snapshot).text; }, get renderCount() { return renderCount; },
+  const own = { text, tips, labels, clickTargets, get visibleText() { return materialized(snapshot).text; }, get renderCount() { return renderCount; },
   textAt: id => materialized(nodesById.get(id)).text,
   get inputCount() { return inputs.length; }, get view() { return view; }, get stopped() { return stopped; }, has: id => events.has(id),
   bg: id => backgrounds.get(id),
