@@ -14,9 +14,8 @@ Every workspace also has one native tab named "Terminal", shown in the sidebar's
 collapsible Base tab with the agent chats opened there. It is not a chat: leave it
 open, because the sidebar reopens it when it goes missing. Right-click a child count to reveal live descendants.
 Drag the divider above Agents up or down to resize the two lists.
-Agents selects or launches a direct tab. A saved chat does not confirm a
-running agent. The circular arrow beside a shortcut asks before it opens a
-separate session. It does not resume or close the old tab.
+Agents selects or launches a direct tab. Selecting a saved chat shows its
+existing tab without restarting the agent.
 New chat opens a small setup window beside the chat list (title, model,
 reasoning). Advanced settings opens beside it for agent/project, Autopilot and
 supported next-launch MCP intent. Apply returns focus to the title field,

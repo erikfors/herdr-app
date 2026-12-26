@@ -300,8 +300,8 @@ raw snapshots, argv, executables and launch folders are never saved in its ledge
 If reload loses that proof, confirmed creation skips both model and connection
 remembrance, applies no staged preferences and shows a warning; it never reprepares.
 An unresolved launch or missing saved tab never triggers an automatic retry.
-Saved chat means no matching live program is confirmed. The circular arrow
-beside a shortcut asks before it opens a separate session. The old tab stays open.
+Saved chat means no matching live program is confirmed. Selecting the
+shortcut shows the existing tab without starting another session.
 Add agent shortcut pins an installed preset, not a new profile.
 Right-click any chat for a Windows-style menu (it doesn't select the chat):
 Rename, Edit chat…, New tab…, Mark unread | MCP servers… | Stop…, Force

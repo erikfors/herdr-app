@@ -183,12 +183,12 @@ function directState(space, key) {
   const value = typeof record === "string" ? { id: record } : record;
   if (value && typeof value === "object" && "id" in value && typeof value.id === "string") {
     const tab = space.tabs.find(tab => tab.id === value.id);
-    return { kind: tab ? "bound" : "missing", tab, token: value.id };
+    return { kind: tab ? "bound" : "missing", tab };
   }
   if (value && typeof value === "object" && "name" in value && "until" in value &&
       typeof value.name === "string" && value.name.startsWith("Direct ") && typeof value.until === "number") {
     const matches = space.tabs.filter(tab => tab.named && tab.name === value.name);
-    return { kind: "pending", tab: matches.length === 1 ? matches[0] : null, until: value.until, token: value.name };
+    return { kind: "pending", tab: matches.length === 1 ? matches[0] : null, until: value.until };
   }
   return { kind: "empty", tab: null };
 }
@@ -212,10 +212,10 @@ function startDirect(space, key, argv, folder) {
   run("tab.new", { space: space.id, argv, name, ...folder });
 }
 
-function launch(space, key, cx, direct = false, replace = null) {
+function launch(space, key, cx, direct = false) {
   const choice = shortcuts(space).get(key);
   const folder = workspaceLaunchFolder(space);
-  if (direct && !replace) {
+  if (direct) {
     const state = reconcile(space, key);
     if (state.tab) return run("tab.select", { id: state.tab.id });
     if (state.kind !== "empty") {
@@ -237,10 +237,6 @@ function launch(space, key, cx, direct = false, replace = null) {
         if (direct) {
           const state = reconcile(current, key);
           if (!machines().some(m => m.name === current.machine && m.layout === "ready")) return;
-          if (replace && state.kind === replace.kind && state.token === replace.token &&
-              (state.kind !== "pending" || !state.tab) && (!state.tab || !reports().running(state.tab, key))) {
-            return startDirect(current, key, preset.run, folder);
-          }
           if (state.tab) return run("tab.select", { id: state.tab.id });
           if (state.kind === "empty") startDirect(current, key, preset.run, folder);
           return;
@@ -366,36 +362,10 @@ export default class Conversations extends View {
       const saved = target && !report.running(target, key);
       const subtitle = !ready ? "Not connected" : saved ? "Saved chat" : state.kind === "missing" ? "Tab missing"
         : state.kind === "pending" ? "Launch pending" : presets.has(key) ? preset.name : key;
-      const shortcut = tile(`agent-${key}`, preset.role, div().text_size(12).text_color(mix(t.foreground, palette[preset.tint], 0.65))
+      agents.child(tile(`agent-${key}`, preset.role, div().text_size(12).text_color(mix(t.foreground, palette[preset.tint], 0.65))
         .child(subtitle), target?.active, (_, cx) => {
           if (ready) return launch(space, key, cx, true);
-        }).tooltip(target && ready ? "Show direct chat" : subtitle);
-      if (!ready || !(saved || state.kind === "missing" || state.kind === "pending")) {
-        agents.child(shortcut);
-        continue;
-      }
-      const binding = directKey(space, key);
-      if (this.recovery?.binding === binding && this.recovery.token === state.token) {
-        agents.child(shortcut).child(div().text_size(12).text_color(t.muted)
-          .child("Start a separate session? The previous one may still be running."))
-          .child(button(`confirm-${key}`, "Start new session", (_, cx) => {
-            this.recovery = null;
-            cx.notify();
-            return launch(space, key, cx, true, state);
-          }))
-          .child(button(`cancel-${key}`, "Cancel", (_, cx) => { this.recovery = null; cx.notify(); }));
-      } else {
-        const label = `Start a separate session for ${preset.role}`;
-        const recover = button(`recover-${key}`, "\u21bb", (_, cx) => {
-          if (state.kind === "pending" && state.until > Date.now()) {
-            notify({ title: "Still waiting for the direct chat", level: "warning" });
-            return;
-          }
-          this.recovery = { binding, token: state.token };
-          cx.notify();
-        }).w(28).justify_center().text_size(16).role("button").accessibility_label(label).tooltip(label);
-        agents.child(h_flex().flex_none().gap(4).items_center().child(shortcut.flex_1()).child(recover));
-      }
+        }).tooltip(target && ready ? "Show direct chat" : subtitle));
     }
     if (this.picker?.space === space.id) {
       const items = this.picker.items;
