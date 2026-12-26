@@ -306,7 +306,9 @@ positive PID. The app's own Windows wrapper, `pwsh -NoExit -Command "& '<copilot
 (how agents start inside the interactive shell), counts when the command it runs is Copilot.
 For local `pstack`, the inner PowerShell command must set the profile and skill
 budget, clear the two inherited Copilot variables, then run Node with GitHub
-Copilot's `npm-loader.js` and the preset flags. A preset name alone is not proof.
+Copilot's `npm-loader.js` and the preset flags. New chat may append
+`--mode autopilot` or `--mode interactive` to that command. A preset name
+alone is not proof.
 A foreground process with another PID is accepted only when it is
 Copilot itself (Windows' npm shim runs `node .../@github/copilot/npm-loader.js`);
 any other foreground program is rejected. The terminal must be absent from the

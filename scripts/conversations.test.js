@@ -3472,7 +3472,10 @@ test("runtime title: New chat keeps Copilot, Hermes and delayed Pstack reports o
   const host = {
     nativeProfiles: true, spaces: () => [space], machines: () => [{ name: null, layout: "ready" }],
     panes: () => panes, terminals: () => terminals, agents: () => agents,
-    workspaceLaunchFolder: () => ({}), exec: async () => ({ code: 1 }),
+    workspaceLaunchFolder: () => ({}),
+    exec: async (file, args) => file === "C:\\Program Files\\nodejs\\node.exe" && args.at(-1) === "--help"
+      ? { code: 0, stdout: "  --mode <mode>\n      [possible values: interactive, plan, autopilot]" }
+      : { code: 1 },
     knownAgents: async () => presets.map(preset => ({ ...preset, installed: true })),
     createNativeLaunchProfileService: options => createStoredLaunchProfileService({
       ...createLaunchProfileHost(host), ...options,
@@ -3487,12 +3490,20 @@ test("runtime title: New chat keeps Copilot, Hermes and delayed Pstack reports o
     const editor = ui.openOverlay(); await editor.idle();
     editor.click("advanced-agent"); await editor.settle();
     editor.click(`advanced-agent-option-${i}`); await editor.idle();
+    if (preset.key === "pstack") {
+      assert.ok(editor.labels.includes("Autopilot, on"));
+      editor.click("advanced-autopilot"); await editor.settle();
+      assert.ok(editor.labels.includes("Autopilot, off"));
+      editor.click("advanced-save"); await editor.settle();
+    }
     editor.click("advanced-apply"); await ui.idle();
     await ui.click("chat-submit"); await ui.idle();
     const launches = calls.filter(chatLaunch);
     assert.equal(launches.length, i + 1, ui.text.join("\n"));
     const [, launch] = launches[i];
-    assert.deepEqual(launch.argv, preset.run, preset.name);
+    assert.deepEqual(launch.argv, preset.key === "pstack" ? pstackPreset(" --mode interactive") : preset.run, preset.name);
+    if (preset.key === "pstack")
+      assert.equal(store.get("erik-conversations.launch-profiles.v1").workspaces.find(w => w.preset === "pstack").fields.autopilot, false);
     const tab = preset.key, address = `t${i}`;
     space.tabs.push({ id: tab, index: i + 1, panes: 1, named: true, name: launch.name });
     panes.push({ tab, pane: `p${i}`, terminal: address, program: { key: "shell" } });

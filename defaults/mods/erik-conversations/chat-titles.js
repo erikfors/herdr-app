@@ -1,6 +1,7 @@
 import { spaces, panes, agents, terminals, shared, setShared } from "herdr";
 import { machineReady } from "./shared-state.js";
 import { registerChatLaunchObserver, hasLaunchProfileAdapter, chatLaunchTitle } from "./chat-launcher.js";
+import { pstackLoader } from "./profile-helpers.js";
 
 let enabled = false;
 // Receipts whose origin this mount has seen, so a later different process retires them.
@@ -28,21 +29,9 @@ function copilotLauncher(argv) {
     const flags = argv.slice(1, -1).join(" ");
     if (flags === "-NoExit -Command" || flags === "-NoLogo -NoExit -Command")
       return copilotLauncher(powershellWords(argv.at(-1)));
-    if (argv.length === 6 && flags === "-NoLogo -NoProfile -NoExit -Command" && pstackLoader(argv[5])) return "pstack";
+    if (pstackLoader(argv, { allowMode: true })) return "pstack";
   }
   return null;
-}
-
-function pstackLoader(line) {
-  if (typeof line !== "string" || /[\r\n\u2018-\u201b]/.test(line)) return false;
-  const [home, budget, skills, session, command, extra] = line.split("; ");
-  if (!command || extra !== undefined || !/^\$env:COPILOT_HOME = '[a-z]:\\[^']+'$/i.test(home) ||
-      !/^\$env:SKILL_CHAR_BUDGET = '\d+'$/.test(budget) ||
-      skills !== "Remove-Item Env:\\COPILOT_SKILLS_DIRS -ErrorAction SilentlyContinue" ||
-      session !== "Remove-Item Env:\\COPILOT_AGENT_SESSION_ID -ErrorAction SilentlyContinue") return false;
-  const loader = /^& '[a-z]:\\[^']+\\node\.exe' '[a-z]:\\[^']+\\node_modules\\@github\\copilot\\npm-loader\.js' /i.exec(command);
-  return loader !== null && /^--no-auto-update --agent [\w.-]+ --model [\w.-]+ --reasoning-effort \w+ --add-dir '[a-z]:\\[^']+'$/i
-    .test(command.slice(loader[0].length));
 }
 
 // The words back from the app's `powershell_line` (`& 'a' 'it''s'`), or null for any other command.

@@ -106,8 +106,11 @@ export function createLaunchProfileService(host) {
       return failure("model-required", "reasoning", "Choose a model first.");
     }
     if (draft.reasoning !== null) argv.push("--reasoning-effort", draft.reasoning);
-    if (draft.autopilot !== null)
-      argv.push("--mode", draft.autopilot ? "autopilot" : "interactive");
+    if (draft.autopilot !== null) {
+      const mode = draft.autopilot ? "autopilot" : "interactive";
+      if (runtime.source === "pstack-help") argv[argv.length - 1] += ` --mode ${mode}`;
+      else argv.push("--mode", mode);
+    }
     argv.push(...connections.argv);
     if (runtime.source === "copilot-help" &&
         (draft.model !== null || draft.reasoning !== null || draft.autopilot !== null || connections.argv.length > 0)) {
