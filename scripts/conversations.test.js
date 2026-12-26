@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { createLaunchProfileService } from "../defaults/mods/erik-conversations/launch-profiles.js";
+import { createLaunchProfileHost } from "../defaults/mods/erik-conversations/launch-profile-host.js";
 import { projectChatProfile } from "../defaults/mods/erik-conversations/chat-profile-view.js";
 import { createChatProfileBinding, ChatProfileDraft, describeLegacyChatProfile } from "../defaults/mods/erik-conversations/chat-profile-binding.js";
 import { createStoredLaunchProfileService } from "../defaults/mods/erik-conversations/stored-profile-service.js";
@@ -3399,11 +3400,16 @@ test("runtime title: an untitled Copilot chat shows the session title Copilot ge
   assert.ok(f.ui.text.includes("Chat 1"));
   f.title("GitHub Copilot"); await f.ui.settle();
   assert.ok(f.ui.text.includes("Chat 1"), "before the first prompt");
+  f.terminal.turn = 0;
   f.title("Plan a birthday party for my cat - GitHub Copilot"); await f.ui.settle();
   assert.ok(f.ui.text.includes("Plan a birthday party for my cat"));
+  f.terminal.turn = 1;
   f.title("Plan Cat Birthday Party - GitHub Copilot"); await f.ui.settle();
   assert.ok(f.ui.text.includes("Plan Cat Birthday Party"));
   assert.ok(!f.ui.text.includes("GitHub Copilot") && !f.ui.text.includes("for my cat"));
+  f.terminal.turn = 2;
+  f.title("Compare Party Supplies - GitHub Copilot"); await f.ui.settle();
+  assert.ok(f.ui.text.includes("Plan Cat Birthday Party"), "later turns keep the first title");
   f.title("Copilot"); await f.ui.settle();
   assert.ok(f.ui.text.includes("Plan Cat Birthday Party"), "a generic title never replaces a real one");
   assert.equal(f.calls.filter(([cmd]) => cmd === "tab.rename").length, 1, "only launcher token cleanup");
@@ -3418,42 +3424,120 @@ test("runtime title: a chat that keeps its launch token name still shows the gen
   assert.ok(f.open().text.includes("My own name") && !f.open().text.includes("Repair Fictional Parser"));
 });
 
-test("runtime title: a Copilot that reports after the tab opens, through the Windows npm shim, still enrolls", async () => {
+test("runtime title: reopening Conversations while the Windows npm shim starts keeps it enrolling", async () => {
   let reported = false;
   const f = await titleFixture({ host: { agents: () => reported ? [f.agent] : [] }, beforeBind({ terminal }) {
     terminal.argv = ["C:\\fictional\\npm\\copilot.cmd"];
-    terminal.foreground = { pid: 77, argv: ["node", "C:\\fictional\\npm\\node_modules\\@github\\copilot\\npm-loader.js"] };
+    terminal.foreground = { pid: 78, argv: ["vim"] };
   } });
-  await f.ui.settle();
-  reported = true;
-  f.title("Fix Windows Titles - GitHub Copilot"); await f.ui.settle(); await f.ui.settle();
-  assert.ok(f.ui.text.includes("Fix Windows Titles"));
-  f.terminal.foreground = { pid: 78, argv: ["vim"] };
-  f.title("Another program's title"); await f.ui.settle();
-  assert.ok(f.ui.text.includes("Fix Windows Titles"), "another foreground program is not Copilot");
-});
-
-test("runtime title: a Copilot the app starts inside PowerShell still enrolls", async () => {
-  const shell = "C:\\fictional\\pwsh.exe";
-  const line = "& 'C:\\fictional\\npm\\@github\\copilot-win32-x64\\copilot.exe' '--model' 'fictional'";
-  const f = await titleFixture({ beforeBind({ terminal }) {
-    terminal.argv = [shell, "-NoExit", "-Command", line];
-    terminal.foreground = { pid: terminal.pid, argv: [shell, "-NoExit", "-Command", line] };
-  } });
-  f.title("Name Chats Automatically - GitHub Copilot"); await f.ui.settle();
-  assert.ok(f.ui.text.includes("Name Chats Automatically"));
-  f.terminal.foreground = { pid: 78, argv: [shell, "-NoExit", "-Command", "& 'vim'"] };
-  f.title("Another program's title"); await f.ui.settle();
-  assert.ok(f.ui.text.includes("Name Chats Automatically"), "a shell running another program is not Copilot");
-});
-
-test("runtime title: reopening Conversations views while a chat starts keeps it enrolling", async () => {
-  let reported = false;
-  const f = await titleFixture({ host: { agents: () => reported ? [f.agent] : [] } });
   f.ui.configureChatTitles(true); await f.ui.settle();
   reported = true;
-  f.title("Survive Overlay Init - GitHub Copilot"); await f.ui.settle();
-  assert.ok(f.ui.text.includes("Survive Overlay Init"));
+  f.title("Another program's title"); await f.ui.settle();
+  assert.deepEqual(f.ui.textAt("chat-new"), ["Chat 1"]);
+  f.terminal.foreground = { pid: 77, argv: ["node", "C:\\fictional\\npm\\node_modules\\@github\\copilot\\npm-loader.js"] };
+  f.title("Fix Windows Titles - GitHub Copilot"); await f.ui.settle();
+  assert.deepEqual(f.ui.textAt("chat-new"), ["Fix Windows Titles"]);
+});
+
+function pstackPreset(suffix = "") {
+  const line = "$env:COPILOT_HOME = 'C:\\Profile'; $env:SKILL_CHAR_BUDGET = '60000'; " +
+    "Remove-Item Env:\\COPILOT_SKILLS_DIRS -ErrorAction SilentlyContinue; " +
+    "Remove-Item Env:\\COPILOT_AGENT_SESSION_ID -ErrorAction SilentlyContinue; " +
+    "& 'C:\\Program Files\\nodejs\\node.exe' 'C:\\npm\\node_modules\\@github\\copilot\\npm-loader.js' " +
+    "--no-auto-update --agent poteto --model fictional --reasoning-effort high --add-dir 'C:\\Profile'";
+  return ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    "-NoLogo", "-NoProfile", "-NoExit", "-Command", line + suffix];
+}
+
+const powershellLine = run => "& " + run.map(word => `'${word.replaceAll("'", "''")}'`).join(" ");
+const titlePrograms = JSON.parse(read("programs.json")).programs;
+
+function pstackChat({ machine = null, suffix, title } = {}) {
+  const run = pstackPreset(suffix);
+  const argv = ["pwsh.exe", "-NoExit", "-Command", powershellLine(run)];
+  return titleFixture({ key: "pstack", run, argv, machine, title, beforeBind({ pane, agent, terminal }) {
+    pane.program = agent.program = terminal.program = { key: "copilot" };
+    terminal.foreground = { pid: terminal.pid, argv };
+  } });
+}
+
+test("runtime title: New chat keeps Copilot, Hermes and delayed Pstack reports on their own rows", async () => {
+  const calls = [], store = new Map(), panes = [], terminals = [], agents = [];
+  const space = { id: "s", active: true, machine: null, folder: "C:\\Orchard", tabs: [] };
+  const presets = [
+    { key: "copilot", ...titlePrograms.copilot },
+    { key: "hermes", ...titlePrograms.hermes },
+    { key: "pstack", name: "Pstack", run: pstackPreset() },
+  ];
+  const host = {
+    nativeProfiles: true, spaces: () => [space], machines: () => [{ name: null, layout: "ready" }],
+    panes: () => panes, terminals: () => terminals, agents: () => agents,
+    workspaceLaunchFolder: () => ({}), exec: async () => ({ code: 1 }),
+    knownAgents: async () => presets.map(preset => ({ ...preset, installed: true })),
+    createNativeLaunchProfileService: options => createStoredLaunchProfileService({
+      ...createLaunchProfileHost(host), ...options,
+      shared: key => store.get(key), setShared: (key, value) => store.set(key, value),
+    }),
+  };
+  const open = () => mount(null, [space], calls, store, host);
+  const ui = open();
+  for (const [i, preset] of presets.entries()) {
+    ui.click("new-chat"); await ui.idle();
+    ui.click("chat-advanced-settings");
+    const editor = ui.openOverlay(); await editor.idle();
+    editor.click("advanced-agent"); await editor.settle();
+    editor.click(`advanced-agent-option-${i}`); await editor.idle();
+    editor.click("advanced-apply"); await ui.idle();
+    await ui.click("chat-submit"); await ui.idle();
+    const launches = calls.filter(chatLaunch);
+    assert.equal(launches.length, i + 1, ui.text.join("\n"));
+    const [, launch] = launches[i];
+    assert.deepEqual(launch.argv, preset.run, preset.name);
+    const tab = preset.key, address = `t${i}`;
+    space.tabs.push({ id: tab, index: i + 1, panes: 1, named: true, name: launch.name });
+    panes.push({ tab, pane: `p${i}`, terminal: address, program: { key: "shell" } });
+    const argv = ["pwsh.exe", "-NoExit", "-Command", powershellLine(launch.argv)];
+    terminals.push({ address, state: "live", pid: 41 + i, created_ms: 99 + i, turn: 0,
+      argv, foreground: { pid: 41 + i, argv } });
+    await ui.idle();
+  }
+  function report(i, key, title) {
+    const pane = panes[i], terminal = terminals[i];
+    const agent = { address: terminal.address, space: "s", tab: pane.tab, pane: pane.pane, status: "done" };
+    terminal.turn++;
+    agents[i] = agent;
+    for (const source of [pane, terminal, agent]) Object.assign(source, { program: { key }, title });
+  }
+  const rows = view => presets.map(({ key }) => view.sidebar.textAt(`chat-${key}`).join(""));
+  assert.deepEqual(rows(ui), ["Chat 1", "Chat 2", "Chat 3"]);
+  report(0, "copilot", "Orchard Planning - GitHub Copilot");
+  await ui.settle();
+  assert.deepEqual(rows(ui), ["Orchard Planning", "Chat 2", "Chat 3"]);
+  report(1, "hermes", "");
+  report(2, "copilot", "Apple Orchard Selection - GitHub Copilot");
+  await ui.settle();
+  assert.deepEqual(rows(ui), ["Orchard Planning", "Chat 2", "Apple Orchard Selection"]);
+  report(2, "copilot", "Another topic - GitHub Copilot");
+  assert.deepEqual(rows(open()), ["Orchard Planning", "Chat 2", "Apple Orchard Selection"]);
+  terminals[2] = { ...terminals[2], pid: 99, foreground: null };
+  await ui.settle();
+  assert.deepEqual(rows(ui), ["Orchard Planning", "Chat 2", "Chat 3"]);
+});
+
+test("runtime title: Pstack requires the local loader alone and respects pending and supplied names", async () => {
+  for (const options of [{ machine: "other" }, { suffix: "; & 'other.exe'" }]) {
+    const f = await pstackChat(options);
+    f.title("Unrelated title - GitHub Copilot"); await f.ui.settle();
+    assert.ok(f.ui.text.includes("Chat 1"));
+  }
+  const pending = await pstackChat();
+  pending.tab.named = true;
+  pending.tab.name = "My orchard";
+  pending.title("Late title - GitHub Copilot"); await pending.ui.settle();
+  assert.ok(pending.open().text.includes("My orchard"));
+  const named = await pstackChat({ title: "My garden" });
+  named.title("Automatic title - GitHub Copilot"); await named.ui.settle();
+  assert.ok(named.open().text.includes("My garden"));
 });
 
 test("runtime title: enrollment stops waiting when the chat never reports", async () => {
@@ -3504,59 +3588,46 @@ async function titleFixture(options = {}) {
     title(value) { pane.title = terminal.title = agent.title = value; } };
 }
 
-const unsupported = { native: false, powershell: false, wsl: false, remoteWindows: false, remoteUnix: false };
-const firstPromptTitles = {
-  claude: unsupported, codex: unsupported, pi: unsupported, pig: unsupported,
-  opencode: unsupported, cursor: unsupported, amp: unsupported, grok: unsupported,
-  "dsh-tui": unsupported, goose: unsupported, antigravity: unsupported, kimi: unsupported,
-  kiro: unsupported, hermes: unsupported, qoder: unsupported, crush: unsupported,
-  gemini: unsupported, omp: unsupported, shell: unsupported,
-  copilot: { native: true, powershell: true, wsl: false, remoteWindows: true, remoteUnix: false },
-};
-const shippedLaunchers = Object.entries(JSON.parse(read("programs.json")).programs)
-  .filter(([, entry]) => entry.run?.length);
-shippedLaunchers.push(["shell", { run: [] }]);
-
-test("runtime title: every shipped launcher declares first-prompt title support", () => {
-  assert.deepEqual(Object.keys(firstPromptTitles).sort(), shippedLaunchers.map(([key]) => key).sort());
+test("runtime title: shipped agents without title support keep the fallback for their own terminal labels", async () => {
+  const fallback = ["claude", "codex", "pi", "pig", "opencode", "cursor", "amp", "grok", "dsh-tui",
+    "goose", "antigravity", "kimi", "kiro", "hermes", "qoder", "crush", "gemini", "omp"];
+  const shipped = Object.keys(titlePrograms).filter(key => titlePrograms[key].run?.length);
+  assert.deepEqual(shipped.sort(), ["copilot", ...fallback].sort(), "declare title support for every shipped agent");
+  for (const key of fallback) {
+    const { run, name } = titlePrograms[key];
+    const f = await titleFixture({ key, run, argv: ["pwsh.exe", "-NoExit", "-Command", powershellLine(run)] });
+    assert.deepEqual(f.calls[0][1].argv, run, key);
+    f.title(`${name} workspace`); await f.ui.settle();
+    assert.deepEqual(f.ui.textAt("chat-new"), ["Chat 1"], key);
+  }
+  const shell = await titleFixture({ key: "shell", run: [], argv: ["pwsh.exe"], host: { agents: () => [] } });
+  shell.title("PowerShell"); await shell.ui.settle();
+  assert.deepEqual(shell.ui.textAt("chat-new"), ["Chat 1"]);
 });
 
-for (const [key, { run }] of shippedLaunchers) {
-  test(`runtime title: ${key} on native, PowerShell, WSL and remote machines`, async () => {
-    const line = "& " + run.map(word => `'${word.replaceAll("'", "''")}'`).join(" ");
-    const paths = {
-      native: { argv: run.length ? run : ["pwsh.exe"] },
-      powershell: { argv: ["pwsh.exe", "-NoExit", "-Command", line] },
-      wsl: { argv: ["/bin/bash", "-lic", '"$@"; exec "$0" -li', "/bin/bash", ...run] },
-      remoteWindows: { machine: "win", argv: ["powershell.exe", "-NoLogo", "-NoExit", "-Command", line] },
-      remoteUnix: { machine: "box", argv: ["sh", "-c", `exec "$SHELL" -lic '"$@"; exec "$0" -li' "$SHELL" "$@"`, "sh", ...run] },
-    };
-    for (const [path, process] of Object.entries(paths)) {
-      const f = await titleFixture({ key, run, ...process });
-      assert.deepEqual(f.calls[0][1].argv ?? [], run, path);
-      assert.ok(f.ui.text.includes("Chat 1"), path);
-      f.title("Plan fictional gardens - GitHub Copilot"); await f.ui.settle();
-      const supported = firstPromptTitles[key][path];
-      assert.equal(typeof supported, "boolean", path);
-      assert.ok(f.ui.text.includes(supported ? "Plan fictional gardens" : "Chat 1"), path);
-      if (!supported) continue;
-      f.terminal.pid++;
-      f.title("Replacement session - GitHub Copilot"); await f.ui.settle();
-      assert.ok(f.ui.text.includes("Chat 1"), path);
+test("runtime title: Copilot recognizes Windows shell wrappers but not WSL or remote Unix", async () => {
+  const { run } = titlePrograms.copilot;
+  const line = powershellLine(["C:\\Program Files\\Copilot\\copilot.exe", "--model", "fictional"]);
+  for (const [machine, argv, expected] of [
+    [null, ["pwsh.exe", "-NoExit", "-Command", line], "Plan gardens"],
+    ["win", ["powershell.exe", "-NoLogo", "-NoExit", "-Command", line], "Plan gardens"],
+    [null, ["/bin/bash", "-lic", '"$@"; exec "$0" -li', "/bin/bash", ...run], "Chat 1"],
+    ["box", ["sh", "-c", `exec "$SHELL" -lic '"$@"; exec "$0" -li' "$SHELL" "$@"`, "sh", ...run], "Chat 1"],
+  ]) {
+    const f = await titleFixture({ machine, run, argv });
+    f.title("Plan gardens - GitHub Copilot"); await f.ui.settle();
+    assert.ok(f.ui.text.includes(expected), argv[0]);
+  }
+});
 
-      const manual = await titleFixture({ key, run, ...process, title: "Personal notes" });
-      manual.title("Generated elsewhere - GitHub Copilot"); await manual.ui.settle();
-      assert.ok(manual.ui.text.includes("Personal notes"), path);
-    }
-  });
-}
-
-test("runtime title: generic, correlation and inconsistent observations retain fallback", async () => {
+test("runtime title: generic, host, correlation and inconsistent observations retain fallback", async () => {
   const f = await titleFixture();
   assert.ok(f.ui.text.includes("Chat 1"));
   for (const title of ["Copilot", "Copilot CLI", "GitHub Copilot", "Working...", "Idle", "t",
     "Chat pending fictional-marker", "Workspace fictional-abcdefgh",
-    "/fictional/project", "C:\\fictional\\project", "bad\u0007title", "x".repeat(513), ""]) {
+    "/fictional/project", "C:\\fictional\\project", "bad\u0007title", "x".repeat(513), "",
+    "me@build-box", "me@build-box:~/repo", "ssh build-box", "ssh://me@build-box",
+    "build-box:/fictional/repo", "build-box.example.test", "192.0.2.10"]) {
     f.title(title); await f.ui.settle();
     assert.ok(f.ui.text.includes("Chat 1"), JSON.stringify(title));
   }
@@ -3564,17 +3635,6 @@ test("runtime title: generic, correlation and inconsistent observations retain f
   f.agent.seq = 900;
   await f.ui.settle();
   assert.ok(f.ui.text.includes("Chat 1"), "agent status seq is not a title revision");
-  f.title("A verified subsequent intent"); await f.ui.settle();
-  assert.ok(f.ui.text.includes("A verified subsequent intent"));
-});
-
-test("runtime title: generic SSH and host labels stay neutral while real intent mentioning a host remains eligible", async () => {
-  const f = await titleFixture();
-  for (const title of ["me@build-box", "me@build-box:~/repo", "ssh build-box",
-    "ssh://me@build-box", "build-box:/fictional/repo", "build-box.example.test", "192.0.2.10"]) {
-    f.title(title); await f.ui.settle();
-    assert.ok(f.ui.text.includes("Chat 1"), title);
-  }
   f.title("Repair user@host parsing in SSH connections"); await f.ui.settle();
   assert.ok(f.ui.text.includes("Repair user@host parsing in SSH connections"));
   assert.equal(f.calls.filter(([cmd]) => cmd === "tab.rename").length, 1, "only launcher cleanup");
@@ -3618,7 +3678,7 @@ test("runtime title: only the unique originating process can arm adoption, and r
         if (kind === "wrong-address") agent.address = "another";
         if (kind === "unsupported") terminal.program = { key: "shell" };
         if (kind === "missing-pid") delete terminal.pid;
-        if (kind === "foreground") terminal.foreground = { pid: 99, argv: ["vim"] };
+        if (kind === "foreground") terminal.foreground = { pid: 99, argv: ["pwsh.exe", "-NoExit", "-Command", "& 'vim'"] };
         if (kind === "malformed-argv") terminal.argv = [{}];
       },
     });
@@ -3890,7 +3950,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   const handles = new Map();
   const overlayViews = overrides.overlayViews ?? new Map();
   const runtimeHost = overrides.runtimeHost ?? {};
-  const nativeNodes = new WeakMap();
+  const nativeNodes = new WeakMap(), nodesById = new Map();
   const text = [], tips = [], labels = [], inputs = [], backgrounds = new Map();
   let view, stopped = 0, dirty = false, snapshot, renderCount = 0;
   function element() {
@@ -3907,7 +3967,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
       if (node.parented) throw new Error("element was already added to a parent; elements are single-use values");
       if (key === "child") adopt(args[0]);
       if (key === "children") args[0].forEach(adopt);
-      if (key === "id") id = args[0];
+      if (key === "id") { id = args[0]; nodesById.set(id, el); }
       if (key === "bg" && id) backgrounds.set(id, args[0]);
       if (key === "on_click") events.set(id, args[0]);
       if (key === "checked") checked = args[0];
@@ -4058,11 +4118,13 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
     labels.length = 0;
     text.length = 0;
     events.clear();
+    nodesById.clear();
     backgrounds.clear();
     runtimeHost.element = element;
     snapshot = withContext(cx => view.render(cx)); ++renderCount;
   }
   const own = { text, tips, labels, get visibleText() { return materialized(snapshot).text; }, get renderCount() { return renderCount; },
+  textAt: id => materialized(nodesById.get(id)).text,
   get inputCount() { return inputs.length; }, get view() { return view; }, get stopped() { return stopped; }, has: id => events.has(id),
   bg: id => backgrounds.get(id),
   configureLaunchProfiles: adapter => host.configureChatLauncher(adapter),

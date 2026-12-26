@@ -298,12 +298,15 @@ publishes a session title, then shows that title.
 
 Enrollment starts at the launcher's unique new-tab token match and stays armed for
 up to 120 seconds while the Copilot process starts and reports. It needs an empty
-requested name and the Copilot agent. Arming waits until there is exactly one
+requested name and the Copilot or local Pstack preset. Arming waits until there is exactly one
 terminal pane, one matching workspace/tab/pane/address agent report, and one live
 raw terminal, all identifying Copilot. The terminal argv must identify `copilot` or
 `github-copilot` (with an optional `.exe`, `.cmd`, `.bat` or `.ps1`) and provide a
 positive PID. The app's own Windows wrapper, `pwsh -NoExit -Command "& '<copilot>' ..."`
 (how agents start inside the interactive shell), counts when the command it runs is Copilot.
+For local `pstack`, the inner PowerShell command must set the profile and skill
+budget, clear the two inherited Copilot variables, then run Node with GitHub
+Copilot's `npm-loader.js` and the preset flags. A preset name alone is not proof.
 A foreground process with another PID is accepted only when it is
 Copilot itself (Windows' npm shim runs `node .../@github/copilot/npm-loader.js`);
 any other foreground program is rejected. The terminal must be absent from the
@@ -311,8 +314,10 @@ bounded pre-dispatch snapshot (at most 512 identities). Renaming the tab or clos
 it while armed cancels enrollment.
 
 Copilot first sets the title to the raw prompt, then within seconds to a generated
-session title, both suffixed with ` - GitHub Copilot`. The suffix is stripped and the
-display follows the current eligible title from that same origin/process. Generic
+session title, both suffixed with ` - GitHub Copilot`. The sidebar strips the suffix.
+While the terminal reports zero completed turns, the title is a preview. The
+first eligible title after that, or the first eligible title if the core omits
+the turn count, stays fixed across later turns and reloads. Generic
 program/status strings, terminal addresses, paths, user@host/SSH/host labels,
 correlation markers, control characters and overlong text are ineligible, so a
 generic title never replaces a real one. Native `tab.named` always wins (except the
@@ -333,7 +338,7 @@ process exited or metadata is temporarily absent) keeps the last title. Process
 identity is not an authenticated conversation ID: PID reuse cannot be proved away
 by these snapshots. Under the PowerShell wrapper the PID is the shell's (the core
 reports that shell as the foreground while Copilot runs), so a Copilot restarted by
-hand in the same tab counts as the same origin and its title is shown.
+hand in the same tab counts as the same origin. It cannot replace a saved title.
 
 Verified against Copilot CLI 1.0.129 in an isolated herdr core: the terminal title
 went `GitHub Copilot` → `<prompt> - GitHub Copilot` → `Plan Cat Birthday Party -

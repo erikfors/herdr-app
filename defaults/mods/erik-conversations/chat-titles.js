@@ -19,19 +19,30 @@ export function configureChatTitles(value) {
   enabled = value === true; verified.clear(); arming.clear();
 }
 
-// Copilot itself, (on Windows) the node process its npm shim starts, or the app's own
-// PowerShell wrapper `pwsh -NoExit -Command "& 'copilot' ..."` around either.
-function copilotCommand(argv) {
-  if (!Array.isArray(argv) || typeof argv[0] !== "string") return false;
+function copilotLauncher(argv) {
+  if (!Array.isArray(argv) || typeof argv[0] !== "string") return null;
   const executable = argv[0].split(/[\\/]/).pop().toLowerCase().replace(/\.(?:exe|cmd|bat|ps1)$/, "");
-  if (["copilot", "github-copilot"].includes(executable)) return true;
+  if (["copilot", "github-copilot"].includes(executable)) return "copilot";
+  if (executable === "node" && typeof argv[1] === "string" && /[\\/]@github[\\/]+copilot[\\/]/i.test(argv[1])) return "copilot";
   if (["pwsh", "powershell"].includes(executable)) {
     const flags = argv.slice(1, -1).join(" ");
-    if (flags !== "-NoExit -Command" && flags !== "-NoLogo -NoExit -Command") return false;
-    const words = powershellWords(argv.at(-1));
-    return words !== null && copilotCommand(words);
+    if (flags === "-NoExit -Command" || flags === "-NoLogo -NoExit -Command")
+      return copilotLauncher(powershellWords(argv.at(-1)));
+    if (argv.length === 6 && flags === "-NoLogo -NoProfile -NoExit -Command" && pstackLoader(argv[5])) return "pstack";
   }
-  return executable === "node" && typeof argv[1] === "string" && /[\\/]@github[\\/]+copilot[\\/]/i.test(argv[1]);
+  return null;
+}
+
+function pstackLoader(line) {
+  if (typeof line !== "string" || /[\r\n\u2018-\u201b]/.test(line)) return false;
+  const [home, budget, skills, session, command, extra] = line.split("; ");
+  if (!command || extra !== undefined || !/^\$env:COPILOT_HOME = '[a-z]:\\[^']+'$/i.test(home) ||
+      !/^\$env:SKILL_CHAR_BUDGET = '\d+'$/.test(budget) ||
+      skills !== "Remove-Item Env:\\COPILOT_SKILLS_DIRS -ErrorAction SilentlyContinue" ||
+      session !== "Remove-Item Env:\\COPILOT_AGENT_SESSION_ID -ErrorAction SilentlyContinue") return false;
+  const loader = /^& '[a-z]:\\[^']+\\node\.exe' '[a-z]:\\[^']+\\node_modules\\@github\\copilot\\npm-loader\.js' /i.exec(command);
+  return loader !== null && /^--no-auto-update --agent [\w.-]+ --model [\w.-]+ --reasoning-effort \w+ --add-dir '[a-z]:\\[^']+'$/i
+    .test(command.slice(loader[0].length));
 }
 
 // The words back from the app's `powershell_line` (`& 'a' 'it''s'`), or null for any other command.
@@ -73,14 +84,17 @@ function origin(space, tab, sources) {
       typeof pane.terminal !== "string" || !pane.terminal || pane.terminal.length > 512 ||
       pane.program?.key !== "copilot") return null;
   const terminal = sources.terminals.get(pane.terminal), agent = sources.agents.get(tab.id);
+  const launcher = copilotLauncher(terminal?.argv);
   if (!agent || terminal?.state !== "live" || !Number.isSafeInteger(terminal.pid) || terminal.pid <= 0 ||
-      !copilotCommand(terminal.argv) || terminal.program?.key !== "copilot" ||
-      (terminal.foreground != null && terminal.foreground.pid !== terminal.pid && !copilotCommand(terminal.foreground.argv)) ||
+      !launcher || terminal.program?.key !== "copilot" ||
       agent.address !== pane.terminal || agent.pane !== pane.pane || agent.space !== space.id ||
       agent.program?.key !== "copilot") return null;
+  const foreground = terminal.foreground;
+  if (foreground != null && foreground.pid !== terminal.pid &&
+      ![launcher, "copilot"].includes(copilotLauncher(foreground.argv))) return null;
   const title = typeof terminal.title === "string" && terminal.title.length <= 512 &&
     pane.title === terminal.title && agent.title === terminal.title ? terminal.title : null;
-  return { pane: pane.pane, terminal: pane.terminal, pid: terminal.pid, title };
+  return { pane: pane.pane, terminal: pane.terminal, pid: terminal.pid, launcher, title, preview: terminal.turn === 0 };
 }
 
 // Copilot titles the terminal "<session title> - GitHub Copilot" once a prompt is in.
@@ -115,7 +129,8 @@ function savedReceipt(space, tab, key) {
 }
 
 registerChatLaunchObserver(launch => {
-  if (!active() || launch.title !== "" || launch.agentKey !== "copilot" ||
+  const supported = launch.agentKey === "copilot" || (launch.agentKey === "pstack" && launch.machine === null);
+  if (!active() || launch.title !== "" || !supported ||
       !Array.isArray(launch.beforeTerminals) || launch.beforeTerminals.length > 512 ||
       !launch.beforeTerminals.every(id => typeof id === "string" && id.length > 0 && id.length <= 512)) return;
   const key = titleKey({ machine: launch.machine, id: launch.workspaceId }, { id: launch.tab });
@@ -135,10 +150,10 @@ function arm(key, all, sources) {
   const source = origin(space, tab, sources());
   if (!source) return;
   arming.delete(key);
-  if (launch.beforeTerminals.includes(source.terminal)) return;
+  if (source.launcher !== launch.agentKey || launch.beforeTerminals.includes(source.terminal)) return;
   setShared(key, { schemaVersion: 1, machine: launch.machine, workspaceId: space.id,
     tab: tab.id, token: launch.token, pane: source.pane, terminal: source.terminal,
-    pid: source.pid, initialTitle: source.title ?? "", title: sessionTitle(source), manual: false });
+    pid: source.pid, initialTitle: source.title ?? "", title: source.preview ? null : sessionTitle(source), manual: false });
   verified.add(key);
 }
 
@@ -170,8 +185,8 @@ export function reconcileChatTitles(all) {
         continue;
       }
       verified.add(key);
-      const title = sessionTitle(source) ?? receipt.title;
-      if (title !== receipt.title) setShared(key, { ...receipt, title });
+      const title = receipt.title ?? sessionTitle(source);
+      if (!source.preview && title !== receipt.title) setShared(key, { ...receipt, title });
       if (title) titles.set(tab, title);
     }
   }
