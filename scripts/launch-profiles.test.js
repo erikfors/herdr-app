@@ -284,6 +284,41 @@ test("unfocused descriptions use verified source panes and reject ambiguous fall
   assert.equal(unique.value.target.folder, "/source-a");
 });
 
+test("local Pstack starts Copilot in the selected mode inside its PowerShell command", async () => {
+  const node = "C:\\Program Files\\nodejs\\node.exe", loader = "C:\\npm\\node_modules\\@github\\copilot\\npm-loader.js";
+  const command = "$env:COPILOT_HOME = 'C:\\Profile'; $env:SKILL_CHAR_BUDGET = '60000'; " +
+    "Remove-Item Env:\\COPILOT_SKILLS_DIRS -ErrorAction SilentlyContinue; " +
+    "Remove-Item Env:\\COPILOT_AGENT_SESSION_ID -ErrorAction SilentlyContinue; " +
+    `& '${node}' '${loader}' --no-auto-update --agent poteto --model fictional --reasoning-effort high --add-dir 'C:\\Profile'`;
+  const shell = ["powershell.exe", "-NoLogo", "-NoProfile", "-NoExit", "-Command"];
+  let run = [...shell, command], help = "      --mode <mode>\n          Set the initial agent mode [possible values: interactive, plan, autopilot]";
+  const adapter = createLaunchProfileHost({
+    knownAgents: async () => [{ key: "pstack", installed: true, run }],
+    exec: async (file, args) => {
+      assert.deepEqual([file, ...args], [node, loader, "--no-auto-update", "--help"]);
+      return { code: 0, stdout: help };
+    },
+  });
+  const local = { ...target, machine: null, preset: "pstack" };
+  const service = createLaunchProfileService({ ...adapter, captureTarget: () => local });
+  const describe = async () => (await service.describeLaunchProfile(local)).value;
+  const description = await describe();
+  assert.equal(description.capabilities.autopilot.status, "ready");
+  assert.equal(description.draft.autopilot, true);
+  const prepare = autopilot => service.prepareProfileLaunch({ description, draft: { ...description.draft, autopilot },
+    attemptId: "pstack", order: 1 });
+  assert.deepEqual((await prepare(true)).value.native.argv, [...shell, command + " --mode autopilot"]);
+  assert.deepEqual((await prepare(false)).value.native.argv, [...shell, command + " --mode interactive"]);
+  assert.deepEqual((await prepare(null)).value.native.argv, [...shell, command]);
+  assert.equal((await adapter.readRuntime({ ...local, machine: "remote" })).flags.mode, undefined);
+  run = [...shell, command + "; & 'other.exe'"];
+  assert.equal((await describe()).capabilities.autopilot.status, "unsupported");
+  assert.equal((await prepare(true)).code, "stale-runtime");
+  run = [...shell, command];
+  help = "      --mode <mode>\n          [possible values: interactive, plan]\n      --autopilot\n          Start in autopilot mode";
+  assert.equal((await describe()).capabilities.autopilot.status, "unsupported");
+});
+
 test("configured command wrappers remain launchable without probing a different executable", async () => {
   let probes = 0;
   const adapter = createLaunchProfileHost({
