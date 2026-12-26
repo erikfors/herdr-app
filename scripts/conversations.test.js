@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { createLaunchProfileService } from "../defaults/mods/erik-conversations/launch-profiles.js";
+import { createLaunchProfileHost } from "../defaults/mods/erik-conversations/launch-profile-host.js";
 import { projectChatProfile } from "../defaults/mods/erik-conversations/chat-profile-view.js";
 import { createChatProfileBinding, ChatProfileDraft, describeLegacyChatProfile } from "../defaults/mods/erik-conversations/chat-profile-binding.js";
 import { createStoredLaunchProfileService } from "../defaults/mods/erik-conversations/stored-profile-service.js";
@@ -3452,20 +3453,68 @@ test("runtime title: a Copilot the app starts inside PowerShell still enrolls", 
   assert.ok(f.ui.text.includes("Name Chats Automatically"), "a shell running another program is not Copilot");
 });
 
-function pstackChat({ machine = null, suffix = "", title } = {}) {
+function pstackPreset(suffix = "") {
   const line = "$env:COPILOT_HOME = 'C:\\Profile'; $env:SKILL_CHAR_BUDGET = '60000'; " +
     "Remove-Item Env:\\COPILOT_SKILLS_DIRS -ErrorAction SilentlyContinue; " +
     "Remove-Item Env:\\COPILOT_AGENT_SESSION_ID -ErrorAction SilentlyContinue; " +
     "& 'C:\\Program Files\\nodejs\\node.exe' 'C:\\npm\\node_modules\\@github\\copilot\\npm-loader.js' " +
     "--no-auto-update --agent poteto --model fictional --reasoning-effort high --add-dir 'C:\\Profile'";
-  const run = ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+  return ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
     "-NoLogo", "-NoProfile", "-NoExit", "-Command", line + suffix];
-  const argv = ["pwsh.exe", "-NoExit", "-Command", "& " + run.map(word => `'${word.replaceAll("'", "''")}'`).join(" ")];
+}
+
+const powershellLine = run => "& " + run.map(word => `'${word.replaceAll("'", "''")}'`).join(" ");
+
+function pstackChat({ machine = null, suffix, title } = {}) {
+  const run = pstackPreset(suffix);
+  const argv = ["pwsh.exe", "-NoExit", "-Command", powershellLine(run)];
   return titleFixture({ key: "pstack", run, argv, machine, title, beforeBind({ pane, agent, terminal }) {
     pane.program = agent.program = terminal.program = { key: "copilot" };
     terminal.foreground = { pid: terminal.pid, argv };
   } });
 }
+
+test("runtime title: production New chat names a Pstack chat from the dispatched command and a delayed Copilot report", async () => {
+  const calls = [], store = new Map(), panes = [], terminals = [], agents = [];
+  const space = { id: "s", active: true, machine: null, folder: "C:\\Orchard", tabs: [] };
+  const host = {
+    nativeProfiles: true, spaces: () => [space], machines: () => [{ name: null, layout: "ready" }],
+    panes: () => panes, terminals: () => terminals, agents: () => agents,
+    workspaceLaunchFolder: () => ({}), exec: async () => ({ code: 1 }),
+    knownAgents: async () => [{ key: "copilot", name: "Copilot", installed: true, run: ["copilot"] },
+      { key: "pstack", name: "Pstack", installed: true, run: pstackPreset() }],
+    createNativeLaunchProfileService: options => createStoredLaunchProfileService({
+      ...createLaunchProfileHost(host), ...options,
+      shared: key => store.get(key), setShared: (key, value) => store.set(key, value),
+    }),
+  };
+  const ui = mount(null, [space], calls, store, host);
+  ui.click("new-chat"); await ui.idle();
+  ui.click("chat-advanced-settings");
+  const editor = ui.openOverlay(); await editor.idle();
+  editor.click("advanced-agent"); await editor.settle();
+  editor.click("advanced-agent-option-1"); await editor.idle();
+  editor.click("advanced-apply"); await ui.idle();
+  await ui.click("chat-submit"); await ui.idle();
+  const launches = calls.filter(chatLaunch);
+  assert.equal(launches.length, 1, ui.text.join("\n"));
+  const [, launch] = launches[0];
+  assert.deepEqual(launch.argv, pstackPreset());
+  space.tabs.push({ id: "chat", index: 1, panes: 1, named: true, name: launch.name });
+  panes.push({ tab: "chat", pane: "p", terminal: "t", program: { key: "shell" } });
+  terminals.push({ address: "t", state: "live", pid: 41, created_ms: 99,
+    argv: ["pwsh.exe", "-NoExit", "-Command", powershellLine(launch.argv)] });
+  await ui.idle();
+  assert.ok(ui.sidebar.text.includes("Chat 1"));
+  agents.push({ address: "t", space: "s", tab: "chat", pane: "p" });
+  for (const source of [panes[0], terminals[0], agents[0]]) {
+    source.program = { key: "copilot" };
+    source.title = "Apple Orchard Selection - GitHub Copilot";
+  }
+  await ui.settle();
+  assert.ok(ui.sidebar.text.includes("Apple Orchard Selection"), "the Pstack sidebar row should show the Copilot title");
+  assert.ok(!ui.sidebar.text.includes("Chat 1"));
+});
 
 test("runtime title: local Pstack through both PowerShell wrappers keeps the first Copilot title across reload", async () => {
   const f = await pstackChat();
@@ -3571,7 +3620,7 @@ test("runtime title: every shipped launcher declares first-prompt title support"
 
 for (const [key, { run }] of shippedLaunchers) {
   test(`runtime title: ${key} on native, PowerShell, WSL and remote machines`, async () => {
-    const line = "& " + run.map(word => `'${word.replaceAll("'", "''")}'`).join(" ");
+    const line = powershellLine(run);
     const paths = {
       native: { argv: run.length ? run : ["pwsh.exe"] },
       powershell: { argv: ["pwsh.exe", "-NoExit", "-Command", line] },
