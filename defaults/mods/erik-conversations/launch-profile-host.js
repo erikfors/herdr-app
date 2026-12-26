@@ -63,7 +63,6 @@ export function createLaunchProfileHost(host) {
           if (!values.includes("interactive") || !values.includes("autopilot")) return base;
           return { ...base, flags: { mode: true }, source: "pstack-help" };
         }
-        // Wrappers/subcommands are still launchable, but their Copilot compatibility is unproven.
         if (target.preset !== "copilot" || !/^copilot(?:\.exe)?$/i.test(argv[0].split(/[\\/]/).at(-1)) ||
             (argv.length > 1 && !argv[1].startsWith("-")))
           return base;
