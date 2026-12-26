@@ -258,10 +258,11 @@ saves to selected supported groups. Native dispatch preserves inherited-folder
 fallback and newer focus. Remembering waits for a new native tab and live terminal,
 not merely a queued command. Internal correlation names are displayed as the
 requested title or neutral chat label without queued native renames.
-A Copilot chat started without a title shows "Chat N" until your first prompt,
-then the session title Copilot generates from it (display only; the native tab is
-never renamed). Native manual names always win; fallback remains neutral when the
-origin is uncertain. See the automatic-titles section of `docs/conversations.md`
+An unnamed Copilot chat, including one started with the local Pstack preset,
+shows "Chat N" until Copilot reports a useful title. The first turn can preview
+the prompt. The sidebar keeps the first title after that turn without renaming
+the native tab. Manual names always win. An uncertain origin keeps the fallback.
+See the automatic-titles section of `docs/conversations.md`
 in the source checkout.
 Launch-profile consumers use `mods/erik-conversations/profile-service.js` for
 read-only description and immutable argv preparation; dispatch remains native.
