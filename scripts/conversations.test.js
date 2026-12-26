@@ -3399,11 +3399,16 @@ test("runtime title: an untitled Copilot chat shows the session title Copilot ge
   assert.ok(f.ui.text.includes("Chat 1"));
   f.title("GitHub Copilot"); await f.ui.settle();
   assert.ok(f.ui.text.includes("Chat 1"), "before the first prompt");
+  f.terminal.turn = 0;
   f.title("Plan a birthday party for my cat - GitHub Copilot"); await f.ui.settle();
   assert.ok(f.ui.text.includes("Plan a birthday party for my cat"));
+  f.terminal.turn = 1;
   f.title("Plan Cat Birthday Party - GitHub Copilot"); await f.ui.settle();
   assert.ok(f.ui.text.includes("Plan Cat Birthday Party"));
   assert.ok(!f.ui.text.includes("GitHub Copilot") && !f.ui.text.includes("for my cat"));
+  f.terminal.turn = 2;
+  f.title("Compare Party Supplies - GitHub Copilot"); await f.ui.settle();
+  assert.ok(f.ui.text.includes("Plan Cat Birthday Party"), "later turns keep the first title");
   f.title("Copilot"); await f.ui.settle();
   assert.ok(f.ui.text.includes("Plan Cat Birthday Party"), "a generic title never replaces a real one");
   assert.equal(f.calls.filter(([cmd]) => cmd === "tab.rename").length, 1, "only launcher token cleanup");
@@ -3445,6 +3450,49 @@ test("runtime title: a Copilot the app starts inside PowerShell still enrolls", 
   f.terminal.foreground = { pid: 78, argv: [shell, "-NoExit", "-Command", "& 'vim'"] };
   f.title("Another program's title"); await f.ui.settle();
   assert.ok(f.ui.text.includes("Name Chats Automatically"), "a shell running another program is not Copilot");
+});
+
+function pstackChat({ machine = null, suffix = "", title } = {}) {
+  const line = "$env:COPILOT_HOME = 'C:\\Profile'; $env:SKILL_CHAR_BUDGET = '60000'; " +
+    "Remove-Item Env:\\COPILOT_SKILLS_DIRS -ErrorAction SilentlyContinue; " +
+    "Remove-Item Env:\\COPILOT_AGENT_SESSION_ID -ErrorAction SilentlyContinue; " +
+    "& 'C:\\Program Files\\nodejs\\node.exe' 'C:\\npm\\node_modules\\@github\\copilot\\npm-loader.js' " +
+    "--no-auto-update --agent poteto --model fictional --reasoning-effort high --add-dir 'C:\\Profile'";
+  const run = ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    "-NoLogo", "-NoProfile", "-NoExit", "-Command", line + suffix];
+  const argv = ["pwsh.exe", "-NoExit", "-Command", "& " + run.map(word => `'${word.replaceAll("'", "''")}'`).join(" ")];
+  return titleFixture({ key: "pstack", run, argv, machine, title, beforeBind({ pane, agent, terminal }) {
+    pane.program = agent.program = terminal.program = { key: "copilot" };
+    terminal.foreground = { pid: terminal.pid, argv };
+  } });
+}
+
+test("runtime title: local Pstack through both PowerShell wrappers keeps the first Copilot title across reload", async () => {
+  const f = await pstackChat();
+  assert.ok(f.ui.text.includes("Chat 1"));
+  f.title("Apple Orchard Selection - GitHub Copilot"); await f.ui.settle();
+  assert.ok(f.ui.text.includes("Apple Orchard Selection"));
+  f.title("Another topic - GitHub Copilot");
+  assert.ok(f.open().text.includes("Apple Orchard Selection"));
+  f.terminal.pid++;
+  await f.ui.settle();
+  assert.ok(f.ui.text.includes("Chat 1"));
+});
+
+test("runtime title: Pstack requires the local loader alone and respects pending and supplied names", async () => {
+  for (const options of [{ machine: "other" }, { suffix: "; & 'other.exe'" }]) {
+    const f = await pstackChat(options);
+    f.title("Unrelated title - GitHub Copilot"); await f.ui.settle();
+    assert.ok(f.ui.text.includes("Chat 1"));
+  }
+  const pending = await pstackChat();
+  pending.tab.named = true;
+  pending.tab.name = "My orchard";
+  pending.title("Late title - GitHub Copilot"); await pending.ui.settle();
+  assert.ok(pending.open().text.includes("My orchard"));
+  const named = await pstackChat({ title: "My garden" });
+  named.title("Automatic title - GitHub Copilot"); await named.ui.settle();
+  assert.ok(named.open().text.includes("My garden"));
 });
 
 test("runtime title: reopening Conversations views while a chat starts keeps it enrolling", async () => {
