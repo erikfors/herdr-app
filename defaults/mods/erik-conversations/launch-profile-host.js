@@ -1,6 +1,6 @@
 import { copilotMetadataScript } from "./copilot-metadata.js";
 import { safeConnectionName, unavailableConnections } from "./launch-connections.js";
-import { hasConnectionPreset, hasPresetFlag } from "./profile-helpers.js";
+import { hasConnectionPreset, hasPresetFlag, pstackLoader } from "./profile-helpers.js";
 
 const text = value => typeof value === "string" && value.length > 0 && value.length < 4096 &&
   !/[\x00-\x1f\x7f]/.test(value);
@@ -9,11 +9,15 @@ const unavailable = (status, source, models = []) => ({ status, source, scope: "
 export function createLaunchProfileHost(host) {
   const runtimeCache = new Map();
   const now = host.now ?? Date.now;
-  async function metadata(target, command, operation, expected = {}) {
-    const result = await host.exec("node", ["-e", copilotMetadataScript, JSON.stringify({ command, operation, ...expected })],
+  async function output(target, file, args) {
+    const result = await host.exec(file, args,
       { on: target.machine, cwd: target.folder || undefined, timeout: 20000 });
     if (result.code !== 0 || result.stdout.length > 4 * 1024 * 1024) throw Error("metadata unavailable");
-    return JSON.parse(result.stdout);
+    return result.stdout;
+  }
+  async function metadata(target, command, operation, expected = {}) {
+    const request = JSON.stringify({ command, operation, ...expected });
+    return JSON.parse(await output(target, "node", ["-e", copilotMetadataScript, request]));
   }
   return {
     readState: host.readState,
@@ -49,11 +53,19 @@ export function createLaunchProfileHost(host) {
         throw Error("invalid preset");
       const argv = [...matches[0].run];
       const base = { identity: JSON.stringify(argv), revision: null, installed: true, argv, flags: {}, source: "knownAgents" };
-      // Wrappers/subcommands are still launchable, but their Copilot compatibility is unproven.
-      if (target.preset !== "copilot" || !/^copilot(?:\.exe)?$/i.test(argv[0].split(/[\\/]/).at(-1)) ||
-          (argv.length > 1 && !argv[1].startsWith("-")))
-        return base;
       try {
+        if (target.preset === "pstack" && target.machine === null) {
+          const paths = pstackLoader(argv);
+          if (!paths) return base;
+          const help = await output(target, paths.node, [paths.loader, "--no-auto-update", "--help"]);
+          const mode = help.split(/\r?\n(?=[ \t]*-)/).find(section => /^[ \t]*--mode(?:\s|$)/.test(section));
+          const values = /\[possible values:\s*([^\]]+)\]/.exec(mode)?.[1].split(",").map(value => value.trim()) ?? [];
+          if (!values.includes("interactive") || !values.includes("autopilot")) return base;
+          return { ...base, flags: { mode: true }, source: "pstack-help" };
+        }
+        if (target.preset !== "copilot" || !/^copilot(?:\.exe)?$/i.test(argv[0].split(/[\\/]/).at(-1)) ||
+            (argv.length > 1 && !argv[1].startsWith("-")))
+          return base;
         const key = JSON.stringify([target.machine, target.workspace, target.sourceTab, target.folder, target.preset, argv]);
         const cached = runtimeCache.get(key), time = now();
         if (cached && time >= cached.at && time - cached.at < 15000) {

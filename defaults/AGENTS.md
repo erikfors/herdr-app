@@ -229,7 +229,10 @@ Default or Auto: a new chat starts on the project's saved default, else the
 model and reasoning that agent last started with anywhere (this beats a
 per-project remembered pick), else the first available model (reasoning Medium when offered). When the runtime supports
 model overrides, Start passes that model explicitly, so administrator-managed model overrides don't replace it.
-Wrappers and unsupported runtime options inherit at launch rather than blocking Start.
+New chat enables Autopilot by default for Copilot and the recognized local
+Pstack preset when the configured CLI supports both modes. Turn it off in
+Advanced settings for interactive mode. Pstack keeps its own model and reasoning.
+Unsupported runtime options inherit at launch rather than blocking Start.
 Saved choices stay visible; a launch without model-override support does not replace remembered model choices.
 A source-only UI projection renders
 supplied model/reasoning choices and connection counts/names, with names also
@@ -288,7 +291,8 @@ MCP enable/disable requests are next-launch-only and remain subject to native
 policy; unknown policy is requested-policy-unverified, not connected/healthy.
 Plugin switches remain unsupported without isolated-launch proof.
 Additional MCP configuration augments configuration, never acts as an allowlist.
-Agents selects the workspace's direct tab by ID or launches it on first use;
+Drag the divider above Agents up or down to resize the two lists.
+Each layout remembers its split. Agents selects the workspace's direct tab by ID or launches it on first use;
 it opens in the workspace's Base tab, and after Close the shortcut starts a fresh one.
 Pending launches are matched on workspace updates, including after reload.
 Draft launch proof (the original service and prepared snapshot) stays in RAM;
@@ -296,8 +300,8 @@ raw snapshots, argv, executables and launch folders are never saved in its ledge
 If reload loses that proof, confirmed creation skips both model and connection
 remembrance, applies no staged preferences and shows a warning; it never reprepares.
 An unresolved launch or missing saved tab never triggers an automatic retry.
-Saved chat means no matching live program is confirmed. Start fresh requires
-confirmation and opens a separate session without closing the old tab.
+Saved chat means no matching live program is confirmed. Selecting the
+shortcut shows the existing tab without starting another session.
 Add agent shortcut pins an installed preset, not a new profile.
 Right-click any chat for a Windows-style menu (it doesn't select the chat):
 Rename, Edit chat…, New tab…, Mark unread | MCP servers… | Stop…, Force

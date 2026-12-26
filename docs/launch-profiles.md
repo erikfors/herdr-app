@@ -92,7 +92,12 @@ It uses only Node built-ins, not development `node_modules`. Node must already
 exist on the target. Missing Node or an unsupported wrapper leaves unchanged
 installed-preset launching available, with explicit customization unsupported.
 Custom `.cmd`/`.ps1` wrappers are never assumed equivalent to a neighboring
-Copilot executable. Linux musl/native package availability is unverified.
+Copilot executable. For the recognized local `pstack` PowerShell preset,
+Herdr checks `--help` with the preset's own Node and Copilot `npm-loader.js`.
+If `--mode` lists both `interactive` and `autopilot`, New chat adds the
+selected mode inside the PowerShell command. The preset still owns the
+profile, agent, model, reasoning and connections. Other wrappers inherit.
+Linux musl/native package availability is unverified.
 Explicit relative executables resolve against the captured launch folder;
 a missing explicit executable stays unavailable instead of falling back to
 PATH. Bare `copilot` commands retain PATH lookup.
@@ -183,7 +188,7 @@ Every result is deeply frozen:
 - `draft:{model:null|{id,provider:null|string},reasoning:null|string,
   autopilot:null|boolean,connections:null|object}`. Connection shape is above.
   Null means runtime inheritance, never disabled.
-  Initial supported Bob Autopilot is true unless the configured preset already
+  Initial supported Autopilot for Bob and local Pstack is true unless the configured preset already
   supplies `--mode`, `--autopilot` or `--plan`; those inherit with preset
   provenance. Explicit false adds `--mode
   interactive`; true adds `--mode autopilot`. Configured arguments remain

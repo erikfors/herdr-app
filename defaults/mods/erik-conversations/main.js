@@ -142,6 +142,11 @@ function attention(space, tabs, connection, report) {
   return row;
 }
 
+function railSection(id, title) {
+  return v_flex().id(id).flex_1().min_h(0).gap(8).overflow_y_scrollbar()
+    .child(div().text_size(12).font_semibold().text_color(colors().muted).child(title));
+}
+
 function tile(id, title, status, active, action) {
   const t = colors();
   return v_flex().id(id).min_h(64).py(10).flex_none().min_w(0).px(12).gap(5).justify_center().rounded(9)
@@ -195,12 +200,12 @@ function directState(space, key) {
   if (value && typeof value === "object" && "id" in value && typeof value.id === "string") {
     const tab = space.tabs.find(tab => tab.id === value.id);
     if (!tab && closedOnPurpose(value.id)) return { kind: "empty", tab: null };
-    return { kind: tab ? "bound" : "missing", tab, token: value.id };
+    return { kind: tab ? "bound" : "missing", tab };
   }
   if (value && typeof value === "object" && "name" in value && "until" in value &&
       typeof value.name === "string" && value.name.startsWith("Direct ") && typeof value.until === "number") {
     const matches = space.tabs.filter(tab => tab.named && tab.name === value.name);
-    return { kind: "pending", tab: matches.length === 1 ? matches[0] : null, until: value.until, token: value.name };
+    return { kind: "pending", tab: matches.length === 1 ? matches[0] : null, until: value.until };
   }
   return { kind: "empty", tab: null };
 }
@@ -224,10 +229,10 @@ function startDirect(space, key, argv, folder) {
   run("tab.new", { space: space.id, argv, name, ...folder });
 }
 
-function launch(space, key, cx, direct = false, replace = null, captured = null) {
+function launch(space, key, cx, direct = false, captured = null) {
   const choice = shortcuts(space).get(key);
   const folder = captured?.folder ?? workspaceLaunchFolder(space);
-  if (direct && !replace) {
+  if (direct) {
     const state = reconcile(space, key);
     if (state.tab) return openUnreadChat(space, state.tab);
     if (state.kind !== "empty") {
@@ -251,10 +256,6 @@ function launch(space, key, cx, direct = false, replace = null, captured = null)
         if (direct) {
           const state = reconcile(current, key);
           if (!machines().some(m => m.name === current.machine && m.layout === "ready")) return;
-          if (replace && state.kind === replace.kind && state.token === replace.token &&
-              (state.kind !== "pending" || !state.tab) && (!state.tab || !reports().running(state.tab, key))) {
-            return startDirect(current, key, preset.run, folder);
-          }
           if (state.tab) return openUnreadChat(current, state.tab);
           if (state.kind === "empty") startDirect(current, key, preset.run, folder);
           return;
@@ -490,15 +491,8 @@ export default class Conversations extends View {
     });
   }
 
-  rail(column, all, space, connections, report) {
-    const t = colors();
-    for (const s of all) {
-      if (connections.get(s.machine) !== "ready") continue;
-      for (const key of shortcuts(s).keys()) reconcile(s, key);
-    }
-    const section = (id, title) => v_flex().id(id).flex_1().min_h(0).gap(8).overflow_y_scrollbar()
-      .child(div().text_size(12).font_semibold().text_color(t.muted).child(title));
-    const work = section("workspaces", "WORKSPACES")
+  workspaces(all, connections, report) {
+    return railSection("workspaces", "WORKSPACES")
       .children(all.filter(s => !workspaceHidden(s)).map(s => this.dnd.source(tile(`space-${s.id}`, s.name, attention(s, chatTabs(s), connections.get(s.machine), report),
         s.active, () => run("space.select", { id: s.id })), "space", s.id, e => ({ kind: "space", id: s.id, zone: zone(e, false) }))
         .tooltip(`${s.name}  ${s.machine ?? "Local"}  ${workspaceRoot(s) || "No assigned root"}`)
@@ -510,10 +504,19 @@ export default class Conversations extends View {
       .when(all.some(workspaceHidden), el => el.child(button("hidden-spaces",
         `Hidden workspaces (${all.filter(workspaceHidden).length})`, () => openWorkspacePanel(workspaceMod.mod, "hidden"))
         .tooltip("Hidden on this desktop. Sessions keep running.")
-        .children(all.filter(workspaceHidden).map(s => attention(s, chatTabs(s), connections.get(s.machine), report)))));
-    column.child(work.on_window_mouse_up("left", (_e, cx) => this.release(cx, all, null)).on_mouse_move(this.dnd.backdrop()));
+        .children(all.filter(workspaceHidden).map(s => attention(s, chatTabs(s), connections.get(s.machine), report)))))
+      .on_window_mouse_up("left", (_e, cx) => this.release(cx, all, null)).on_mouse_move(this.dnd.backdrop());
+  }
+
+  agentShortcuts(column, all, space, connections, report) {
+    for (const s of all) {
+      if (connections.get(s.machine) !== "ready") continue;
+      for (const key of shortcuts(s).keys()) reconcile(s, key);
+    }
     if (!space) return column;
-    const agents = section("agents", "AGENTS").border_t(1).border_color(t.border).pt(12);
+    const t = colors();
+    const agents = railSection("agents", "AGENTS")
+      .when(props()?.part === "rail", el => el.border_t(1).border_color(t.border).pt(12));
     for (const [key, preset] of shortcuts(space)) {
       const state = directState(space, key), target = state.tab;
       const ready = connections.get(space.machine) === "ready";
@@ -524,27 +527,6 @@ export default class Conversations extends View {
         .child(subtitle), target?.active, (_, cx) => {
           if (ready) return launch(space, key, cx, true);
         }).tooltip(target && ready ? "Show direct chat" : subtitle));
-      if (!ready || !(saved || state.kind === "missing" || state.kind === "pending")) continue;
-      const binding = directKey(space, key);
-      if (this.recovery?.binding === binding && this.recovery.token === state.token) {
-        agents.child(div().text_size(12).text_color(t.muted)
-          .child("Start a separate session? The previous one may still be running."))
-          .child(button(`confirm-${key}`, "Start new session", (_, cx) => {
-            this.recovery = null;
-            cx.notify();
-            return launch(space, key, cx, true, state);
-          }))
-          .child(button(`cancel-${key}`, "Cancel", (_, cx) => { this.recovery = null; cx.notify(); }));
-      } else {
-        agents.child(button(`recover-${key}`, "Start fresh", (_, cx) => {
-          if (state.kind === "pending" && state.until > Date.now()) {
-            notify({ title: "Still waiting for the direct chat", level: "warning" });
-            return;
-          }
-          this.recovery = { binding, token: state.token };
-          cx.notify();
-        }));
-      }
     }
     if (this.picker?.space === space.id) {
       const items = this.picker.items;
@@ -686,7 +668,12 @@ export default class Conversations extends View {
     const column = v_flex().size_full().min_h(0).p(10).gap(10).bg(t.surface).text_size(13).text_color(t.foreground);
     const connections = new Map(machines().map(m => [m.name, m.layout]));
     const report = reports();
-    if (p?.part === "rail") return this.dnd.frame("drag-rail", this.rail(column, all, space, connections, report), () => this.ghost(all, space, titleOf));
+    if (p?.part === "agents") return this.agentShortcuts(column, all, space, connections, report);
+    if (p?.part === "workspaces" || p?.part === "rail") {
+      column.child(this.workspaces(all, connections, report));
+      if (p.part === "rail") this.agentShortcuts(column, all, space, connections, report);
+      return this.dnd.frame("drag-rail", column, () => this.ghost(all, space, titleOf));
+    }
     if (!space) return column.child(button("open", "Create workspace", newSpace));
     const groups = groupsFor(space);
     const grouped = new Set(groups.flatMap(g => g.members));
@@ -707,7 +694,7 @@ export default class Conversations extends View {
           const captured = this.creating;
           this.creating = null;
           cx.notify();
-          return launch({ id: captured.context.workspaceId, machine: captured.context.machine }, key, cx, false, null, captured);
+          return launch({ id: captured.context.workspaceId, machine: captured.context.machine }, key, cx, false, captured);
         }).h(36);
         return el.child(v_flex().flex_none().p(5).bg(t.background).rounded(8)
           .child(`New chat in ${this.creating.name}`)

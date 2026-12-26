@@ -306,7 +306,9 @@ positive PID. The app's own Windows wrapper, `pwsh -NoExit -Command "& '<copilot
 (how agents start inside the interactive shell), counts when the command it runs is Copilot.
 For local `pstack`, the inner PowerShell command must set the profile and skill
 budget, clear the two inherited Copilot variables, then run Node with GitHub
-Copilot's `npm-loader.js` and the preset flags. A preset name alone is not proof.
+Copilot's `npm-loader.js` and the preset flags. New chat may append
+`--mode autopilot` or `--mode interactive` to that command. A preset name
+alone is not proof.
 A foreground process with another PID is accepted only when it is
 Copilot itself (Windows' npm shim runs `node .../@github/copilot/npm-loader.js`);
 any other foreground program is rejected. The terminal must be absent from the
@@ -384,6 +386,9 @@ disconnected sessions show Offline or Connecting. If a New chat, Advanced settin
 MCP servers or Stop window fails to draw, it shows the error with a Close button, and
 a setup error inside New chat closes with its ×.
 
+Drag the divider between **Workspaces** and **Agents** up or down.
+Conversations and My Workspaces each remember their own split.
+
 **Agents** opens a direct conversation in the current workspace. The
 shortcut selects the same native tab by ID even after a rename, rather than
 restarting its program. Direct chats open in the workspace's Base tab,
@@ -392,8 +397,6 @@ labelled with their agent. Closing one lets its shortcut start a fresh chat.
 terminal. Selecting it shows the existing tab, even if only a shell remains.
 If a launch is pending after a reload, Herdr waits for the original tab.
 If the tab is missing or the launch remains unresolved, check Chats first.
-**Start fresh** asks before starting a separate session. It does not resume
-the previous conversation or close its terminal.
 **Add agent shortcut** pins another installed preset, not a profile or permission.
 
 ## Updating the fork

@@ -13,9 +13,13 @@ let boundSettingsProjection = null;
 const editors = new Map();
 let nextEditor = 0;
 const clone = value => JSON.parse(JSON.stringify(value));
-const writableGroups = (view, selected) => !view || view.defaults?.state === "unavailable" ? [] :
-  view.defaults?.fields === undefined ? [...selected] :
-    Array.isArray(view.defaults.fields) ? [...selected].filter(field => view.defaults.fields.includes(field)) : [];
+function writableGroups(view) {
+  if (!view || view.defaults?.state === "unavailable") return [];
+  const groups = ["agent", "autopilot", "connections"];
+  const fields = view.defaults?.fields;
+  if (fields === undefined) return groups;
+  return Array.isArray(fields) ? groups.filter(field => fields.includes(field)) : [];
+}
 
 export function configureChatSettings(binding) { boundSettingsProjection = binding ?? null; }
 export function chatSettingsBinding() { return boundSettingsProjection; }
@@ -80,7 +84,6 @@ export class ChatSettingsEditor {
     if (!this.entry) return;
     this.entry.overlay = options.overlay;
     this.draft = this.entry.draft.fork();
-    this.fields = new Set(writableGroups(this.draft.view, ["agent", "autopilot", "connections"]));
     cx.spawn(async cx => {
       await Promise.all([this.refreshAgents(), this.draft.adopted ? null : this.draft.refreshOwner()]);
       if (!this.closed) cx.notify();
@@ -114,13 +117,13 @@ export class ChatSettingsEditor {
   }
   saveScope() {
     return JSON.stringify([this.draft.captured.context, this.draft.revision,
-      this.draft.edits, [...this.fields].sort()]);
+      this.draft.edits, writableGroups(this.draft.view)]);
   }
   save(cx) { return cx.spawn(async cx => { await this.writeProjectDefaults(cx); }); }
   // Resolves when the save is over; cx.spawn hands back a task handle, not a promise.
   async writeProjectDefaults(cx) {
     if (this.closed || this.entry?.draft.closed || this.busy || this.draft.loading || this.draft.error || !this.draft.view) return;
-    const fields = writableGroups(this.draft.view, this.fields);
+    const fields = writableGroups(this.draft.view);
     if (!fields.length) return;
     const scope = this.saveScope();
     this.busy = true; this.error = null; this.saved = false;
@@ -141,7 +144,7 @@ export class ChatSettingsEditor {
   apply(cx) {
     const draft = this.draft;
     if (this.closed || this.busy || draft.loading || draft.error || !draft.view) return;
-    if (!this.saveDefaults || !writableGroups(draft.view, this.fields).length) {
+    if (!this.saveDefaults || !writableGroups(draft.view).length) {
       this.entry.apply(draft);
       return this.dismiss();
     }
@@ -214,7 +217,7 @@ export class ChatSettingsEditor {
     if (error) form.child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).child(uiError(error)))
       .when(Boolean(draft.error), el => el.child(uiButton("advanced-retry", "Retry", cx =>
         cx.spawn(async cx => { await draft.refresh(); cx.notify(); }), "link", enabled))));
-    const writable = writableGroups(view, this.fields);
+    const writable = writableGroups(view);
     const saveTip = writable.length ? `Also save ${writable.join(", ")} as defaults for ${draft.captured.name}.`
       : view?.defaults?.message ?? "Defaults can't be saved for this project.";
     form.child(uiCheckbox("advanced-save", "Save as project defaults", this.saveDefaults === true, (value, cx) => {

@@ -13,8 +13,9 @@ them or move chats between tabs (a chat dropped onto a loose chat asks for a new
 Every workspace also has one native tab named "Terminal", shown in the sidebar's
 collapsible Base tab with the agent chats opened there. It is not a chat: leave it
 open, because the sidebar reopens it when it goes missing. Right-click a child count to reveal live descendants.
-Agents selects or launches a direct tab. A saved chat does not confirm a
-running agent. Start fresh and New chat open separate tabs, not resumed sessions.
+Drag the divider above Agents up or down to resize the two lists.
+Agents selects or launches a direct tab. Selecting a saved chat shows its
+existing tab without restarting the agent.
 New chat opens a small setup window beside the chat list (title, model,
 reasoning). Advanced settings opens beside it for agent/project, Autopilot and
 supported next-launch MCP intent. Apply returns focus to the title field,
@@ -30,8 +31,10 @@ Setup is title-first with read-only agent/project and no working-folder
 controls. Remember is model-only (including dependent reasoning); connection
 remembrance is independent. Discovery failures stay visible and offer retry;
 inherited runtime settings remain available when customization is unsupported.
-Start skips unsupported model, reasoning and Autopilot overrides without
-deleting saved choices; wrappers launch with their own runtime settings.
+New chat defaults to Autopilot for Copilot and the recognized local Pstack
+preset when the CLI supports both modes. Turn it off in Advanced settings
+for interactive mode. Pstack keeps its own model and reasoning. Start skips
+unsupported overrides without deleting saved choices.
 The canonical bridge connects descriptions, projection, project saves and native
 dispatch. A new tab and live terminal must be verified before remembering.
 Internal correlation names are displayed as the requested or neutral title;
