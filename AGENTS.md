@@ -50,6 +50,23 @@ copies under the app home, or the next start moves them aside as
 This build targets Windows. Don't add macOS or Linux code paths. WSL and
 remote Linux machines are still supported as places to run herdr-core.
 
+## Herdr Mobile
+
+Erik uses the native Android app in `mobile/android` for workspace chat.
+He opens **Chats** and taps a workspace. A browser shortcut or terminal
+helper is not a substitute. For changes to onboarding, spell out what he
+would need to install, open, pair, or sign into again.
+
+The phone already pairs with the PC over private HTTPS on Tailscale.
+The PC uses its Copilot login and the `erik-conversations` core session.
+The existing `herdr-azure` machine stores encrypted history over the `hc`
+connection. It doesn't need a Copilot login. The original Herdr Android
+client uses a separate SSH connection.
+
+Before proposing another deployment or repeating setup, check the PC
+profile, the running service, and `hc machine ls`. Preserve the existing
+pairing. See [PC setup](README.md#use-your-pc-and-save-history-on-azure).
+
 ## Building and testing
 
 `just build`, `just test`, `just check` (the tests). There is no hosted CI:

@@ -61,8 +61,9 @@ workspace starts with only it, and closing a workspace's last chat leaves it ins
 chat. If its shell exits while chats remain, the terminal opens again; exiting
 it when it is the workspace's only tab still closes the workspace.
 Right-click a workspace for a pointer-anchored menu without selecting it:
-Rename, Workspace path, Hide or Remove. Hide is desktop-only presentation state:
-running sessions and other clients are unchanged. **Hidden workspaces** shows
+Rename, Workspace path, Hide or Remove. Hide keeps sessions running.
+Herdr Mobile follows this desktop's visibility only when the PC service
+runs with `--sync-workspaces`. **Hidden workspaces** shows
 the count and attention reports; open it to restore workspaces after a restart.
 Remove uses Herdr's confirmation dialog, stops that workspace's terminals and
 removes it across connected clients. It never deletes project files or saved

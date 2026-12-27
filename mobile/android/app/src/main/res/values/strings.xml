@@ -1,0 +1,7 @@
+<resources>
+    <string name="missing_pairing">Enter both the server address and the pairing code.</string>
+    <string name="pairing">Pairing…</string>
+    <string name="pair_device">Pair device</string>
+    <string name="decision_alerts">Decision alerts</string>
+    <string name="retry_send">%1$s Tap Send to retry.</string>
+</resources>

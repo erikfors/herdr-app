@@ -16,6 +16,31 @@ open, because the sidebar reopens it when it goes missing. Right-click a child c
 Drag the divider above Agents up or down to resize the two lists.
 Agents selects or launches a direct tab. Selecting a saved chat shows its
 existing tab without restarting the agent.
+
+Herdr Mobile keeps one chat per project folder. PC mode runs Copilot
+in the desktop session's project folders and saves encrypted history on Azure.
+These chats are not window tabs. See "Text a workspace from your phone"
+in the checkout's README for the Android APK and pairing steps.
+With the owner's permission to run Copilot in new local folders, use
+`node pc.mjs serve --sync-workspaces` in `mobile`. Android **Chats** then
+follows desktop additions, renames, hides and restores. Pairing stays intact.
+With the owner's approval, link `desktop.space` per PC workspace using the
+local IDs from `node pc.mjs spaces`. The phone can list chats and contact a
+verified local Copilot session. "What's blocking login?" matches work by
+title or topic. "Finish it" follows up. "How's checkout going?" changes
+topics. Clarify ambiguous work with a detail like "the API one".
+"2 post in it hello" uses the last
+numbered list on that phone. "Can you talk to it?" checks without sending.
+Choose a chat by title or number, then type normally. "Switch to chat 2"
+uses the last list. "Back to lead" clears the selection.
+With **Decision alerts** on, Android reports questions and blocked desktop
+chats. "2 tell me when it is done" watches the current turn without posting.
+"What about now?" checks progress. Status alone never authorizes delivery.
+Multiple sessions in one terminal prevent delivery unless both records
+identify one parent and its Double verifier. Only the parent can receive a message.
+Follow-ups stay with that session. Approval codes send one message, never
+grant CLI permissions. Leave blocked desktop prompts for the person.
+
 New chat opens a small setup window beside the chat list (title, model,
 reasoning). Advanced settings opens beside it for agent/project, Autopilot and
 supported next-launch MCP intent. Apply returns focus to the title field,
