@@ -2418,6 +2418,12 @@ impl AppWindow {
     // ---- core facts --------------------------------------------------------
 
     fn handle_link(&mut self, block: &str, address: &str, click: &crate::links::Click, window: &mut Window, cx: &mut Context<Self>) {
+        if click.handlers.is_empty() {
+            if let Some(target) = &click.native {
+                self.open_link_target(address, target, window, cx);
+            }
+            return;
+        }
         let pane = block.strip_suffix(SWAP).unwrap_or(block);
         let tab = self.model.tab_of(pane);
         let space = self.model.space_of(pane).or_else(|| self.model.active_space());
@@ -2433,6 +2439,7 @@ impl AppWindow {
             (id.clone(), (self.folders.get(id).map(|f| f.dir.clone()), link.clone()))
         }).collect();
         let native = click.native.clone();
+        let address = address.to_owned();
         let id = mods::new_overlay_id();
         let task_id = id.clone();
         let task = cx.spawn_in(window, async move |this, cx| {
@@ -2455,7 +2462,7 @@ impl AppWindow {
                 match result {
                     Ok(false) => {
                         if let Some(target) = native {
-                            crate::links::open(&target);
+                            this.open_link_target(&address, &target, window, cx);
                         }
                     }
                     Ok(true) => {}
@@ -8569,6 +8576,7 @@ export default class extends View {
 
     fn document_link_choices(cx: &mut TestAppContext) {
         use serde_json::json;
+        cx.update(|cx| cx.set_app_identity("dev.herdr.test", "Herdr"));
         let (view, cx) = open_window(cx, "files", "", json!({
             "id":"root", "type":"row", "children":[
                 {"id":"main", "type":"block", "content":{"tab":"active"}},
@@ -8614,6 +8622,14 @@ export default class extends View {
         assert_eq!(crate::links::OPENED.take(), Some(home.join("./demo.html").into_os_string()));
         click("notes.txt", cx);
         assert_eq!(crate::links::OPENED.take(), Some(home.join("./notes.txt").into_os_string()));
+        click("../outside.pdf", cx);
+        assert_eq!(crate::links::OPENED.take(), Some(home.join("./../outside.pdf").into_os_string()));
+        click("report.PDF", cx);
+        view.update(cx, |this, _| this.cwds.clear());
+        cx.simulate_prompt_answer("Open in side pane");
+        cx.run_until_parked();
+        assert_eq!(cx.shown_system_notifications().len(), 2);
+        assert_eq!(crate::links::OPENED.take(), None);
     }
 
     #[test]

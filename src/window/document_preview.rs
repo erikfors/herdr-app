@@ -1,6 +1,7 @@
 use super::document_view::{Content, View};
 use super::{AppWindow, Content as Block, c, settings};
-use gpui::{AnyElement, Context, Window, canvas, div, prelude::*};
+use crate::links;
+use gpui::{AnyElement, Context, PromptButton, PromptLevel, Window, canvas, div, prelude::*};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde_json::{Value, json};
 use std::ffi::OsString;
@@ -17,6 +18,7 @@ use windows_sys::Win32::UI::{
 };
 
 const LIMIT: u64 = 16 * 1024 * 1024;
+const OUTSIDE: &str = "Choose a file inside the focused terminal's local folder";
 
 pub(super) fn is_panel(node: &super::Node) -> bool {
     node.id == "documents" && matches!(node.content(), Some(Block::Mod { name, .. }) if name == "files")
@@ -47,22 +49,25 @@ enum Format {
 }
 
 impl Format {
+    fn for_path(path: &Path) -> Option<Self> {
+        match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+            "html" | "htm" => Some(Self::Html),
+            "pdf" => Some(Self::Pdf),
+            "svg" => Some(Self::Svg),
+            "png" => Some(Self::Png),
+            _ => None,
+        }
+    }
+
     fn parse(path: &Path, interactive: bool) -> Result<Self, String> {
-        let ext = path
-            .extension()
-            .and_then(|s| s.to_str())
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        match (ext.as_str(), interactive) {
-            ("html" | "htm", true) => Ok(Self::Html),
-            ("html" | "htm", false) => {
+        match (Self::for_path(path), interactive) {
+            (Some(Self::Html), true) => Ok(Self::Html),
+            (Some(Self::Html), false) => {
                 Err("To run trusted HTML, pass --interactive true. Use Files for source.".into())
             }
             (_, true) => Err("Only HTML accepts --interactive true".into()),
-            ("pdf", false) => Ok(Self::Pdf),
-            ("svg", false) => Ok(Self::Svg),
-            ("png", false) => Ok(Self::Png),
-            _ => Err("Documents can render PDF, SVG, PNG or standalone HTML".into()),
+            (Some(format), false) => Ok(format),
+            (None, false) => Err("Documents can render PDF, SVG, PNG or standalone HTML".into()),
         }
     }
 
@@ -90,15 +95,14 @@ fn open_verified(path: &Path) -> Result<File, String> {
     Ok(file)
 }
 
-fn snapshot(root: &Path, path: &Path, format: Format) -> Result<(PathBuf, Content), String> {
-    let outside = "Choose a file inside the focused terminal's local folder";
+fn relative_path<'a>(root: &Path, path: &'a Path) -> Result<&'a Path, String> {
     if !matches!(root.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
         || !root.is_absolute()
     {
-        return Err(outside.into());
+        return Err(OUTSIDE.into());
     }
     let relative = if path.is_absolute() {
-        path.strip_prefix(root).map_err(|_| outside)?
+        path.strip_prefix(root).map_err(|_| OUTSIDE)?
     } else {
         path
     };
@@ -107,21 +111,26 @@ fn snapshot(root: &Path, path: &Path, format: Format) -> Result<(PathBuf, Conten
         Component::CurDir => false,
         _ => true,
     }) {
-        return Err(outside.into());
+        return Err(OUTSIDE.into());
     }
+    Ok(relative)
+}
+
+fn snapshot(root: &Path, path: &Path, format: Format) -> Result<(PathBuf, Content), String> {
+    let relative = relative_path(root, path)?;
     let root = root
         .canonicalize()
         .map_err(|e| format!("Cannot open the terminal folder: {e}"))?;
     if !matches!(root.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::VerbatimDisk(_)))
     {
-        return Err(outside.into());
+        return Err(OUTSIDE.into());
     }
     let path = root
         .join(relative)
         .canonicalize()
         .map_err(|e| format!("Cannot locate the document: {e}"))?;
     if !path.starts_with(&root) || Format::parse(&path, format == Format::Html)? != format {
-        return Err(outside.into());
+        return Err(OUTSIDE.into());
     }
     let file = open_verified(&path)?;
     let mut bytes = Vec::new();
@@ -177,6 +186,60 @@ impl Preview {
 }
 
 impl AppWindow {
+    fn preview_link<'a>(&self, terminal: &str, link: &'a links::Target) -> Option<(Target, Format, &'a str)> {
+        let links::Target::File(path) = link else {
+            return None;
+        };
+        let format = Format::for_path(path)?;
+        let target = self.preview_target(terminal).ok()?;
+        relative_path(&target.root, path).ok()?;
+        let metadata = path.metadata().ok()?;
+        (metadata.is_file() && metadata.len() <= LIMIT).then_some((target, format, path.to_str()?))
+    }
+
+    pub(super) fn open_link_target(
+        &self,
+        terminal: &str,
+        link: &links::Target,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((target, format, path)) = self.preview_link(terminal, link) else {
+            return links::open(link);
+        };
+        let interactive = format == Format::Html;
+        let (action, message) = if interactive {
+            ("Run HTML in side pane", "Only run HTML from a source you trust.")
+        } else {
+            ("Open in side pane", "Where do you want to open this file?")
+        };
+        let choice = window.prompt(
+            PromptLevel::Info,
+            message,
+            Some(path),
+            &[
+                PromptButton::new(action),
+                PromptButton::new("Open with Windows"),
+                PromptButton::cancel("Cancel"),
+            ],
+            cx,
+        );
+        let args = json!({"path":path, "terminal":target.terminal, "interactive":interactive});
+        let link = link.clone();
+        cx.spawn_in(window, async move |this, cx| match choice.await {
+            Ok(0) => {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    if this.preview_target(&target.terminal).as_ref() == Ok(&target) {
+                        this.run("document.open", args, window, cx);
+                    }
+                });
+            }
+            Ok(1) => links::open(&link),
+            _ => {}
+        })
+        .detach();
+    }
+
     fn preview_target(&self, terminal: &str) -> Result<Target, String> {
         if self.layout_problem.is_some()
             || !self.shows_tab()

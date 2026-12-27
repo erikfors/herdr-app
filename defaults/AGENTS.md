@@ -353,7 +353,10 @@ no report (plain terminals) have no marker.
 The session strip sits below the native terminal; the CLI owns its prompt.
 Offline and Connecting override last reports, which are not heartbeats.
 Documents toggles a resizable Files panel to the right of the active tab.
-Selecting HTML shows source. Use **Run HTML** only for a trusted, standalone
+Ctrl-click a local PDF, SVG, PNG or HTML link such as `./report.pdf` in
+the focused chat to choose the side pane or Windows.
+**Run HTML in side pane** executes scripts. Use it only for a trusted page.
+Selecting HTML in Files shows source. Use **Run HTML** only for a trusted, standalone
 page. **View PDF**, **View SVG** and **View PNG** show the document instead
 of its bytes. **Files** ends the preview and returns to the file list or
 source. **Reload** reads the file again. **Close** ends the preview and
@@ -1030,8 +1033,9 @@ The main ones:
   Terminals display Kitty graphics, including Unicode placeholder images used by
   programs such as yazi; partial images and scrolling follow the placeholder cells.
 - Agents: `agent.next`, `agent.prev`, `agent.select {index}`, `agent.focus {terminal}`.
-- Documents: `document.open {path, terminal, interactive?}`. When asked to put a
-  file beside this chat, use the focused local Windows terminal's address.
+- Documents: `document.open {path, terminal, interactive?}`. When you share a
+  supported file, offer the side pane and give a link such as `./report.pdf`.
+  To open it on request, use the focused local Windows terminal's address.
   In PowerShell, run `herdr-app do document.open --terminal $env:HC_TERMINAL_ID --path report.pdf`.
   For trusted HTML with inline scripts and styles, add `--interactive true`.
   PDF, SVG and PNG need no flag. The file must be inside the terminal's
@@ -1306,8 +1310,10 @@ handler a Linux path, even if Windows opens the file. A link handler starts
 without opening a view and shares `localStorage` with views of the same mod
 with null props.
 Return `"handled"` when done or `"pass"` to try the next matching mod.
-If all pass, a local terminal uses the usual opener target. A matched file
-from a remote terminal has no opener target. A handler has 30 seconds to
+If all pass, Herdr offers the Documents side pane for supported files in
+the focused local Windows terminal's folder. Other local links use the
+usual opener. A matched file from a remote terminal has no opener target.
+A handler has 30 seconds to
 answer. A load or handler error stops the click, shows a toast and appears in
 `herdr-app status`.
 

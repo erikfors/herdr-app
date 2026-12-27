@@ -62,6 +62,11 @@ its terminals.
 
 ## Show something when asked
 
+When you share a local PDF, SVG, PNG or standalone HTML file, offer to
+open it beside the chat. In Conversations or Workspaces, the person can
+Ctrl-click a link like `./report.pdf` to choose the side pane or Windows.
+Use `./` and forward slashes in terminal links, not a bare filename.
+
 To put a generated file in the right-side Documents panel beside this chat,
 use Conversations or Workspaces and the current terminal's address. In PowerShell:
 
