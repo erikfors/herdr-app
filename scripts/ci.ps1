@@ -239,9 +239,10 @@ foreach ($run in $running) {
 Write-Host "  not run: tests/shot_pixels (opens a real window)"
 
 $total = ((Get-Date) - $started).TotalSeconds
-Write-Host ("ci: {0} on {1}{2}, build {3:n0}s, total {4:n0}s, logs in target\ci" -f `
+Write-Host ("ci: {0} on {1}{2}, build {3:n0}s, total {4:n0}s, logs in target\ci{5}" -f `
     $(if ($failed) { "$failed of $($running.Count) groups failed" } else { "all $($running.Count) groups passed" }),
-    $commit, $(if ($dirty) { ' with uncommitted changes' } else { '' }), $buildSeconds, $total)
+    $commit, $(if ($dirty) { ' with uncommitted changes' } else { '' }), $buildSeconds, $total,
+    $(if ($env:RUST_TEST_THREADS) { ", RUST_TEST_THREADS=$env:RUST_TEST_THREADS" }))
 Remove-Item -Recurse -Force $scratch -ErrorAction SilentlyContinue
 if ($failed) { exit 1 }
 exit 0
