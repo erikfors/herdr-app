@@ -8494,6 +8494,52 @@ export default class extends View {
     }
 
     #[gpui::test]
+    fn local_chats_receive_the_window_and_document_instructions(cx: &mut TestAppContext) {
+        in_own_process_with(cx, chat_document_environment, |name, seed| {
+            run_in_scratch_home(name, &[("SEED", seed), ("COPILOT_CUSTOM_INSTRUCTIONS_DIRS", r"C:\personal")]);
+        });
+    }
+
+    fn chat_document_environment(cx: &mut TestAppContext) {
+        use serde_json::json;
+        let (view, cx) = open_window(cx, "files", "", json!({
+            "id":"root", "type":"row", "children":[
+                {"id":"main", "type":"block", "content":{"tab":"active"}},
+                {"id":"documents", "type":"block", "hidden":true, "content":{"mod":"files"}}
+            ]
+        }));
+        let (send, requests) = std::sync::mpsc::channel();
+        let core = crate::hc::with_test_rpc(move |request| {
+            if request["method"] == "terminal.run" {
+                send.send(request["params"]["env"].clone()).unwrap();
+                return Some(Err(json!({"kind":"spawn_failed","message":"end of launch probe"})));
+            }
+            Some(Ok(json!({})))
+        });
+        view.update_in(cx, |this, _, _| this.core = core);
+        let launch = |cx: &mut gpui::VisualTestContext, machine| {
+            view.update_in(cx, |this, window, cx| {
+                let launch = this.prepare_space("one", None, None, Some(vec!["copilot".into()]), None, machine, true, window);
+                this.start_launch(launch, "space.new", None, window, cx);
+            });
+            cx.run_until_parked();
+            requests.try_recv().unwrap()
+        };
+        let local = launch(cx, None);
+        assert_eq!(local["HERDR_APP_HOME"], json!(crate::mods::app_dir()), "local chat cannot reach its Herdr window");
+        let dirs = local["COPILOT_CUSTOM_INSTRUCTIONS_DIRS"].as_str().unwrap();
+        let (personal, chat) = dirs.split_once(',').unwrap();
+        assert_eq!(personal, r"C:\personal");
+        let guide = std::fs::read_to_string(std::path::Path::new(chat).join("documents.instructions.md")).unwrap();
+        assert!(guide.contains("herdr-app do document.open --terminal $env:HC_TERMINAL_ID"));
+        let remote = launch(cx, Some("remote".into()));
+        assert!(remote.get("HERDR_APP_HOME").is_none());
+        assert!(remote.get("COPILOT_CUSTOM_INSTRUCTIONS_DIRS").is_none());
+        view.update_in(cx, |this, _, _| this.chrome_mut().find_mut("documents").unwrap().id = "other".into());
+        assert!(launch(cx, None).get("COPILOT_CUSTOM_INSTRUCTIONS_DIRS").is_none());
+    }
+
+    #[gpui::test]
     fn only_the_launching_view_claims_terminal_size_once(cx: &mut TestAppContext) {
         in_own_process(cx, launch_attach_size);
     }
