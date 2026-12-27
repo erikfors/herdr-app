@@ -368,13 +368,16 @@ alone with one short line; other offline machines never block it.
 The sidebar also takes mod commands, which act on the selected chat and can be
 bound to keys: `erik-conversations.new-chat`, `.advanced`, `.chat-menu`,
 `.close-chat`, `.stop-chat`, `.force-stop-chat` and `.mcp`.
-Click the disclosure arrow to the left of the live child count, or the count
-itself, to expand or fold children without selecting the parent. Chats with
-no children have no disclosure control.
-Select an indented child terminal beneath a chat to peek at it
-or focus its existing pane. Only core-reported parent links are shown.
+Click the subagent count below a chat to show or hide its status rows
+without selecting the chat. Select a child terminal to open its pane or
+show it in the parent's pane. Click the parent chat to return.
+The `shown` field on each terminal in `panes()` identifies a replacement
+even in an inactive tab.
+Local Copilot tasks open read-only. **Back** closes the transcript.
+These tasks have no terminal of their own and do not count as separate
+targets for Stop, Force stop or Close.
 Hidden children use `herdr.seen` when available, otherwise the last turn
-opened here, falling back to the reported state before the first peek.
+opened here, falling back to the reported state before the first visit.
 Workspace and tab totals count chats by their most urgent report:
 yellow pulse (blocked), red (error), blue (unseen completion, not necessarily
 success; a chat marked unread gets the same blue wash), light green grid and a faint green
