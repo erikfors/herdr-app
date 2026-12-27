@@ -204,8 +204,8 @@ chat's tab takes its title in place of the "Chat pending" placeholder.
 These tabs only store chat IDs, names and folds on this screen; they never merge histories.
 Create workspace takes a name and optional local folder; blank creates an
 unassigned root with a home-directory shell. Right-click a workspace without
-selecting it to rename, edit its path, hide or remove it. Hide is desktop-only
-and keeps sessions running; Hidden workspaces restores them across restarts
+selecting it to rename, edit its path, hide or remove it. Hide keeps sessions
+running; Hidden workspaces restores them across restarts
 and retains attention hints. Remove confirms before stopping its terminals
 and removing it across connected clients; it never deletes project files.
 Workspace path (top bar) and Workspace and chat paths (Edit chat) validate
@@ -215,6 +215,36 @@ Blank overrides inherit; a blank workspace root uses that machine's home.
 The live folder is separate: saving never changes a running session's working
 directory, loaded instructions or tools. Existing spaces keep native folder
 following until a default is explicitly saved.
+Herdr Mobile is a native Android app. In PC mode, `mobile\pc.mjs setup` snapshots
+local workspace Terminal folders from `HC_SESSION`. Review `~\.herdr-mobile\pc\config.json`
+before `node pc.mjs serve`. The PC runs Copilot and syncs encrypted turns to the
+configured Azure machine via `hc exec`. Keep `history.key` and `pc.key` private.
+With permission to run Copilot in new local project folders, start the PC service
+with `node pc.mjs serve --sync-workspaces` instead. Android **Chats** then follows
+desktop additions, renames, hides and restores without a new APK or pairing.
+New folders do not inherit desktop chat access.
+Standalone hosts use `config.json` under `HERDR_MOBILE_HOME` (default `~\.herdr-mobile`).
+Keep that folder private and outside Git. Never reuse an ID for another project.
+See "Text a workspace from your phone" in the checkout's README for pairing
+and decision alerts. Mobile chats do not open desktop tabs.
+PC desktop links are opt-in per workspace. `node pc.mjs spaces` lists local
+space IDs. After approval, set `desktop.space` on that workspace in the PC
+profile. Ask about the work directly: "What's blocking login?", "Finish it",
+then "How's checkout going?". If two topics match, clarify with a detail
+like "the API one". "List desktop chats" shows explicit choices.
+"Can you talk to it?" checks availability without sending. After
+selection or a confirmed reply, ordinary messages stay with that chat.
+"Switch to chat 2" and "2 post in it the test passed" use the last numbered
+list on that phone. "Back to lead" clears the selection.
+With **Chats** > **Decision alerts** enabled and Tailscale connected, Android
+notifies you of questions and blocked chats in linked workspaces. After a
+list, "2 tell me when it is done" watches the current turn without posting.
+"What about now?" checks progress. Status alone does not verify a recipient.
+Only a matching Double marker and child creator record distinguish a
+supervised parent from its verifier.
+Never guess between sessions sharing a terminal or substitute
+a saved tab or a new agent. A phone decision code
+authorizes one message only. Resolve native permission prompts on the PC.
 Use + New chat for title, model and reasoning setup. Advanced settings selects
 the agent/project, Autopilot and supported next-launch MCP intent. New chat
 captures its source workspace/folder and preserves newer focus during agent checks.

@@ -1,0 +1,65 @@
+plugins {
+    id 'com.android.application' version '8.11.1'
+}
+
+def pcCertificate = providers.gradleProperty('herdrPcCertificate').orNull
+def pcHost = ''
+if (pcCertificate) {
+    def certificate = file(pcCertificate).withInputStream {
+        java.security.cert.CertificateFactory.getInstance('X.509').generateCertificate(it)
+    }
+    certificate.checkValidity()
+    pcHost = certificate.subjectAlternativeNames.find { it[0] == 7 }?.get(1)
+    if (!pcHost || !(pcHost ==~ /100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+/)) {
+        throw new GradleException('Expected a PC certificate for a Tailscale IPv4 address.')
+    }
+    def output = layout.buildDirectory.dir('generated/pc-res')
+    def generate = tasks.register('pcTrust') {
+        inputs.file(file(pcCertificate))
+        outputs.dir(output)
+        doLast {
+            def res = output.get().asFile
+            new File(res, 'raw').mkdirs()
+            new File(res, 'xml').mkdirs()
+            new File(res, 'raw/herdr_pc.der').bytes = certificate.encoded
+            new File(res, 'xml/pc_network.xml').text = """<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">${pcHost}</domain>
+        <trust-anchors><certificates src="@raw/herdr_pc" /></trust-anchors>
+    </domain-config>
+</network-security-config>"""
+        }
+    }
+    tasks.named('preBuild').configure { dependsOn(generate) }
+}
+
+android {
+    namespace 'app.herdr.mobile'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'app.herdr.mobile'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '0.1'
+        buildConfigField 'String', 'PC_ORIGIN', '""'
+    }
+    buildFeatures {
+        buildConfig true
+    }
+    buildTypes {
+        debug {
+            manifestPlaceholders = [networkConfig: pcHost ? '@xml/pc_network' : '@xml/debug_network']
+            if (pcHost) {
+                buildConfigField 'String', 'PC_ORIGIN', "\"https://${pcHost}:4318\""
+            }
+        }
+    }
+    if (pcHost) sourceSets.debug.res.srcDir(layout.buildDirectory.dir('generated/pc-res'))
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

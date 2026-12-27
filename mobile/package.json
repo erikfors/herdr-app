@@ -1,0 +1,11 @@
+{
+  "name": "herdr-mobile",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24.2" },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:android": "node test/android.mjs"
+  }
+}
