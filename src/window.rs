@@ -8562,6 +8562,60 @@ export default class extends View {
         }
     }
 
+    #[gpui::test]
+    fn document_links_offer_the_side_pane_before_opening(cx: &mut TestAppContext) {
+        in_own_process(cx, document_link_choices);
+    }
+
+    fn document_link_choices(cx: &mut TestAppContext) {
+        use serde_json::json;
+        let (view, cx) = open_window(cx, "files", "", json!({
+            "id":"root", "type":"row", "children":[
+                {"id":"main", "type":"block", "content":{"tab":"active"}},
+                {"id":"documents", "type":"block", "hidden":true, "content":{"mod":"files"}}
+            ]
+        }));
+        let home = crate::mods::app_dir();
+        let term = view.update_in(cx, |this, window, cx| {
+            this.model.add_space("s1", "one", "", super::Tab::new("a", "a", "pa", "t1"));
+            this.live.insert("t1".into(), json!({"address":"t1"}));
+            this.cwds.insert("t1".into(), home.display().to_string());
+            this.sync(window, cx);
+            this.person.notifications = crate::settings::NotificationDelivery::System;
+            this.terms["pa"].view.clone()
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let click = |file: &str, cx: &mut gpui::VisualTestContext| {
+            std::fs::write(home.join(file), b"\0").unwrap();
+            term.update(cx, |term, cx| term.ingest_test_output(format!("\x1b[H./{file}\x1b[K").as_bytes(), cx));
+            cx.run_until_parked();
+            let pos = term.update(cx, |term, _| term.cell_center(4, 0));
+            cx.simulate_click(pos, gpui::Modifiers { control: true, ..Default::default() });
+            cx.run_until_parked();
+        };
+        click("report.PDF", cx);
+        assert_eq!(crate::links::OPENED.take(), None, "Windows opened the file without offering Documents");
+        cx.simulate_prompt_answer("Open in side pane");
+        cx.run_until_parked();
+        assert_eq!(cx.shown_system_notifications().last().unwrap().body.as_ref(), "Not a PDF file");
+        click("demo.html", cx);
+        cx.simulate_prompt_answer("Cancel");
+        cx.run_until_parked();
+        assert_eq!(crate::links::OPENED.take(), None);
+        assert_eq!(cx.shown_system_notifications().len(), 1);
+        click("demo.html", cx);
+        cx.simulate_prompt_answer("Run HTML in side pane");
+        cx.run_until_parked();
+        assert_eq!(cx.shown_system_notifications().last().unwrap().body.as_ref(), "Expected a UTF-8 HTML file");
+        click("demo.html", cx);
+        cx.simulate_prompt_answer("Open with Windows");
+        cx.run_until_parked();
+        assert_eq!(crate::links::OPENED.take(), Some(home.join("./demo.html").into_os_string()));
+        click("notes.txt", cx);
+        assert_eq!(crate::links::OPENED.take(), Some(home.join("./notes.txt").into_os_string()));
+    }
+
     #[test]
     #[ignore = "requires the Windows WebView2 runtime"]
     fn document_open_replies_to_the_cli_in_a_hidden_window() {

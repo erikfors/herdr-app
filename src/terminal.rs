@@ -677,6 +677,12 @@ impl TerminalView {
     }
 
     #[cfg(test)]
+    pub(crate) fn cell_center(&self, col: u16, row: u16) -> Point<Pixels> {
+        let g = self.grid.borrow();
+        g.origin + point(g.cell.width * (col as f32 + 0.5), g.cell.height * (row as f32 + 0.5))
+    }
+
+    #[cfg(test)]
     pub(crate) fn ingest_test_output(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
         assert!(self.ingest([Stream::Data(bytes.to_vec())], cx));
     }

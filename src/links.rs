@@ -470,7 +470,17 @@ pub fn open(target: &Target) {
     open_system(arg);
 }
 
-#[cfg(windows)]
+#[cfg(test)]
+thread_local! {
+    pub(crate) static OPENED: std::cell::Cell<Option<std::ffi::OsString>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+fn open_system(arg: &std::ffi::OsStr) {
+    OPENED.set(Some(arg.to_owned()));
+}
+
+#[cfg(all(windows, not(test)))]
 fn open_system(arg: &std::ffi::OsStr) {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::{
