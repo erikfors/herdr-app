@@ -2853,6 +2853,23 @@ impl AppWindow {
             .is_some_and(|id| self.pending_launches.contains(id))
     }
 
+    fn terminal_env(&self, machine: Option<&str>) -> Value {
+        let mut env = json!({"TERM": "xterm-256color", "COLORTERM": "truecolor", "TERM_PROGRAM": "herdr"});
+        if machine.is_some() || crate::wsl::active().is_some() || !self.has_documents_panel() {
+            return env;
+        }
+        env["HERDR_APP_HOME"] = json!(crate::mods::app_dir());
+        let chat = crate::mods::chat_instructions_dir();
+        let Some(dir) = chat.to_str().filter(|dir| !dir.contains(',')) else { return env };
+        let existing = std::env::var("COPILOT_CUSTOM_INSTRUCTIONS_DIRS").unwrap_or_default();
+        let mut dirs: Vec<_> = existing.split(',').filter(|path| !path.is_empty()).collect();
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+        env["COPILOT_CUSTOM_INSTRUCTIONS_DIRS"] = Value::String(dirs.join(","));
+        env
+    }
+
     fn start_launch(&mut self, launch: TerminalLaunch, name: &str, reply: Option<std::sync::mpsc::Sender<Value>>, window: &mut Window, cx: &mut Context<Self>) {
         self.track_launch_view();
         if launch.focus {
@@ -2862,6 +2879,7 @@ impl AppWindow {
         let generation = self.core_generation;
         let core = self.core.clone();
         let display = crate::terminal::initial_display(window);
+        let env = self.terminal_env(launch.machine.as_deref());
         let name = name.to_owned();
         self.pending_launches.insert(launch.pane.clone());
         let job = cx.background_executor().spawn(async move {
@@ -2874,7 +2892,7 @@ impl AppWindow {
                 "herdr.launch": launch.pane,
             });
             let result = run_following_folder(launch.cwd.clone(), launch.follow, on, |cwd| {
-                let run = |argv, cwd| core.run(argv, cwd, labels.clone(), on, launch.size, display.clone());
+                let run = |argv, cwd| core.run(argv, cwd, &env, labels.clone(), on, launch.size, display.clone());
                 match run(argv.to_vec(), cwd.clone()) {
                     // A machine without sh may have PowerShell instead.
                     Err(e) if on.is_some() && argv.first().map(String::as_str) == Some("sh")

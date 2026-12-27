@@ -74,6 +74,10 @@ pub fn mods_dir() -> PathBuf {
     app_dir().join("mods")
 }
 
+pub fn chat_instructions_dir() -> PathBuf {
+    app_dir().join("chat-instructions")
+}
+
 const AGENTS_MD: &str = include_str!("../defaults/AGENTS.md");
 
 /// Writes the agent guide and API types, and installs or updates the default
@@ -116,7 +120,10 @@ pub fn write_workspace() -> std::io::Result<()> {
         std::fs::create_dir_all(file.parent().unwrap())?;
         std::fs::write(&file, bytes)?;
     }
-    sync_defaults(&mods_dir(), &dir.join("installed.json"), DEFAULT_MODS)
+    sync_defaults(&mods_dir(), &dir.join("installed.json"), DEFAULT_MODS)?;
+    let chat = chat_instructions_dir();
+    std::fs::create_dir_all(&chat)?;
+    write_if_changed(&chat.join("documents.instructions.md"), include_str!("../defaults/chat/documents.instructions.md"))
 }
 
 // Seed a shipped replacement before any view can open its store. A store the
