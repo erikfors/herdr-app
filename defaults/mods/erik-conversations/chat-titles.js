@@ -34,6 +34,20 @@ function copilotLauncher(argv) {
   return null;
 }
 
+export function copilotTaskSource(terminal) {
+  const { address, pid, created_ms: created, cwd, argv, foreground } = terminal;
+  if (terminal.state !== "live" || terminal.program?.key !== "copilot" || !/^t[a-z0-9]+$/.test(address) ||
+      !Number.isSafeInteger(pid) || !Number.isSafeInteger(created) || !Number.isSafeInteger(foreground?.pid) ||
+      typeof cwd !== "string" || !/^[a-z]:\\/i.test(cwd)) return;
+  const launcher = copilotLauncher(argv);
+  if (!launcher) return;
+  const source = { address, pid, created, cwd, foreground: foreground.pid };
+  if (launcher === "copilot") return source;
+  const wrapper = !pstackLoader(argv, { allowMode: true });
+  const command = wrapper ? powershellWords(argv.at(-1)).at(-1) : argv.at(-1);
+  return { ...source, wrapper, home: command.split("'")[1] };
+}
+
 // The words back from the app's `powershell_line` (`& 'a' 'it''s'`), or null for any other command.
 function powershellWords(line) {
   if (typeof line !== "string" || !line.startsWith("& ")) return null;

@@ -357,10 +357,19 @@ restores only known schema-1 `erik-conversations.chat-title.v1.*` records, prese
 unknown/newer records, profile/workspace keys and every native name/session.
 No live store, account, agent or GUI probe is authorized by this source.
 
-Right-click a chat with a child count to expand or
-collapse it. Select an indented subagent to peek at its terminal
-or focus its pane. Only live children reported by core appear here, not
-private tasks internal to a CLI. **+ Tab** creates a colored tab by name.
+Click the subagent count below a chat to expand or collapse its status
+rows. This does not select the chat. Click a live child terminal to focus
+its pane or show it in the parent's pane. Click the parent chat to return.
+
+Local Copilot tasks open in a read-only window. **Back** closes it.
+The sidebar uses Node.js and PowerShell 7 to match each live launcher to
+its Copilot session lock and working folder. It skips ambiguous matches.
+The list refreshes every ten seconds while the window is visible. Only
+opening a task loads its messages from `events.jsonl`. The window shows
+the last 20 messages, up to 16,000 characters each, without tool output
+or reasoning. Remote chats show only live children reported by core.
+
+**+ Tab** creates a colored tab by name.
 **Edit chat** (or Shift-click a chat) renames or moves it, including back to
 no tab. Native space and tab order determine row order
 within each section, and dragging changes them: drag a workspace on the rail

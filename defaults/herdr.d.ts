@@ -227,6 +227,8 @@ export interface PaneInfo {
    *  pane, mod, tab, title, name, focused and zoomed are set. */
   terminal: string | null;
   mod?: string;
+  /** A terminal.show replacement, including in an inactive tab. Absent for mod panes. */
+  shown?: string | null;
   tab: string;
   /** The terminal's title (what the program set), or the mod's name. */
   title: string;
