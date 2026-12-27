@@ -7,6 +7,7 @@ const label = row => `${row.title} (${row.agent}, ${row.status === "unavailable"
 const list = rows => rows.map((row, i) => `${i + 1}. ${label(row)}`).join("\n");
 const tokens = text => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 const consequential = /\b(?:deploy|publish|merge|delete|erase|drop|destroy|purchase|spend|pay|force[- ]?push|grant access|change permissions|production|send (?:an? )?email)\b/i;
+const blocker = /\b(?:blocker\s*:|(?:blocked by|need your (?:approval|decision|input)|permission denied|cannot proceed)\b)/i;
 const clarify = rows => decision("Which chat? Reply with the full title or number.\n" + list(rows));
 const ordinals = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
 
@@ -120,7 +121,29 @@ export class Coordinator {
       workspace TEXT, device TEXT, updated INTEGER NOT NULL, value TEXT NOT NULL,
       PRIMARY KEY(workspace, device));
       CREATE TABLE IF NOT EXISTS desktop_watches (
-        workspace TEXT, terminal TEXT, turn INTEGER NOT NULL, PRIMARY KEY(workspace, terminal))`);
+        workspace TEXT, terminal TEXT, turn INTEGER NOT NULL, PRIMARY KEY(workspace, terminal));
+      CREATE TABLE IF NOT EXISTS desktop_receipts (
+        workspace TEXT, terminal TEXT, tracking TEXT NOT NULL, PRIMARY KEY(workspace, terminal),
+        FOREIGN KEY(workspace, terminal) REFERENCES desktop_watches ON DELETE CASCADE)`);
+  }
+
+  focus(id, device) {
+    return JSON.parse(this.db.prepare(`SELECT value FROM desktop_focus
+      WHERE workspace = ? AND device = ? AND updated > ?`).get(id, device, Date.now() - 86400000)?.value ?? "null");
+  }
+
+  async watch(workspace, target, device, receipt) {
+    const key = terminalKey(target);
+    if (!receipt && target.status === "busy" && target.session && this.transport.running)
+      receipt = await this.transport.running(workspace, target).catch(() => null);
+    const turn = target.activity.turn;
+    const prior = this.db.prepare("SELECT turn FROM desktop_watches WHERE workspace = ? AND terminal = ?")
+      .get(workspace.id, key);
+    if (prior?.turn !== turn)
+      this.db.prepare("INSERT OR REPLACE INTO desktop_watches VALUES (?, ?, ?)").run(workspace.id, key, turn);
+    if (receipt) this.db.prepare(`INSERT INTO desktop_receipts VALUES (?, ?, ?)
+      ON CONFLICT(workspace, terminal) DO UPDATE SET tracking = excluded.tracking WHERE ?`)
+      .run(workspace.id, key, JSON.stringify({ target, device, receipt }), Number(!!receipt.marker));
   }
 
   async answer(workspace, input, device, turn) {
@@ -136,8 +159,7 @@ export class Coordinator {
     }
     const choice = this.decisions.take(id, device, text);
     if (choice?.reply) return choice;
-    const focus = JSON.parse(this.db.prepare(`SELECT value FROM desktop_focus
-      WHERE workspace = ? AND device = ? AND updated > ?`).get(id, device, Date.now() - 86400000)?.value ?? "null");
+    const focus = this.focus(id, device);
     const remember = value => this.db.prepare("INSERT OR REPLACE INTO desktop_focus VALUES (?, ?, ?, ?)")
       .run(id, device, Date.now(), JSON.stringify(value));
     if (/^back to (?:the )?(?:workspace )?lead[.!]?$/i.test(text)) {
@@ -178,7 +200,7 @@ export class Coordinator {
     if (!target && !request) {
       if (focus?.watch && !focus.target)
         return { reply: `${focus.watch.title} is status only. Nothing sent. Say "Back to lead" to talk to the workspace lead.` };
-      const topic = workTopic(text);
+      const topic = focus?.selected ? null : workTopic(text);
       if (topic) request = { kind: "work", topic };
       else if (focus?.target) request = { kind: "follow" };
     }
@@ -208,10 +230,10 @@ export class Coordinator {
       const row = found[0];
       if (!row.activity) return { reply: `I can't see ${row.title}'s current status on the PC.` };
       const notify = request.kind === "watch" && ["working", "blocked"].includes(row.activity.state);
-      if (notify) this.db.prepare("INSERT OR REPLACE INTO desktop_watches VALUES (?, ?, ?)")
-        .run(id, terminalKey(row), row.activity.turn);
+      if (notify) await this.watch(workspace, row, device);
       const verified = desktop.sameChat(request.number != null ? prior : focus?.target, row);
-      remember({ listed, watch: row, target: verified ? row : undefined });
+      remember({ listed, watch: row, target: verified ? row : undefined,
+        selected: verified && desktop.sameChat(focus?.target, row) && focus.selected });
       return report(row, notify);
     }
     if (request?.kind === "work") {
@@ -280,14 +302,16 @@ export class Coordinator {
     }
     if (request?.kind !== "follow" && request?.kind !== "check") remember(null);
     const { title } = current;
-    if (current.status === "busy") {
-      if (!action) remember({ target: current, listed });
-      return { reply: `${title} is busy. Nothing sent or queued.` };
-    }
     if (current.status === "blocked") return this.blocked(workspace, current);
-    if (current.status !== "live") return decision(`${title} is unavailable. Check it on the PC? Nothing sent.`);
+    const busy = current.status === "busy";
+    if (busy && current.activity?.state !== "working") return { reply: `${title} is busy. Nothing sent or queued.` };
+    if (!busy && current.status !== "live") return decision(`${title} is unavailable. Check it on the PC? Nothing sent.`);
     if (!action) {
-      remember({ target: current, listed });
+      remember({ target: current, listed, selected: true });
+      if (busy) {
+        await this.watch(workspace, current, device);
+        return { reply: `${title} is busy. Type a correction now or wait for the result. Say "Back to lead" to leave this chat.` };
+      }
       return { reply: `Yes. I can message ${title}. Just type your replies. Say "Back to lead" to leave this chat.` };
     }
 
@@ -295,26 +319,31 @@ export class Coordinator {
       return this.decisions.request(id, device, turn, { target: current, action,
         recommendation: "Confirm the scope with the agent first.", tradeoff: "Waiting delays the work but avoids an irreversible change." });
     }
-    if (request?.kind === "follow") remember(null);
     let result;
     try { result = await this.transport.deliver(workspace, current, action); }
     catch { result = { status: "uncertain" }; }
     if (result.status === "draft") return decision(`${title} may have a draft. Finish it on the PC? I left it untouched rather than risk overwriting it.`);
     if (result.status === "changed") return decision(`${title} changed before delivery. Nothing sent. Check the chat on the PC?`);
     if (result.status === "blocked") return this.blocked(workspace, result.target);
-    if (result.status !== "answered") return decision(`I can't confirm an answer from ${title}. Check the desktop chat? ` +
+    if (result.status !== "answered" && result.status !== "sent") return decision(`I can't confirm an answer from ${title}. Check the desktop chat? ` +
       "I recommend checking before retrying. Another send could duplicate the work.");
-    remember({ target: result.target,
+    remember({ target: result.target, selected: focus?.selected && desktop.sameChat(focus.target, result.target),
       listed: listed?.map(row => desktop.sameChat(row, result.target) ? result.target : row) });
+    if (result.status === "sent") {
+      await this.watch(workspace, result.target, device, result.receipt);
+      return { reply: `Sent to ${title}.` };
+    }
     const next = proposal(result.reply);
     if (next) return this.decisions.request(id, device, turn, { ...next, target: result.target });
     const reply = `${title}: ${result.reply}`;
-    if (/\b(?:blocker\s*:|(?:blocked by|need your (?:approval|decision|input)|permission denied|cannot proceed)\b)/i.test(result.reply))
+    if (blocker.test(result.reply))
       return decision(`${reply}\nReview this with the agent? I recommend resolving the blocker first so work doesn't proceed on an assumption.`);
     return { reply, brief: `${input.brief}\n${reply.slice(0, 500)}`.trim().slice(-2000) };
   }
 
-  observe(chats, rows) {
+  async observe(chats, rows, registry) {
+    const watch = this.db.prepare(`SELECT turn, tracking FROM desktop_watches LEFT JOIN desktop_receipts
+      USING(workspace, terminal) WHERE workspace = ? AND terminal = ?`);
     for (const row of rows) {
       const { workspace, activity } = row;
       const key = terminalKey(row);
@@ -323,10 +352,31 @@ export class Coordinator {
         continue;
       }
       chats.resolveBlockers(workspace, key);
-      const watch = this.db.prepare("SELECT turn FROM desktop_watches WHERE workspace = ? AND terminal = ?").get(workspace, key);
-      if (!watch || activity.turn < watch.turn || activity.turn === watch.turn && activity.state === "working") continue;
-      if (activity.state === "done" && activity.turn <= watch.turn + 1 &&
-          !chats.notice(workspace, `finished:${key}:${watch.turn}`, report(row).reply)) continue;
+      const item = watch.get(workspace, key);
+      if (!item || activity.turn < item.turn || activity.turn === item.turn && activity.state === "working") continue;
+      const tracking = JSON.parse(item.tracking);
+      if (tracking && activity.turn === item.turn && ["idle", "done"].includes(activity.state)) continue;
+      let reply;
+      if (tracking && activity.turn === item.turn + 1 && ["done", "idle"].includes(activity.state)) {
+        reply = await this.transport.completion(registry.get(workspace), tracking.target, tracking.receipt).catch(() => null);
+        if (watch.get(workspace, key)?.tracking !== item.tracking) continue;
+      }
+      const event = `${key}:${item.turn}`;
+      if (tracking && !reply) {
+        const error = `${row.title}: I couldn't verify the result. Check the desktop chat before retrying.`;
+        if (chats.notice(workspace, `error:${event}`, error, true) === false) continue;
+      } else if (reply) {
+        const next = proposal(reply);
+        const waiting = !!next || blocker.test(reply) || /\?\s*$/.test(reply);
+        const id = chats.notice(workspace, `${waiting ? "decision" : "finished"}:${event}`, `${row.title}: ${reply}`, waiting);
+        if (id === false) continue;
+        if (id && next && tracking.receipt.marker) {
+          const target = { ...tracking.target, turn: activity.turn, status: "live" };
+          const prompt = this.decisions.request(workspace, tracking.device, id, { ...next, target });
+          this.db.prepare("UPDATE turns SET reply = ? WHERE id = ?").run(prompt.reply, id);
+        }
+      } else if (activity.state === "done" && activity.turn <= item.turn + 1 &&
+          chats.notice(workspace, `finished:${event}`, report(row).reply) === false) continue;
       this.db.prepare("DELETE FROM desktop_watches WHERE workspace = ? AND terminal = ?").run(workspace, key);
     }
   }

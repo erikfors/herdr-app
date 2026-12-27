@@ -167,6 +167,20 @@ test("selecting a busy chat keeps it for a reminder and the next reply without q
   assert.deepEqual(sent, [["original", "What changed?"]]);
 });
 
+test("an explicit selection keeps corrections in the busy chat even when they name another topic", async t => {
+  const row = { ...login, status: "busy", activity: { address: "t1", created: 100, turn: 3, state: "working" } };
+  const { send, sent, request } = await fixture(t, [row, { ...login, title: "Checkout", tab: "b", session: "other" }]);
+  await send("List desktop chats");
+  await send("Switch to chat 1");
+  assert.equal((await (await request("chats/app")).json()).target, "Login web");
+  assert.match(await send("Fix checkout", "app", "retry-once"), /Login web:/);
+  await send("Fix checkout", "app", "retry-once");
+  assert.match(await send("Deploy it"), /Approve .* or Deny/);
+  row.session = "replacement";
+  assert.match(await send("Use blue instead"), /changed.*Nothing sent/);
+  assert.deepEqual(sent, [["original", "Fix checkout"]]);
+});
+
 test("repeated polls notify once and a resolved desktop prompt doesn't alert a reconnecting phone", t => {
   const home = mkdtempSync(join(tmpdir(), "phone-alerts-"));
   const chats = new Chats(home);
@@ -185,6 +199,73 @@ test("repeated polls notify once and a resolved desktop prompt doesn't alert a r
   activity.since++;
   poll();
   assert.deepEqual(chats.decisions("phone").map(r => r.turn), [2]);
+});
+
+test("a correction survives restart, supersedes the first receipt and reports one verified result", async t => {
+  const home = mkdtempSync(join(tmpdir(), "phone-steering-"));
+  let chats = new Chats(home);
+  t.after(() => { chats.db.close(); rmSync(home, { recursive: true }); });
+  const workspace = { id: "app", desktop: { space: "alpha" } };
+  const registry = new Map([[workspace.id, workspace]]);
+  const activity = { address: "t1", created: 100, turn: 3, state: "idle" };
+  const row = { ...login, workspace: "app", activity };
+  const sent = [];
+  const transport = {
+    directory: async () => [row],
+    async deliver(_, target, message) {
+      sent.push(message);
+      return { status: "sent", target, receipt: { marker: String(sent.length) } };
+    },
+    async completion(_, target, receipt) {
+      assert.equal(target.session, "original");
+      assert.equal(receipt.marker, "2");
+      return "Used blue.";
+    },
+  };
+  let coordinator = new Coordinator(chats.db, null, transport);
+  const poll = () => coordinator.observe(chats, [row], registry);
+  const send = async message => {
+    const { id } = chats.begin("app", crypto.randomUUID(), message);
+    await chats.answer(workspace, id, message, (w, input) => coordinator.answer(w, input, "phone", id));
+    return chats.thread(workspace, 100).turns.at(-1).reply;
+  };
+  assert.equal(await send("Post in the login web chat: Use red"), "Sent to Login web.");
+  row.status = "busy";
+  activity.state = "working";
+  assert.equal(await send("Use blue instead"), "Sent to Login web.");
+  await send("Tell me when it's done");
+  chats.db.close();
+  chats = new Chats(home);
+  coordinator = new Coordinator(chats.db, null, transport);
+  activity.state = "done";
+  activity.turn++;
+  await poll();
+  await poll();
+  assert.deepEqual(sent, ["Use red", "Use blue instead"]);
+  assert.equal(chats.thread(workspace, 100).turns.at(-1).reply, "Login web: Used blue.");
+  assert.deepEqual(chats.decisions("phone"), [{ id: "app", turn: 4, kind: "finished" }]);
+});
+
+test("a delayed proposed action still needs a decision from the sending phone", async t => {
+  const home = mkdtempSync(join(tmpdir(), "phone-proposal-"));
+  const chats = new Chats(home);
+  t.after(() => { chats.db.close(); rmSync(home, { recursive: true }); });
+  const workspace = { id: "app", desktop: { space: "alpha" } };
+  const activity = { address: "t1", created: 100, turn: 3, state: "working" };
+  const row = { ...login, workspace: "app", status: "busy", activity };
+  const coordinator = new Coordinator(chats.db, null, {
+    completion: async () => JSON.stringify({ question: "Keep the old route?", action: "Keep it.",
+      recommendation: "Keep it for now.", tradeoff: "It needs another test." }),
+  });
+  await coordinator.watch(workspace, row, "phone", { marker: "m" });
+  activity.state = "done";
+  activity.turn++;
+  await coordinator.observe(chats, [row], new Map([["app", workspace]]));
+  const answer = chats.thread(workspace, 100);
+  assert.equal(answer.status, "waiting");
+  const approve = answer.turns[0].reply.match(/Approve \w+/)[0];
+  assert.equal(coordinator.decisions.take("app", "phone", approve).approved.action, "Keep it.");
+  assert.equal(coordinator.decisions.take("app", "phone", approve).needsDecision, false);
 });
 
 test("resolve a clarification once and pin the verified agent, not a title, address or PID", async t => {
@@ -491,6 +572,23 @@ test("accept only a completed provider answer to this exact submission, never a 
   assert.equal(resultFor([user, answer, end], "xyz"), undefined);
 });
 
+test("a steering receipt belongs to the original interaction and prompt, not the correction ID", () => {
+  const active = { interactionId: "running", origin: "original" };
+  const steer = { type: "user.message", data: { content: "# abc change to blue", delivery: "steering",
+    messageId: "correction", interactionId: "running" } };
+  const final = { type: "assistant.message", data: { interactionId: "running", originatingMessageId: "original",
+    phase: "final_answer", turnId: "2", content: "Used blue." } };
+  const end = { type: "assistant.turn_end", data: { turnId: "2" } };
+  assert.equal(resultFor([steer, final, end], "abc", active), "Used blue.");
+  assert.equal(resultFor([final, end], undefined, active), "Used blue.");
+  for (const data of [{ originatingMessageId: "correction" }, { interactionId: "other" }])
+    assert.equal(resultFor([steer, { ...final, data: { ...final.data, ...data } }, end], "abc", active), undefined);
+  for (const data of [{ content: "# wrong message" }, { delivery: "idle" }, { delivery: "queued" }])
+    assert.equal(resultFor([{ ...steer, data: { ...steer.data, ...data } }, final, end], "abc", active), undefined);
+  assert.equal(resultFor([steer, steer, final, end], "abc", active), undefined);
+  assert.equal(resultFor([steer, final], "abc", active), undefined);
+});
+
 test("Autopilot's completion reminder cannot hide a finished reply or finish an incomplete one", () => {
   const user = { type: "user.message", data: { content: "# abc request", agentMode: "autopilot",
     clientTurnId: "phone", messageId: "m", interactionId: "i" } };
@@ -529,5 +627,10 @@ test("only a complete blank Copilot composer is safe for a message", () => {
   assert.equal(blankComposer(screen("my draft")), false);
   assert.equal(blankComposer({ ...screen(""), complete: false }), false);
   assert.equal(blankComposer({ complete: true, text: "PS C:\\>" }), false);
-  assert.equal(blankComposer({ complete: true, text: "╻▄▄▄\n┃\n╹▀▀▀\nWorking ctrl+c interrupt" }), false);
+  const busy = { complete: true, text: "╻▄▄▄\n┃\n╹▀▀▀\nWorking ctrl+c interrupt" };
+  assert.equal(blankComposer(busy), false);
+  assert.equal(blankComposer(busy, true), true);
+  assert.equal(blankComposer({ ...busy, text: busy.text.replace("┃", "┃unsent") }, true), false);
+  assert.equal(blankComposer({ ...busy, complete: false }, true), false);
+  assert.equal(blankComposer(screen(""), true), false);
 });

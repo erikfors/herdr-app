@@ -85,7 +85,7 @@ export function createMobile({ home, workspaces, origin, ask = copilot, pc, desk
     const workspaces = [...registry.values()].filter(w => w.desktop);
     if (!workspaces.length) return;
     const rows = await coordinator.transport.activity(workspaces);
-    coordinator.observe(chats, rows.filter(row => registry.get(row.workspace)?.desktop?.space === row.space));
+    await coordinator.observe(chats, rows.filter(row => registry.get(row.workspace)?.desktop?.space === row.space), registry);
     refreshDecisions();
   }
 
@@ -159,7 +159,12 @@ export function createMobile({ home, workspaces, origin, ask = copilot, pc, desk
     if (!post) {
       const before = Number(searchParams.get("before") ?? Number.MAX_SAFE_INTEGER);
       if (!Number.isSafeInteger(before) || before < 1) return fail(400, "Invalid page.");
-      return json(200, chats.thread(workspace, before));
+      const thread = chats.thread(workspace, before);
+      if (coordinator && workspace.desktop) {
+        thread.desktop = true;
+        thread.target = coordinator.focus(workspace.id, device)?.target?.title;
+      }
+      return json(200, thread);
     }
     const { requestId, message } = body;
     if (typeof requestId !== "string" || !/^[a-zA-Z0-9_-]{8,80}$/.test(requestId) ||

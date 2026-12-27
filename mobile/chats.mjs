@@ -42,13 +42,12 @@ export class Chats {
       .run(workspace, `desktop:blocked:${terminal}:`);
   }
 
-  notice(workspace, event, reply) {
+  notice(workspace, event, reply, waiting = event.startsWith("blocked:")) {
     if (this.db.prepare("SELECT 1 FROM turns WHERE workspace = ? AND state = 'working'").get(workspace)) return false;
     const now = Date.now();
-    this.db.prepare(`INSERT INTO turns(workspace, requestId, message, createdAt, state, reply, repliedAt, waiting)
-      VALUES (?, ?, 'Desktop update', ?, 'done', ?, ?, ?) ON CONFLICT(workspace, requestId) DO NOTHING`)
-      .run(workspace, `desktop:${event}`, now, reply, now, Number(event.startsWith("blocked:")));
-    return true;
+    return this.db.prepare(`INSERT INTO turns(workspace, requestId, message, createdAt, state, reply, repliedAt, waiting)
+      VALUES (?, ?, 'Desktop update', ?, 'done', ?, ?, ?) ON CONFLICT(workspace, requestId) DO NOTHING RETURNING id`)
+      .get(workspace, `desktop:${event}`, now, reply, now, Number(waiting))?.id;
   }
 
   summary({ id, name }, device) {

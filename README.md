@@ -175,7 +175,8 @@ checkout. If login has two owners, you can clarify with "the API one".
 
 You can also choose a destination explicitly:
 
-1. Send "List desktop chats" or "Find live Bob chats about login".
+1. Tap **Desktop chats** and tap a chat. On older builds, send
+   "List desktop chats" and reply with a number.
    To message a listed chat, use its number on the same phone. For example,
    "2 post in it the test passed" sends "the test passed" to the second chat.
    You can also say "Post in the Login web chat: the test passed".
@@ -187,7 +188,17 @@ You can also choose a destination explicitly:
 4. Say "Switch to chat 2" to use a number from the last list, or "Back to lead"
    to return to the workspace lead. "List desktop chats" also clears the selection.
 
-To follow a busy chat, say "2 tell me when it is done" after listing chats.
+You can select a **busy** Copilot chat and send a correction such as
+"Use blue instead". Copilot reads the correction before its next model
+request. It does not interrupt a tool or undo work. "Sent" means the PC
+submitted your message, not that the agent acted on it. You can send
+another correction without waiting for the answer.
+
+The PC follows the current task when you select a busy chat or send a
+message. Open the workspace for the agent's final answer. If the PC
+cannot verify the answer, check the desktop before you retry.
+
+To follow a chat without messaging it, say "2 tell me when it is done" after listing chats.
 You can also say "Let me know when the map editor finishes". The PC watches
 the current turn without sending a message. Ask "What about now?" for its
 status. A finished turn means the agent stopped working, not that the task
@@ -204,8 +215,7 @@ split chats, unrelated sessions in one terminal and different folders are not
 send targets. If a chat has a Double verifier, the PC checks both session
 records before it accepts the parent. It never addresses the verifier.
 If the listed chat changed, list the chats again before sending.
-If delivery is uncertain, check the desktop chat before repeating your request.
-The PC waits up to ten minutes for a result. A delivery receipt is not an answer.
+The PC never queues a correction for a later task or retries an uncertain send.
 
 In a linked workspace, the PC lead can read project files, search and use
 Copilot's `task` tool. Unlinked workspaces keep their existing lead permissions.
@@ -284,10 +294,10 @@ Keep Tailscale connected to the PC. Android shows a quiet notification while
 the app listens. Tap an alert to open the workspace. Unread alerts arrive
 when the listener reconnects.
 
-The PC alerts you when a reply asks a question or a linked desktop chat
-reports that it needs input. Handle desktop permission prompts on the PC.
-You can also request a notification when a chat finishes its turn. Older
-APKs label all alerts as decisions. Open the workspace to see what happened.
+The PC alerts you to questions, blocked desktop chats and unread results
+from chats you message or follow. Handle desktop permission prompts on
+the PC. Alerts keep chat text off the lock screen. Tap one to read the
+result. Older APKs label all alerts as decisions.
 
 Run `npm test` in `mobile` separately from `just test`. For an emulator with a
 debug APK, omit `origin`, run `adb reverse tcp:4317 tcp:4317`, and pair with

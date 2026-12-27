@@ -26,8 +26,9 @@ async function find(label, timeout = 15000) {
   do {
     await shell("uiautomator", "dump", dump);
     const xml = await adb("exec-out", "cat", dump);
-    const node = xml.match(/<node [^>]*>/g)?.find(tag =>
-      tag.includes(`text="${label}"`) || tag.includes(`text="${label.toUpperCase()}"`));
+    const node = xml.match(/<node [^>]*>/g)?.find(tag => label instanceof RegExp
+      ? label.test(tag.match(/\btext="([^"]*)"/)?.[1] ?? "")
+      : tag.includes(`text="${label}"`) || tag.includes(`text="${label.toUpperCase()}"`));
     if (node) {
       const [, left, top, right, bottom] = node.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/).map(Number);
       return [String(Math.floor((left + right) / 2)), String(Math.floor((top + bottom) / 2))];
@@ -59,6 +60,7 @@ const workspaces = ["Maps", "Calendar"].map(name => {
 const layout = workspaces.map(({ id, name, folder }) => ({ id, name, folder }));
 const activity = { address: "t7", created: 100, turn: 1, state: "working" };
 const editor = { workspace: "maps", space: "maps", title: "Map editor", tab: "editor", activity };
+const delivered = [];
 function hideMaps(hidden) {
   writeFileSync(join(root, "shared.json"), JSON.stringify({
     'erik-conversations.workspace.[null,"maps"]': { hidden },
@@ -70,7 +72,21 @@ if (!real) {
 }
 const options = {
   home: join(root, "private"), workspaces, pc, origin: pc && `https://${pc.host}:4318`,
-  desktop: real ? false : { activity: async () => [editor], directory: async () => [editor] },
+  desktop: real ? false : {
+    activity: async () => [editor],
+    directory: async () => [{
+      ...editor, agent: "copilot", session: "editor-session", turn: activity.turn,
+      status: activity.state === "working" ? "busy" : "live",
+    }],
+    async deliver(workspace, target, message) {
+      delivered.push([workspace.id, target.session, message]);
+      return { status: "sent", target, receipt: { marker: "m", start: 0 } };
+    },
+    async completion(workspace, target, receipt) {
+      if (workspace.id === "maps" && target.session === "editor-session" && receipt.marker === "m" &&
+          receipt.start === 0 && activity.state === "done") return "Used blue.";
+    },
+  },
   syncWorkspaces: real ? undefined : () => liveWorkspaces(workspaces, async () => layout),
   ask: real ? undefined : async (_, { message }) => {
     await sleep(800);
@@ -155,6 +171,27 @@ try {
     await find("Map editor finished its turn.");
     await find("Ready");
     console.log("Android reconnected after a service restart and opened the requested finish.");
+    activity.state = "working";
+    await type("Message", "Use blue");
+    await tap("Desktop chats");
+    await tap(/^1\. Map editor\b.*busy/i);
+    await find("Map editor");
+    await find("Back to lead");
+    await find("Use blue");
+    await tap("Send");
+    await find("Sent to Map editor.");
+    assert.deepEqual(delivered, [["maps", "editor-session", "Use blue"]]);
+    await tap("Back to lead");
+    await find("Desktop chats");
+    await input("keyevent", "KEYCODE_HOME");
+    activity.state = "done";
+    activity.turn++;
+    await shell("cmd", "statusbar", "expand-notifications");
+    const finish = await find("A desktop chat finished its turn.");
+    assert.doesNotMatch(await adb("exec-out", "cat", dump), /Map editor|Use blue|Used blue/);
+    await input("tap", ...finish);
+    await find("Map editor: Used blue.");
+    console.log("Android kept the draft, steered a busy chat and opened its answer from a private alert.");
   }
   await tap("Chats");
   await tap("Calendar");
