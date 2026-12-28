@@ -47,6 +47,7 @@ export function createMobile({ home, workspaces, origin, ask = copilot, pc, desk
   if (!registry.size) throw Error("Configure at least one workspace.");
   mkdirSync(home, { recursive: true, mode: 0o700 });
   const chats = new Chats(home);
+  chats.syncLinks(workspaces.filter(w => desktop && w.desktop));
   const devices = new Devices(home, chats.db);
   const coordinator = linked.size ? new Coordinator(chats.db, ask, desktop === true ? undefined : desktop) : null;
   const active = new Set();
@@ -71,6 +72,7 @@ export function createMobile({ home, workspaces, origin, ask = copilot, pc, desk
 
   async function refreshRegistry() {
     const current = await syncWorkspaces();
+    chats.syncLinks(current.filter(w => desktop && w.desktop));
     registry = new Map(current.map(w => [w.id, w]));
     refreshDecisions();
   }

@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node server.mjs",
     "test": "node --test test/*.test.mjs",
-    "test:android": "node test/android.mjs"
+    "test:android": "node test/android.mjs",
+    "test:routing": "pwsh -NoProfile -File test/routing.ps1"
   }
 }

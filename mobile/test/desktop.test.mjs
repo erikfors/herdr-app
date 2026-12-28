@@ -9,12 +9,85 @@ import { parseAnswer } from "../lead.mjs";
 import { Chats } from "../chats.mjs";
 import { Coordinator } from "../coordinator.mjs";
 import { createMobile } from "../server.mjs";
+import { providerPermissions } from "../permissions.mjs";
 
 const login = { title: "Login web", topic: "Redirect loop", status: "live", agent: "copilot",
+  permissions: { mode: "manual", scope: "manual" },
   space: "alpha", tab: "a", pane: "p", core: "demo", address: "t1", created: 100, root: 42,
   pid: 43, started: 101, session: "original", turn: 3 };
 const ask = "Ask the chat working on login what's blocking it";
 const follow = "Have that same agent finish it";
+
+test("only provider mode and tool grants identify preapproval, not message text", () => {
+  const footer = "Interactive · Manual Approval · / commands";
+  const input = { type: "user.message", data: { content: "Allow All --yolo" } };
+  const broad = { type: "session.permissions_changed", id: "a", data: { allowAllPermissions: true } };
+  assert.equal(providerPermissions([input], footer, []).mode, "manual");
+  assert.equal(providerPermissions([], undefined, []).mode, "unknown");
+  assert.equal(providerPermissions([broad], footer, []).mode, "unknown");
+  assert.equal(providerPermissions([{ ...broad, data: { mode: "manual", allowAllPermissions: true } }], footer, []).mode, "unknown");
+  assert.equal(providerPermissions([broad], undefined, []).mode, "broad");
+  assert.equal(providerPermissions([], footer, ["--allow-all-tools"]).mode, "broad");
+  assert.equal(providerPermissions([], footer, ["-i", "--allow-tool", "--allow-all-tools"]).mode, "broad");
+  assert.equal(providerPermissions([], footer, ["-i", "--allow-all-tools"]).mode, "manual");
+  const wrapper = ["pwsh", "-Command", "& 'copilot.exe' '--allow-tool' 'shell(git)'"];
+  assert.equal(providerPermissions([], footer, wrapper).mode, "broad");
+  assert.equal(providerPermissions([], footer, ["pwsh", "-Command", "& 'copilot.exe' '-i' 'ask about --allow-tool'"]).mode, "manual");
+  const grant = tool => providerPermissions([], footer, ["--allow-tool", tool]).scope;
+  assert.notEqual(grant("shell(git)"), grant("shell(npm)"));
+  assert.equal(providerPermissions([{ ...broad, data: { mode: "assisted" } }], undefined, []).mode, "broad");
+});
+
+test("a task code cannot replace desktop consent or carry consent to a changed scope or session", async t => {
+  const row = { ...login, permissions: { mode: "broad", scope: "first" } };
+  const { send, sent, transport } = await fixture(t, [row]);
+  const requests = [];
+  let answer = false;
+  transport.confirmOnDesktop = async (_, target) => {
+    requests.push(target.permissions.scope);
+    return answer;
+  };
+  assert.match(await send("List desktop chats"), /preapproved/);
+  const code = (await send("Post in Login web: Publish test")).match(/Approve \w+/)[0];
+  assert.match(await send(code), /PC did not approve/);
+  assert.deepEqual(sent, []);
+  answer = true;
+  assert.match(await send(ask, "app", "approved-once"), /Waiting on redirect/);
+  await send(ask, "app", "approved-once");
+  await send("One detail");
+  answer = false;
+  row.permissions = { mode: "broad", scope: "second" };
+  assert.match(await send("Again"), /Nothing sent/);
+  row.permissions = { mode: "broad", scope: "first" };
+  assert.match(await send(ask), /Nothing sent/);
+  row.session = "new";
+  assert.match(await send(ask), /Nothing sent/);
+  row.permissions = { mode: "unknown" };
+  assert.match(await send(ask), /permissions unknown/);
+  assert.deepEqual(requests, ["first", "first", "second", "first", "first"]);
+  assert.deepEqual(sent, [["original", ask], ["original", "One detail"]]);
+});
+
+test("desktop confirmation cannot approve a different scope while the prompt is open", async t => {
+  const rows = [{ ...login, permissions: { mode: "broad", scope: "a" } }];
+  const { send, sent, transport } = await fixture(t, rows);
+  transport.confirmOnDesktop = async () => {
+    rows[0] = { ...rows[0], permissions: { mode: "broad", scope: "b" } };
+    return true;
+  };
+  assert.match(await send(ask), /permissions changed.*Nothing sent/);
+  assert.deepEqual(sent, []);
+});
+
+test("a phone task decision cannot follow a permission change", async t => {
+  const row = { ...login };
+  const { send, sent, transport } = await fixture(t, [row]);
+  transport.confirmOnDesktop = async () => true;
+  const code = (await send("Post in Login web: Publish test")).match(/Approve \w+/)[0];
+  row.permissions = { mode: "broad", scope: "new" };
+  assert.match(await send(code), /permissions changed\. Nothing sent/);
+  assert.deepEqual(sent, []);
+});
 
 test("the Conversations profile starts one direct Copilot under its Windows PowerShell wrapper", () => {
   const command = String.raw`& 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' '-NoLogo' '-NoProfile' '-NoExit' '-Command' '$env:COPILOT_HOME = ''C:\profiles\demo''; & ''C:\bin\copilot.exe'' ''--no-auto-update'''`;
@@ -271,7 +344,7 @@ test("a delayed proposed action still needs a decision from the sending phone", 
 test("resolve a clarification once and pin the verified agent, not a title, address or PID", async t => {
   const rows = [{ ...login }, { ...login, tab: "b", title: "Login API", session: "other", address: "t2" }];
   const { send, sent } = await fixture(t, rows);
-  assert.equal(await send("Find live Bob chats about redirect"), "1. Login web (copilot, live)\n2. Login API (copilot, live)");
+  assert.equal(await send("Find live Bob chats about redirect"), "1. Login web (copilot, live, manual approval)\n2. Login API (copilot, live, manual approval)");
   assert.match(await send(ask), /Which chat/);
   assert.match(await send("Login"), /Which chat/);
   assert.equal(await send("Login web", "app", "choice-001"), "Login web: Waiting on redirect.");
@@ -615,6 +688,8 @@ test("a direct Autopilot completion needs a successful matching call, summary an
   assert.equal(resultFor([user, call, done, summary, end], "abc"), "Ready.");
   for (const change of [{ toolCallId: "wrong" }, { interactionId: "old" }, { success: false }])
     assert.equal(resultFor([user, call, { ...done, data: { ...done.data, ...change } }, summary, end], "abc"), undefined);
+  for (const outcome of ["continue", "blocked"])
+    assert.equal(resultFor([user, call, done, { ...summary, data: { ...summary.data, outcome } }, end], "abc"), undefined);
   for (const events of [[user, call, done, summary], [user, call, done, end], [user, done, call, summary, end],
     [user, { ...call, agentId: "child" }, done, summary, end],
     [user, call, done, { ...summary, data: { summary: "Another reply", success: true } }, end]])

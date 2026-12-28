@@ -4,6 +4,8 @@ import { open, readFile, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, win32 } from "node:path";
 import { promisify } from "node:util";
+import { providerPermissions, sameScope } from "./permissions.mjs";
+export { confirmOnDesktop } from "./permissions.mjs";
 
 const run = promisify(execFile);
 const local = address => /^t[a-z0-9]+$/.test(address);
@@ -179,7 +181,7 @@ export async function activity(workspaces) {
   });
 }
 
-export async function directory(workspace) {
+export async function directory(workspace, inspectPermissions = true) {
   const { desktop, folder } = workspace;
   const home = sessionHome(desktop);
   const [layout, hello, list, all, dirs, shared] = await Promise.all([
@@ -199,20 +201,39 @@ export async function directory(workspace) {
     Object.assign(row, { core: hello.core.id, pane: pane.id, address: t.address, created: t.created_ms,
       root: t.pid, pid: agent.pid, started: agent.started, session: identity.session, turn: t.turn,
       status: ({ idle: "live", done: "live", working: "busy", blocked: "blocked" })[t.status.state] ?? "unavailable" });
+    if (inspectPermissions) row.permissions = await permissions(workspace, row, t).catch(() => ({ mode: "unknown" }));
   }
   return rows.map(({ row }) => row);
 }
 
-export function blankComposer(screen, working = false) {
-  const footer = /^╻▄+[ \t]*\r?\n┃[ \t]*\r?\n╹▀+[ \t]*\r?\n([^\n]+)$/u.exec(
+function composerFooter(screen) {
+  if (!screen.complete) return;
+  return /^╻▄+[ \t]*\r?\n┃[ \t]*\r?\n╹▀+[ \t]*\r?\n([^\n]+)$/u.exec(
     screen.text.trimEnd().slice(screen.text.lastIndexOf("╻")))?.[1];
+}
+
+export function blankComposer(screen, working = false) {
+  const footer = composerFooter(screen);
   return !!(screen.complete && footer && (working ? /\bctrl\+c interrupt\b/ : /\/ commands\b/).test(footer));
+}
+
+async function permissions(workspace, target, terminal, screen) {
+  const file = await open(join(sessionHome(workspace.desktop), target.session, "events.jsonl"));
+  const events = [];
+  try {
+    for await (const line of file.readLines({ autoClose: false })) {
+      if (line.includes('"session.permissions_changed"') || line.includes('"permission.completed"'))
+        events.push(JSON.parse(line));
+    }
+  } finally { await file.close(); }
+  screen ??= await core("terminal.read", { terminal: target.address, lines: 0 });
+  return providerPermissions(events, composerFooter(screen), terminal.argv);
 }
 
 export function resultFor(events, marker, active) {
   if (!marker) {
     if (!active || events.some(e => !e.agentId && e.type === "user.message")) return;
-    return finalAnswer(events.filter(e => !e.agentId), active.interactionId, active.origin);
+    return finalAnswer(events.filter(e => !e.agentId), active.interactionId, active.origin)?.reply;
   }
   const [sent, ...later] = events.filter(e => e.type === "user.message" && !e.agentId);
   if (!sent?.data.content?.startsWith(`# ${marker} `) || !sent.data.messageId || !sent.data.interactionId) return;
@@ -228,12 +249,13 @@ export function resultFor(events, marker, active) {
   for (const [index, start] of starts.entries()) {
     const turn = stream.slice(start, starts[index + 1]);
     const reply = finalAnswer(turn, turn[0].data.interactionId, active?.origin ?? sent.data.messageId);
-    if (reply) return reply;
+    if (reply) return reply.reply;
   }
 }
 
 function finalAnswer(turn, interactionId, origin) {
-  if (!interactionId || !origin) return;
+  if (!interactionId || !origin || turn.some(e => e.type === "session.task_complete" &&
+      (e.data.success === false || e.data.blocker || e.data.outcome && e.data.outcome !== "completed"))) return;
   const messages = turn.filter(e => e.type === "assistant.message" && !e.data.parentToolCallId &&
     e.data.originatingMessageId === origin && e.data.interactionId === interactionId);
   const finals = messages.filter(e => !e.data.toolRequests?.length && e.data.phase === "final_answer");
@@ -242,15 +264,85 @@ function finalAnswer(turn, interactionId, origin) {
   if (!answer) return;
   const { turnId, toolRequests } = answer.data;
   const tail = turn.slice(turn.indexOf(answer) + 1);
-  const end = tail.findIndex(e => e.type === "assistant.turn_end" && e.data.turnId === turnId);
+  if (!turnId) return;
+  const end = tail.findIndex(e => e.type === "assistant.turn_end" && !e.data.parentToolCallId && e.data.turnId === turnId);
   if (end < 0) return;
-  if (finals.length) return answer.data.content?.trim();
+  const at = Date.parse(tail[end].timestamp);
+  if (finals.length) return { reply: answer.data.content?.trim(), at };
   const call = unique(toolRequests.filter(r => r.name === "task_complete"));
   if (!call?.toolCallId || typeof call.arguments?.summary !== "string") return;
   const done = tail.findIndex(e => e.type === "tool.execution_complete" && e.data.success === true &&
     e.data.toolCallId === call.toolCallId && e.data.turnId === turnId && e.data.interactionId === interactionId);
   if (done >= 0 && tail.slice(done + 1, end).some(e => e.type === "session.task_complete" &&
-      e.data.success === true && e.data.summary === call.arguments.summary)) return call.arguments.summary.trim();
+      e.data.success === true && e.data.summary === call.arguments.summary))
+    return { reply: call.arguments.summary.trim(), at };
+}
+
+function completedTurn(turn) {
+  const first = turn[0]?.data;
+  if (!first?.messageId || !first.interactionId || first.delivery === "steering" || first.isAutopilotContinuation) return;
+  const markers = turn.filter(e => e.type === "user.message")
+    .map(e => e.data.content?.match(/^# (herdr-phone-[\da-f-]+) /)?.[1]).filter(Boolean);
+  const starts = turn.flatMap((e, i) => e.type === "user.message" && e.data.delivery !== "steering" ? [i] : []);
+  for (const [index, start] of starts.entries()) {
+    const part = turn.slice(start, starts[index + 1]);
+    const answer = finalAnswer(part, part[0].data.interactionId, first.messageId);
+    if (!answer?.reply) continue;
+    const work = short(turn.find(e => e.type === "assistant.intent")?.data.intent) ||
+      `${markers.length ? "Phone" : "Desktop"} request at ${new Date(turn[0].timestamp).toLocaleString()}`;
+    return { origin: first.messageId, ...answer, work, markers };
+  }
+}
+
+export async function finals(workspace, target, offset) {
+  const home = join(sessionHome(workspace.desktop), target.session);
+  const path = join(home, "events.jsonl");
+  const file = await open(path);
+  try {
+    const size = (await file.stat()).size;
+    if (offset > size) offset = 0;
+    const answers = [];
+    let turn = [], next = offset, position = offset, pending = Buffer.alloc(0);
+    function finish() {
+      const answer = completedTurn(turn);
+      if (answer) answers.push(answer);
+    }
+    if (size > offset) {
+      const stream = file.createReadStream({ start: offset, end: size - 1, autoClose: false });
+      for await (const chunk of stream) {
+        const bytes = pending.length ? Buffer.concat([pending, chunk]) : chunk;
+        let start = 0;
+        for (let end; (end = bytes.indexOf(10, start)) >= 0;) {
+          const line = bytes.toString("utf8", start, end);
+          const here = position;
+          position += end - start + 1;
+          start = end + 1;
+          if (!line) continue;
+          const event = JSON.parse(line);
+          if (event.agentId || event.checkpoint) continue;
+          const { type, data } = event;
+          if (type === "user.message") {
+            if (!data.messageId || data.source === "memory") continue;
+            const first = turn[0]?.data;
+            const continuation = first?.agentMode === "autopilot" && first.clientTurnId &&
+              data.source === "autopilot" && data.isAutopilotContinuation && data.clientTurnId === first.clientTurnId;
+            if (!continuation && !(data.delivery === "steering" && data.interactionId === first?.interactionId)) {
+              finish();
+              next = here;
+              turn = [];
+            }
+          }
+          if (["user.message", "assistant.intent", "assistant.message", "assistant.turn_end", "tool.execution_complete", "session.task_complete"].includes(type))
+            turn.push(event);
+        }
+        pending = bytes.subarray(start);
+      }
+      finish();
+    }
+    if ((await readFile(join(home, `inuse.${target.pid}.lock`), "utf8")).trim() !== String(target.pid))
+      throw Error("Agent changed.");
+    return { answers, next, partial: pending.length > 0, unchanged: async () => (await stat(path)).size === size };
+  } finally { await file.close(); }
 }
 
 async function appended(file, start) {
@@ -310,7 +402,8 @@ export async function deliver(workspace, target, message) {
   const terminal = target.address;
   const current = unique((await directory(workspace)).filter(row => sameChat(target, row)));
   const working = target.status === "busy";
-  if (!current || current.status !== target.status || !["live", "busy"].includes(current.status) ||
+  if (!current || !sameScope(current.permissions, target.permissions) ||
+      current.status !== target.status || !["live", "busy"].includes(current.status) ||
       current.turn !== target.turn) return { status: "changed" };
   const path = join(sessionHome(workspace.desktop), target.session);
   const receipt = working ? await running(workspace, current) : { start: (await stat(join(path, "events.jsonl"))).size };
@@ -327,6 +420,7 @@ export async function deliver(workspace, target, message) {
       t.labels["herdr.tab"] !== target.tab || t.address !== terminal) return { status: "changed" };
   if ((await readFile(join(path, `inuse.${agent.pid}.lock`), "utf8")).trim() !== String(agent.pid))
     return { status: "changed" };
+  if (!sameScope(target.permissions, await permissions(workspace, current, t, screen))) return { status: "changed" };
   const marker = `herdr-phone-${randomUUID()}`;
   const text = `# ${marker} ${working ? "Update the current task with this correction." : "One request from the workspace lead for you."} ` +
     `Do not forward, delegate or contact other agents. ` +
