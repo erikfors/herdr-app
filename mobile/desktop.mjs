@@ -4,7 +4,6 @@ import { open, readFile, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, win32 } from "node:path";
 import { promisify } from "node:util";
-import { setTimeout as sleep } from "node:timers/promises";
 
 const run = promisify(execFile);
 const local = address => /^t[a-z0-9]+$/.test(address);
@@ -204,50 +203,54 @@ export async function directory(workspace) {
   return rows.map(({ row }) => row);
 }
 
-export function blankComposer(screen) {
-  return screen.complete && /^╻▄+[ \t]*\r?\n┃[ \t]*\r?\n╹▀+[ \t]*\r?\n[^\n]*\/ commands\b[^\n]*$/u.test(
-    screen.text.trimEnd().slice(screen.text.lastIndexOf("╻")));
+export function blankComposer(screen, working = false) {
+  const footer = /^╻▄+[ \t]*\r?\n┃[ \t]*\r?\n╹▀+[ \t]*\r?\n([^\n]+)$/u.exec(
+    screen.text.trimEnd().slice(screen.text.lastIndexOf("╻")))?.[1];
+  return !!(screen.complete && footer && (working ? /\bctrl\+c interrupt\b/ : /\/ commands\b/).test(footer));
 }
 
-function submission(events, marker) {
+export function resultFor(events, marker, active) {
+  if (!marker) {
+    if (!active || events.some(e => !e.agentId && e.type === "user.message")) return;
+    return finalAnswer(events.filter(e => !e.agentId), active.interactionId, active.origin);
+  }
   const [sent, ...later] = events.filter(e => e.type === "user.message" && !e.agentId);
   if (!sent?.data.content?.startsWith(`# ${marker} `) || !sent.data.messageId || !sent.data.interactionId) return;
+  // A steering message joins the interaction but does not replace its original prompt.
+  if (active && (sent.data.delivery !== "steering" || sent.data.interactionId !== active.interactionId)) return;
+  if (!active && sent.data.delivery === "steering") return;
   // Autopilot records its completion reminder as another user message in the same client turn.
-  if (later.every(({ data }) => sent.data.agentMode === "autopilot" && sent.data.clientTurnId &&
+  if (!later.every(({ data }) => sent.data.agentMode === "autopilot" && sent.data.clientTurnId &&
       data.clientTurnId === sent.data.clientTurnId && data.source === "autopilot" &&
-      data.isAutopilotContinuation === true && data.agentMode === "autopilot")) return sent;
-}
-
-export function resultFor(events, marker) {
-  const sent = submission(events, marker);
-  if (!sent) return;
+      data.isAutopilotContinuation === true && data.agentMode === "autopilot")) return;
   const stream = events.slice(events.indexOf(sent)).filter(e => !e.agentId);
   const starts = stream.flatMap((e, i) => e.type === "user.message" ? [i] : []);
   for (const [index, start] of starts.entries()) {
     const turn = stream.slice(start, starts[index + 1]);
-    const { interactionId } = turn[0].data;
-    if (!interactionId) return;
-    const messages = turn.filter(e => e.type === "assistant.message" && !e.data.parentToolCallId &&
-      e.data.originatingMessageId === sent.data.messageId && e.data.interactionId === interactionId);
-    const finals = messages.filter(e => !e.data.toolRequests?.length && e.data.phase === "final_answer");
-    const answer = finals.length ? unique(finals) : unique(messages.filter(e =>
-      sent.data.agentMode === "autopilot" && e.data.toolRequests?.some(r => r.name === "task_complete")));
-    if (!answer) {
-      if (finals.length) return;
-      continue;
-    }
-    const { turnId, toolRequests } = answer.data;
-    const tail = turn.slice(turn.indexOf(answer) + 1);
-    const end = tail.findIndex(e => e.type === "assistant.turn_end" && e.data.turnId === turnId);
-    if (end < 0) return;
-    if (finals.length) return answer.data.content?.trim();
-    const call = unique(toolRequests.filter(r => r.name === "task_complete"));
-    if (!call?.toolCallId || typeof call.arguments?.summary !== "string") return;
-    const done = tail.findIndex(e => e.type === "tool.execution_complete" && e.data.success === true &&
-      e.data.toolCallId === call.toolCallId && e.data.turnId === turnId && e.data.interactionId === interactionId);
-    if (done >= 0 && tail.slice(done + 1, end).some(e => e.type === "session.task_complete" &&
-        e.data.success === true && e.data.summary === call.arguments.summary)) return call.arguments.summary.trim();
+    const reply = finalAnswer(turn, turn[0].data.interactionId, active?.origin ?? sent.data.messageId);
+    if (reply) return reply;
   }
+}
+
+function finalAnswer(turn, interactionId, origin) {
+  if (!interactionId || !origin) return;
+  const messages = turn.filter(e => e.type === "assistant.message" && !e.data.parentToolCallId &&
+    e.data.originatingMessageId === origin && e.data.interactionId === interactionId);
+  const finals = messages.filter(e => !e.data.toolRequests?.length && e.data.phase === "final_answer");
+  const answer = finals.length ? unique(finals) : unique(messages.filter(e =>
+    e.data.toolRequests?.some(r => r.name === "task_complete")));
+  if (!answer) return;
+  const { turnId, toolRequests } = answer.data;
+  const tail = turn.slice(turn.indexOf(answer) + 1);
+  const end = tail.findIndex(e => e.type === "assistant.turn_end" && e.data.turnId === turnId);
+  if (end < 0) return;
+  if (finals.length) return answer.data.content?.trim();
+  const call = unique(toolRequests.filter(r => r.name === "task_complete"));
+  if (!call?.toolCallId || typeof call.arguments?.summary !== "string") return;
+  const done = tail.findIndex(e => e.type === "tool.execution_complete" && e.data.success === true &&
+    e.data.toolCallId === call.toolCallId && e.data.turnId === turnId && e.data.interactionId === interactionId);
+  if (done >= 0 && tail.slice(done + 1, end).some(e => e.type === "session.task_complete" &&
+      e.data.success === true && e.data.summary === call.arguments.summary)) return call.arguments.summary.trim();
 }
 
 async function appended(file, start) {
@@ -277,70 +280,74 @@ export function pendingAction(events, session) {
   return short(args?.description) || short(toolTitle) || short(toolName);
 }
 
-export async function blocker(workspace, target) {
-  const current = (await directory(workspace)).find(row => sameChat(row, target));
-  if (current?.status !== "blocked" || current.turn !== target.turn) return;
+async function recent(workspace, target) {
   const file = await open(join(sessionHome(workspace.desktop), target.session, "events.jsonl"));
   try {
     const size = (await file.stat()).size;
-    const length = Math.min(size, 65536);
+    const length = Math.min(size, 4 * 1024 * 1024);
     const { buffer, bytesRead } = await file.read(Buffer.alloc(length), 0, length, size - length);
     const events = buffer.toString("utf8", 0, bytesRead).split("\n").slice(size > length ? 1 : 0, -1)
       .filter(Boolean).map(line => JSON.parse(line));
-    return pendingAction(events, target.session);
+    return { events, start: size };
   } finally { await file.close(); }
+}
+
+export async function blocker(workspace, target) {
+  const current = (await directory(workspace)).find(row => sameChat(row, target));
+  if (current?.status !== "blocked" || current.turn !== target.turn) return;
+  return pendingAction((await recent(workspace, target)).events, target.session);
+}
+
+export async function running(workspace, target) {
+  const { events, start } = await recent(workspace, target);
+  const last = events.findLast(e => !e.agentId && !e.data.parentToolCallId &&
+    (e.type === "assistant.message" || e.type === "user.message" && e.data.delivery !== "steering"));
+  const origin = last?.type === "user.message" ? last.data.messageId : last?.data.originatingMessageId;
+  if (origin && last.data.interactionId) return { start, active: { origin, interactionId: last.data.interactionId } };
 }
 
 export async function deliver(workspace, target, message) {
   const terminal = target.address;
   const current = unique((await directory(workspace)).filter(row => sameChat(target, row)));
-  if (current?.status !== "live" || current.turn !== target.turn) return { status: "changed" };
+  const working = target.status === "busy";
+  if (!current || current.status !== target.status || !["live", "busy"].includes(current.status) ||
+      current.turn !== target.turn) return { status: "changed" };
   const path = join(sessionHome(workspace.desktop), target.session);
-  const file = await open(join(path, "events.jsonl"));
-  try {
-    const start = (await file.stat()).size;
-    const agent = provider(await core("terminal.get", { terminal }), await processes());
-    if (agent?.pid !== target.pid || agent.started !== target.started) return { status: "changed" };
-    const screen = await core("terminal.read", { terminal, lines: 0 });
-    if (!blankComposer(screen)) return { status: "draft" };
-    const t = await core("terminal.get", { terminal });
-    if (t.state !== "live" || t.status?.app !== "copilot" || !["idle", "done"].includes(t.status.state) ||
-        !t.reported || t.pid !== target.root || ![target.root, target.pid, agent.parent].includes(t.foreground?.pid) ||
-        t.created_ms !== target.created || t.turn !== target.turn || t.labels?.["herdr.space"] !== target.space ||
-        t.labels["herdr.tab"] !== target.tab || t.address !== terminal) return { status: "changed" };
-    if ((await readFile(join(path, `inuse.${agent.pid}.lock`), "utf8")).trim() !== String(agent.pid))
-      return { status: "changed" };
-    const marker = `herdr-phone-${randomUUID()}`;
-    const text = `# ${marker} One request from the workspace lead for you. Do not forward, delegate or contact other agents. ` +
-      `Keep existing permissions. Pause for a blocker or consequential decision. Give a short final answer without logs or secrets. ` +
-      `For a blocker start with "Blocker:" and name the missing input. ` +
-      `For a decision return only JSON with string fields question, action, recommendation, tradeoff. ` +
-      `The user's request is ${JSON.stringify(message).replace(/[\u007f-\u009f\u2028\u2029]/g, " ")}`;
-    // "done" is idle with an unseen answer. hc only accepts "idle" or "working" for if.
-    const sent = await core("terminal.send", { terminal, text, wait: true, timeout: 120,
-      ...(t.status.state === "idle" && { if: "idle" }) }, 195000);
-    if (sent.turn !== target.turn || sent.wait?.terminal !== terminal) return { status: "uncertain" };
-    let wait = sent.wait;
-    if (wait.reason === "not_started") {
-      // A slow provider can record the submission after hc's start deadline.
-      for (let i = 0; i < 20; i++) {
-        if (submission(await appended(file, start), marker)) break;
-        await sleep(500);
-      }
-      wait = await core("terminal.wait", { terminal, timeout: 120 }, 125000);
-    }
-    for (let checks = 0; wait.reason === "timeout" && checks < 4; checks++)
-      wait = await core("terminal.wait", { terminal, timeout: 120 }, 125000);
-    const after = unique((await directory(workspace)).filter(row => sameChat(target, row)));
-    if (!after || after.turn !== sent.turn + 1) return { status: "uncertain" };
-    if (!["live", "blocked"].includes(after.status)) return { status: "uncertain" };
-    for (let attempt = 0; attempt < 10; attempt++) {
-      const events = await appended(file, start);
-      if (after.status === "blocked" && submission(events, marker)) return { status: "blocked", target: after };
-      const reply = resultFor(events, marker);
-      if (reply) return { status: "answered", reply, target: after };
-      await sleep(150);
-    }
+  const receipt = working ? await running(workspace, current) : { start: (await stat(join(path, "events.jsonl"))).size };
+  if (!receipt) return { status: "changed" };
+  const agent = provider(await core("terminal.get", { terminal }), await processes());
+  if (agent?.pid !== target.pid || agent.started !== target.started) return { status: "changed" };
+  const screen = await core("terminal.read", { terminal, lines: 0 });
+  if (!blankComposer(screen, working)) return { status: "draft" };
+  const t = await core("terminal.get", { terminal });
+  if (t.state !== "live" || t.status?.app !== "copilot" ||
+      !(working ? t.status.state === "working" : ["idle", "done"].includes(t.status.state)) ||
+      !t.reported || t.pid !== target.root || ![target.root, target.pid, agent.parent].includes(t.foreground?.pid) ||
+      t.created_ms !== target.created || t.turn !== target.turn || t.labels?.["herdr.space"] !== target.space ||
+      t.labels["herdr.tab"] !== target.tab || t.address !== terminal) return { status: "changed" };
+  if ((await readFile(join(path, `inuse.${agent.pid}.lock`), "utf8")).trim() !== String(agent.pid))
+    return { status: "changed" };
+  const marker = `herdr-phone-${randomUUID()}`;
+  const text = `# ${marker} ${working ? "Update the current task with this correction." : "One request from the workspace lead for you."} ` +
+    `Do not forward, delegate or contact other agents. ` +
+    `Keep existing permissions. Pause for a blocker or consequential decision. Give a short final answer without logs or secrets. ` +
+    `For a blocker start with "Blocker:" and name the missing input. ` +
+    `For a decision return only JSON with string fields question, action, recommendation, tradeoff. ` +
+    `The user's request is ${JSON.stringify(message).replace(/[\u007f-\u009f\u2028\u2029]/g, " ")}`;
+  // "done" is idle with an unseen answer. hc only accepts "idle" or "working" for if.
+  const sent = await core("terminal.send", { terminal, text,
+    ...(t.status.state !== "done" && { if: t.status.state }) }, 75000);
+  if (sent.turn !== target.turn || sent.status !== t.status.state || sent.started === false)
     return { status: "uncertain" };
+  return { status: "sent", target: current, receipt: { marker, ...receipt } };
+}
+
+export async function completion(workspace, target, receipt) {
+  const after = unique((await directory(workspace)).filter(row => sameChat(target, row)));
+  if (after?.status !== "live" || after.turn !== target.turn + 1) return;
+  const file = await open(join(sessionHome(workspace.desktop), target.session, "events.jsonl"));
+  try {
+    const events = await appended(file, receipt.start);
+    return resultFor(events, receipt.marker, receipt.active);
   } finally { await file.close(); }
 }

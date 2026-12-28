@@ -33,10 +33,13 @@ title or topic. "Finish it" follows up. "How's checkout going?" changes
 topics. Clarify ambiguous work with a detail like "the API one".
 "2 post in it hello" uses the last
 numbered list on that phone. "Can you talk to it?" checks without sending.
-Choose a chat by title or number, then type normally. "Switch to chat 2"
+Tap **Desktop chats** or choose a chat by title or number, then type normally.
+In a busy Copilot chat, a correction joins the current task. It does not
+cancel a running tool. "Sent" confirms submission only. "Switch to chat 2"
 uses the last list. "Back to lead" clears the selection.
 With **Decision alerts** on, Android reports questions and blocked desktop
-chats. "2 tell me when it is done" watches the current turn without posting.
+chats. Selecting a busy chat or messaging a chat also enables a result alert.
+Tap it for the verified reply. "2 tell me when it is done" watches without posting.
 "What about now?" checks progress. Status alone never authorizes delivery.
 Multiple sessions in one terminal prevent delivery unless both records
 identify one parent and its Double verifier. Only the parent can receive a message.

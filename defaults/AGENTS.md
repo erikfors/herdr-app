@@ -235,13 +235,16 @@ PC desktop links are opt-in per workspace. `node pc.mjs spaces` lists local
 space IDs. After approval, set `desktop.space` on that workspace in the PC
 profile. Ask about the work directly: "What's blocking login?", "Finish it",
 then "How's checkout going?". If two topics match, clarify with a detail
-like "the API one". "List desktop chats" shows explicit choices.
+like "the API one". Tap **Desktop chats** or send "List desktop chats".
+Choose a busy Copilot chat and type a correction to steer its current task.
+The PC submits the message once. It cannot undo a running tool.
 "Can you talk to it?" checks availability without sending. After
 selection or a confirmed reply, ordinary messages stay with that chat.
 "Switch to chat 2" and "2 post in it the test passed" use the last numbered
 list on that phone. "Back to lead" clears the selection.
 With **Chats** > **Decision alerts** enabled and Tailscale connected, Android
-notifies you of questions and blocked chats in linked workspaces. After a
+notifies you of questions, blocked chats and results when you select a
+busy chat or message a chat. Tap the alert to read the answer. After a
 list, "2 tell me when it is done" watches the current turn without posting.
 "What about now?" checks progress. Status alone does not verify a recipient.
 Only a matching Double marker and child creator record distinguish a

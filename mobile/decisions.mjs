@@ -2,7 +2,8 @@ import { randomBytes } from "node:crypto";
 
 const pending = `workspace = $workspace AND expires > $now AND turn = (
   SELECT CASE WHEN state = 'done' AND waiting = 1 THEN id END
-  FROM turns WHERE workspace = $workspace AND state <> 'working' AND requestId NOT LIKE 'desktop:%'
+  FROM turns WHERE workspace = $workspace AND state <> 'working'
+    AND (requestId NOT LIKE 'desktop:%' OR requestId LIKE 'desktop:decision:%')
   ORDER BY id DESC LIMIT 1
 )`;
 
@@ -35,7 +36,7 @@ export class Decisions {
     const args = { workspace, now: Date.now() };
     if (/^yes[.!]?$/i.test(text) && !this.db.prepare(`SELECT 1 FROM pending_decisions
       WHERE workspace = ? AND turn = (SELECT max(id) FROM turns WHERE workspace = ?
-        AND state <> 'working' AND requestId NOT LIKE 'desktop:%')`).get(workspace, workspace)) return null;
+        AND state <> 'working' AND (requestId NOT LIKE 'desktop:%' OR requestId LIKE 'desktop:decision:%'))`).get(workspace, workspace)) return null;
     const command = /^(approve|deny)[ \t]+([a-f0-9]+)$/i.exec(text);
     if (command) {
       const row = this.db.prepare(`DELETE FROM pending_decisions

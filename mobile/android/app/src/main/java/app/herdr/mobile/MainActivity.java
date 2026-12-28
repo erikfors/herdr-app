@@ -397,13 +397,17 @@ public final class MainActivity extends Activity {
     }
 
     private final class Chat extends Page {
+        static final String LIST = "List desktop chats", LEAD = "Back to lead";
         final String id;
         final TreeMap<Long, JSONObject> turns = new TreeMap<>();
         final TextView name = singleLine("", 18, INK, true), status = text("", 14, MUTED, false);
+        final TextView target = singleLine("", 15, ACCENT, true);
+        final Button desktop = button("", false);
         final TextView sendError = text("", 14, ERROR, false);
         final EditText message = field("Message", InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         final Button send = button("Send", true);
-        boolean more, sending, reading, working;
+        boolean more, sending, reading, working = true;
+        String listRequest;
         long readThrough;
 
         Chat(String id) {
@@ -414,8 +418,12 @@ public final class MainActivity extends Activity {
             header.addView(back);
             LinearLayout labels = column();
             labels.addView(name);
+            target.setVisibility(View.GONE);
+            labels.addView(target);
             labels.addView(status);
             header.addView(labels, stretch());
+            desktop.setVisibility(View.GONE);
+            header.addView(desktop);
             scroll.setBackgroundColor(WALL);
             pad(items, 12, 8);
             scroll.setOnScrollChangeListener((v, x, y, oldX, oldY) -> markRead());
@@ -453,7 +461,10 @@ public final class MainActivity extends Activity {
         }
 
         void updateSend() {
-            send.setEnabled(!working && !sending && !message.getText().toString().trim().isEmpty());
+            boolean ready = !working && !sending;
+            desktop.setEnabled(ready);
+            desktop.setAlpha(ready ? 1 : 0.5f);
+            send.setEnabled(ready && !message.getText().toString().trim().isEmpty());
             send.setAlpha(send.isEnabled() ? 1 : 0.5f);
         }
 
@@ -476,19 +487,30 @@ public final class MainActivity extends Activity {
                     ? drafts.getString("request:" + id, null) : UUID.randomUUID().toString();
             drafts.edit().putString(id, message.getText().toString())
                     .putString("request:" + id, requestId).putString("sent:" + id, content).apply();
+            post(content, requestId, true);
+        }
+
+        void command(String content) {
+            if (working || sending) return;
+            post(content, UUID.randomUUID().toString(), false);
+        }
+
+        void post(String content, String requestId, boolean fromComposer) {
             sending = true;
             updateSend();
             sendError.setVisibility(View.GONE);
             request(session -> session.post(path, new JSONObject().put("message", content).put("requestId", requestId)), result -> {
+                if (content.equals(LIST)) listRequest = requestId;
                 confirmed(requestId);
                 sending = false;
-                updateSend();
+                working = true;
+                snapshot = null;
                 scroll.scrollTo(0, items.getHeight());
                 refresh(false);
             }, error -> {
                 sending = false;
                 updateSend();
-                sendError.setText(getString(R.string.retry_send, error));
+                sendError.setText(fromComposer ? getString(R.string.retry_send, error) : error);
                 sendError.setVisibility(View.VISIBLE);
             });
         }
@@ -499,6 +521,12 @@ public final class MainActivity extends Activity {
 
         @Override void render(JSONObject data, boolean older) throws JSONException {
             name.setText(data.getString("name"));
+            desktop.setVisibility(data.optBoolean("desktop") ? View.VISIBLE : View.GONE);
+            String title = data.optString("target");
+            target.setText(title);
+            target.setVisibility(title.isEmpty() ? View.GONE : View.VISIBLE);
+            desktop.setText(title.isEmpty() ? "Desktop chats" : LEAD);
+            desktop.setOnClickListener(v -> command(title.isEmpty() ? LIST : LEAD));
             String state = data.getString("status");
             working = state.equals("working");
             status.setText(switch (state) {
@@ -530,12 +558,12 @@ public final class MainActivity extends Activity {
             if (turns.isEmpty()) items.addView(hint("Send a message to start this chat."));
             for (JSONObject turn : turns.values()) {
                 if (!turn.getString("requestId").startsWith("desktop:")) {
-                    bubble(turn.getString("message"), turn.getLong("createdAt"), true, INK);
+                    bubble(label(turn.getString("message"), INK), turn.getLong("createdAt"), true);
                 }
                 switch (turn.getString("state")) {
-                    case "working" -> bubble("Working…", 0, false, ACCENT);
-                    case "error" -> bubble("No confirmed reply. Check progress before trying again.", 0, false, ERROR);
-                    case "done" -> bubble(turn.getString("reply"), turn.getLong("repliedAt"), false, INK)
+                    case "working" -> bubble(label("Working…", ACCENT), 0, false);
+                    case "error" -> bubble(label("No confirmed reply. Check progress before trying again.", ERROR), 0, false);
+                    case "done" -> bubble(reply(turn), turn.getLong("repliedAt"), false)
                             .setTag(turn.getLong("id"));
                 }
             }
@@ -550,13 +578,34 @@ public final class MainActivity extends Activity {
             });
         }
 
-        View bubble(String content, long at, boolean mine, int color) {
+        View reply(JSONObject turn) throws JSONException {
+            String content = turn.getString("reply");
+            if (desktop.getVisibility() != View.VISIBLE || !turn.getString("requestId").equals(listRequest)
+                    || turn.getLong("id") != turns.lastKey()) return label(content, INK);
+            String[] lines = content.split("\n");
+            LinearLayout choices = column();
+            for (String line : lines) {
+                int number = choices.getChildCount() + 1;
+                if (!line.startsWith(number + ". ")) return label(content, INK);
+                Button choice = button(line, false);
+                choice.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+                choice.setOnClickListener(v -> command("Switch to chat " + number));
+                choices.addView(choice);
+            }
+            return choices;
+        }
+
+        TextView label(String content, int color) {
+            TextView label = text(content, 16, color, false);
+            label.setTextIsSelectable(true);
+            return label;
+        }
+
+        View bubble(View content, long at, boolean mine) {
             LinearLayout bubble = column();
             bubble.setBackground(rounded(mine ? 0xffccf3e8 : WHITE, 17));
             pad(bubble, 14, 9);
-            TextView label = text(content, 16, color, false);
-            label.setTextIsSelectable(true);
-            bubble.addView(label);
+            bubble.addView(content);
             if (at != 0) {
                 TextView stamp = text(time(at), 12, MUTED, false);
                 stamp.setGravity(Gravity.END);
