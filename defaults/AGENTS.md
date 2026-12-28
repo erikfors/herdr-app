@@ -256,8 +256,8 @@ Never guess between sessions sharing a terminal or substitute
 a saved tab or a new agent. A phone decision code
 authorizes one message only. Resolve native permission prompts on the PC.
 Desktop chats show the agent's own approval mode. Unknown modes block delivery.
-Preapproved tools require separate PC consent for that session and scope.
-Saved permission settings in the Copilot profile also require PC consent,
+Assisted permissions and preapproved tools require separate PC consent for
+that session and scope. Saved rules in `permissions-config.json` also require consent,
 even if the rules apply to another folder.
 Use + New chat for title, model and reasoning setup. Advanced settings selects
 the agent/project, Autopilot and supported next-launch MCP intent. New chat

@@ -216,6 +216,8 @@ not import old answers. A result names its chat and does not change where
 your next reply goes. After a disconnect, open the workspace to read missed
 answers. Keep the desktop session open until the PC has verified its answer.
 The service cannot recover an answer from a closed or unverified session.
+If a phone request ends without a verified answer, check the desktop chat
+before retrying. The PC warns you instead of reporting success.
 
 To follow a chat without messaging it, say "2 tell me when it is done" after listing chats.
 You can also say "Let me know when the map editor finishes". The PC watches
@@ -240,9 +242,10 @@ In a linked workspace, the PC lead can read project files, search and use
 Copilot's `task` tool. Unlinked workspaces keep their existing lead permissions.
 The service handles desktop routing without approving shell commands or writes.
 The chat list shows Copilot's approval mode separately from the lead's.
-Manual mode uses Copilot's approval rules. Preapproved tools can run without
-a prompt. On first contact, confirm messaging that session on the PC.
-If the Copilot profile has saved permission settings, the PC asks even if
+Manual mode uses Copilot's approval rules. Assisted permissions and
+preapproved tools can allow commands without a prompt. On first contact,
+confirm messaging that session on the PC. If the Copilot profile has saved
+rules in `permissions-config.json`, the PC asks even if
 the rules apply to another folder. When a working chat hides its mode,
 the PC needs a mode it already verified for that running session or a
 recorded mode change. Otherwise, wait until the chat is idle.

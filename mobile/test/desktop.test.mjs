@@ -38,6 +38,20 @@ test("only provider mode and tool grants identify preapproval, not message text"
   assert.equal(providerPermissions([{ ...broad, data: { mode: "assisted" } }], undefined, []).mode, "broad");
 });
 
+test("assisted permissions require PC consent even when allow-all is false", () => {
+  const mode = value => ({ type: "session.permissions_changed", id: "m",
+    data: { allowAllPermissions: value === "on", allowAllPermissionMode: value } });
+  const footer = "Interactive · Assisted Permissions · / commands";
+  assert.equal(providerPermissions([], footer, []).mode, "broad");
+  assert.equal(providerPermissions([mode("auto")], footer, []).mode, "broad");
+  assert.equal(providerPermissions([mode("auto")], "Working ctrl+c interrupt", []).mode, "broad");
+  assert.equal(providerPermissions([mode("off")], undefined, []).mode, "manual");
+  assert.equal(providerPermissions([mode("on")], undefined, []).mode, "broad");
+  assert.equal(providerPermissions([mode("off")], footer, []).mode, "unknown");
+  assert.equal(providerPermissions([mode("unexpected")], undefined, []).mode, "unknown");
+  assert.equal(providerPermissions([mode("unexpected")], "Interactive · Manual Approval · / commands", []).mode, "unknown");
+});
+
 test("the working footer needs a known mode for this run and cannot hide a permission change", () => {
   const working = "Working ctrl+c interrupt";
   const manual = providerPermissions([], "Interactive · Manual Approval · / commands", []);
@@ -61,13 +75,17 @@ test("saved profile rules need separate PC consent even with a manual footer", a
     row.permissions = providerPermissions([], "Interactive · Manual Approval · / commands", [], await savedPermissions(home));
     return [row];
   };
+  writeFileSync(file, JSON.stringify({ locations: {} }));
   assert.match(await send("List desktop chats"), /manual approval/);
-  writeFileSync(file, JSON.stringify({ [home]: ["shell(Get-Date)"] }));
+  const save = command => writeFileSync(file, JSON.stringify({ locations: {
+    [home]: { tool_approvals: [{ kind: "commands", commandIdentifiers: [command] }] },
+  } }));
+  save("Get-Date");
   assert.match(await send(ask), /PC did not approve/);
   transport.confirmOnDesktop = async () => true;
   assert.match(await send(ask), /Waiting on redirect/);
   transport.confirmOnDesktop = async () => false;
-  writeFileSync(file, JSON.stringify({ [home]: ["shell(Get-Location)"] }));
+  save("Get-Location");
   assert.match(await send("Another detail"), /PC did not approve/);
   writeFileSync(file, "{");
   assert.match(await send(ask), /couldn't verify/);

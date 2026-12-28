@@ -102,6 +102,26 @@ test("a watched turn notifies once with the verified answer or just the turn sta
   }
 });
 
+test("a phone request with no verified result gets one warning, not a completion", async t => {
+  const f = fixture(t);
+  const forest = f.rows[1];
+  assert.equal((await f.select()).reply, "Sent to Forest.");
+  await f.poll();
+  assert.deepEqual(f.replies(), []);
+  f.answer(forest, "Interrupted.", { phone: true, phase: "commentary" });
+  forest.activity.state = "done";
+  f.restart();
+  await f.poll();
+  await f.poll();
+  assert.deepEqual(f.alerts(), [{ id: "maps", turn: 1 }]);
+  f.answer(forest, "Later desktop task.");
+  await f.poll();
+  assert.deepEqual(f.replies(), [
+    "Forest: I couldn't verify the result. Check the desktop chat before retrying.",
+    "Forest: Later desktop task.",
+  ]);
+});
+
 test("two agents finish offline, including a phone request, without stealing the reply target", async t => {
   const f = fixture(t);
   const [river, forest] = f.rows;

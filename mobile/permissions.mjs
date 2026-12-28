@@ -34,19 +34,23 @@ export async function savedPermissions(home) {
     throw error;
   });
   if (!config || typeof config !== "object" || Array.isArray(config)) throw Error("Invalid permission settings.");
-  return Object.keys(config).length ? createHash("sha256").update(JSON.stringify(config)).digest("hex") : null;
+  const rules = JSON.stringify(config);
+  if (rules === "{}" || rules === '{"locations":{}}') return null;
+  return createHash("sha256").update(rules).digest("hex");
 }
 
 export function providerPermissions(events, footer, argv, saved, previous) {
   const resume = events.findLastIndex(e => !e.agentId && e.type === "session.resume");
   const change = events.findLast((e, i) => i > resume && !e.agentId && e.type === "session.permissions_changed");
   const data = change?.data;
-  const mode = data?.mode ?? (data?.allowAllPermissions === true ? "allow-all" :
-    data?.allowAllPermissions === false ? "manual" : undefined);
-  const visible = footer?.match(/· (Manual Approval|Allow All|Assisted Approval) · /)?.[1];
-  const shown = { "Manual Approval": "manual", "Allow All": "allow-all", "Assisted Approval": "assisted" }[visible];
-  if ((change && !mode) || (shown && mode && shown !== mode) ||
-      (typeof data?.allowAllPermissions === "boolean" && data.allowAllPermissions !== (mode === "allow-all")))
+  const legacy = { on: "allow-all", auto: "assisted", off: "manual" }[data?.allowAllPermissionMode];
+  const visible = footer?.match(/· (Manual Approval|Allow All|Assisted Approval|Assisted Permissions) · /)?.[1];
+  const shown = { "Manual Approval": "manual", "Allow All": "allow-all",
+    "Assisted Approval": "assisted", "Assisted Permissions": "assisted" }[visible];
+  const mode = data?.mode ?? legacy ?? (data?.allowAllPermissions === true ? "allow-all" : undefined);
+  if ((data?.allowAllPermissionMode !== undefined && (!legacy || legacy !== mode)) ||
+      (change && !mode && !shown) || (shown && mode && shown !== mode) ||
+      (typeof data?.allowAllPermissions === "boolean" && data.allowAllPermissions !== ((mode ?? shown) === "allow-all")))
     return { mode: "unknown" };
   const resumed = events[resume]?.id;
   const working = /\bctrl\+c interrupt\b/.test(footer) && previous?.resumed === resumed;

@@ -442,23 +442,24 @@ export class Coordinator {
       }
       chats.resolveBlockers(workspace, key);
       const item = watch.get(workspace, key);
+      const tracking = item && JSON.parse(item.tracking);
+      const expectsAnswer = tracking && (!this.transport.finals || tracking.receipt.marker);
       if (this.transport.finals) {
         if (!["idle", "done"].includes(activity.state)) continue;
         const result = await this.collect(chats, registry.get(workspace), row, item, watch, directories);
-        if (result !== "status" || !item || activity.state !== "done" || JSON.parse(item.tracking)?.receipt.marker) continue;
+        if (result !== "status" || !item || (!expectsAnswer && activity.state !== "done")) continue;
         const current = watch.get(workspace, key);
         if (current?.turn !== item.turn || current.tracking !== item.tracking) continue;
       }
       if (!item || activity.turn < item.turn || activity.turn === item.turn && activity.state === "working") continue;
-      const tracking = !this.transport.finals && JSON.parse(item.tracking);
-      if (tracking && activity.turn === item.turn && ["idle", "done"].includes(activity.state)) continue;
+      if (expectsAnswer && activity.turn === item.turn && ["idle", "done"].includes(activity.state)) continue;
       let reply;
-      if (tracking && activity.turn === item.turn + 1 && ["done", "idle"].includes(activity.state)) {
+      if (!this.transport.finals && tracking && activity.turn === item.turn + 1 && ["done", "idle"].includes(activity.state)) {
         reply = await this.transport.completion(registry.get(workspace), tracking.target, tracking.receipt).catch(() => null);
         if (watch.get(workspace, key)?.tracking !== item.tracking) continue;
       }
       const event = `${key}:${item.turn}`;
-      if (tracking && !reply) {
+      if (expectsAnswer && !reply) {
         const error = `${row.title}: I couldn't verify the result. Check the desktop chat before retrying.`;
         if (chats.notice(workspace, `error:${event}`, error, true) === false) continue;
       } else if (reply) {
