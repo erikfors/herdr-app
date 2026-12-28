@@ -51,7 +51,7 @@ function fixture(t) {
     ], time);
   }
   return {
-    rows, answer, append, restart, pair,
+    rows, answer, append, restart, pair, transport,
     poll: () => coordinator.observe(chats, rows, new Map([["maps", workspace]])),
     replies: () => chats.thread(workspace, 999).turns.map(turn => turn.reply),
     work: () => chats.thread(workspace, 999).turns.map(turn => turn.message),
@@ -102,25 +102,41 @@ test("a watched turn notifies once with the verified answer or just the turn sta
   }
 });
 
-test("a phone request with no verified result gets one warning, not a completion", async t => {
+test("a transient directory failure defers a phone result without raising a false warning", async t => {
   const f = fixture(t);
-  const forest = f.rows[1];
   assert.equal((await f.select()).reply, "Sent to Forest.");
+  f.answer(f.rows[1], "Four points.", { phone: true });
+  f.rows[1].activity.state = "done";
+  const directory = f.transport.directory;
+  f.transport.directory = async () => { throw Error("Disconnected"); };
   await f.poll();
-  assert.deepEqual(f.replies(), []);
-  f.answer(forest, "Interrupted.", { phone: true, phase: "commentary" });
-  forest.activity.state = "done";
-  f.restart();
+  f.transport.directory = directory;
   await f.poll();
-  await f.poll();
-  assert.deepEqual(f.alerts(), [{ id: "maps", turn: 1 }]);
-  f.answer(forest, "Later desktop task.");
-  await f.poll();
-  assert.deepEqual(f.replies(), [
-    "Forest: I couldn't verify the result. Check the desktop chat before retrying.",
-    "Forest: Later desktop task.",
-  ]);
+  assert.deepEqual(f.replies(), ["Forest: Four points."]);
+  assert.deepEqual(f.alerts(), [{ id: "maps", turn: 1, kind: "finished" }]);
 });
+
+for (const state of ["idle", "done"]) {
+  test(`an unanswered phone request ending ${state} gets one warning, not a completion`, async t => {
+    const f = fixture(t);
+    const forest = f.rows[1];
+    assert.equal((await f.select()).reply, "Sent to Forest.");
+    await f.poll();
+    assert.deepEqual(f.replies(), []);
+    f.answer(forest, "Interrupted.", { phone: true, phase: "commentary" });
+    forest.activity.state = state;
+    f.restart();
+    await f.poll();
+    await f.poll();
+    assert.deepEqual(f.alerts(), [{ id: "maps", turn: 1 }]);
+    f.answer(forest, "Later desktop task.");
+    await f.poll();
+    assert.deepEqual(f.replies(), [
+      "Forest: I couldn't verify the result. Check the desktop chat before retrying.",
+      "Forest: Later desktop task.",
+    ]);
+  });
+}
 
 test("two agents finish offline, including a phone request, without stealing the reply target", async t => {
   const f = fixture(t);

@@ -398,8 +398,10 @@ export class Coordinator {
     const prior = this.observed.get(key);
     if (!item && prior?.version === version && await prior.unchanged().catch(() => false)) return;
     if (!directories.has(workspace))
-      directories.set(workspace, await this.transport.directory(linked, false).catch(() => []));
-    const target = directories.get(workspace).find(t => t.session && t.status === "live" &&
+      directories.set(workspace, await this.transport.directory(linked, false).catch(() => null));
+    const directory = directories.get(workspace);
+    if (!directory) return;
+    const target = directory.find(t => t.session && t.status === "live" &&
       t.activity && terminalKey(t) === key && t.turn === activity.turn);
     if (!target) return "status";
     const position = this.db.prepare("SELECT position FROM desktop_offsets WHERE workspace = ? AND session = ?")
