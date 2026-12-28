@@ -23,15 +23,18 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.IOException;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.function.Predicate;
 
 public final class Alerts extends Service {
     private static final int REQUEST = 43;
     private static final int LISTENER = 1;
-    private static final int DECISION = 2;
+    private static final int ALERT = 2;
     private static final String CONNECTION = "connection";
     private static final String DECISIONS = "decisions";
+    private static final String COMPLETIONS = "completions";
     private final Handler main = new Handler(Looper.getMainLooper());
     private Thread listener;
 
@@ -43,9 +46,19 @@ public final class Alerts extends Service {
         return prefs(context).getBoolean("enabled", false);
     }
 
+    static boolean completionsEnabled(Context context) {
+        return prefs(context).getBoolean(COMPLETIONS, true);
+    }
+
+    static void setCompletionsEnabled(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean(COMPLETIONS, enabled).apply();
+        if (!enabled) dismiss(context, n -> COMPLETIONS.equals(n.getNotification().getChannelId()));
+    }
+
     static void toggle(Activity activity) {
         if (enabled(activity)) {
-            stop(activity);
+            prefs(activity).edit().putBoolean("enabled", false).apply();
+            stopListener(activity);
         } else if (Build.VERSION.SDK_INT >= 33 && activity.checkSelfPermission(
                 Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             activity.requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQUEST);
@@ -71,22 +84,39 @@ public final class Alerts extends Service {
 
     static void stop(Context context) {
         prefs(context).edit().clear().apply();
+        stopListener(context);
+    }
+
+    private static void stopListener(Context context) {
         context.stopService(new Intent(context, Alerts.class));
         context.getSystemService(NotificationManager.class).cancelAll();
     }
 
-    static void dismiss(Context context, String id) {
-        context.getSystemService(NotificationManager.class).cancel(id, DECISION);
+    static void dismissThrough(Context context, String id, long through) {
+        if (!enabled(context)) return;
+        String prefix = id + ":";
+        dismiss(context, n -> n.getTag().startsWith(prefix)
+                && Long.parseLong(n.getTag().substring(prefix.length())) <= through);
+    }
+
+    private static void dismiss(Context context, Predicate<StatusBarNotification> matches) {
+        NotificationManager notifications = context.getSystemService(NotificationManager.class);
+        for (StatusBarNotification notification : notifications.getActiveNotifications()) {
+            if (notification.getId() == ALERT && matches.test(notification)) {
+                notifications.cancel(notification.getTag(), ALERT);
+            }
+        }
     }
 
     @Override public IBinder onBind(Intent intent) { return null; }
 
-    private PendingIntent open(String id) {
+    private PendingIntent open(String id, long turn) {
         Intent intent = new Intent(this, MainActivity.class)
                 .setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         if (id != null) {
-            intent.setData(Uri.parse("herdr:chat/" + Uri.encode(id)));
+            intent.setData(Uri.parse("herdr:chat/" + Uri.encode(id) + "/" + turn));
             intent.putExtra("chat", id);
+            intent.putExtra("turn", turn);
         }
         return PendingIntent.getActivity(this, 0, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -98,10 +128,12 @@ public final class Alerts extends Service {
                 "Alert connection", NotificationManager.IMPORTANCE_LOW));
         notifications.createNotificationChannel(new NotificationChannel(DECISIONS,
                 "Workspace decisions", NotificationManager.IMPORTANCE_HIGH));
+        notifications.createNotificationChannel(new NotificationChannel(COMPLETIONS,
+                "Chat completions", NotificationManager.IMPORTANCE_DEFAULT));
         startForeground(LISTENER, new Notification.Builder(this, CONNECTION)
                 .setSmallIcon(R.drawable.ic_chat).setContentTitle("Herdr decision alerts")
                 .setContentText("Listening for decisions. Turn off in Chats.")
-                .setContentIntent(open(null)).setOngoing(true).build());
+                .setContentIntent(open(null, 0)).setOngoing(true).build());
         Api api = Api.load(this);
         if (api == null || !enabled(this)) {
             stopSelf();
@@ -139,29 +171,38 @@ public final class Alerts extends Service {
 
     private void show(JSONArray snapshot) {
         NotificationManager notifications = getSystemService(NotificationManager.class);
+        SharedPreferences prefs = prefs(this);
+        SharedPreferences.Editor changes = prefs.edit();
+        Set<String> notified = prefs.getStringSet("notified", Collections.emptySet());
         Set<String> waiting = new HashSet<>();
+        boolean completions = completionsEnabled(this);
         for (int i = 0; i < snapshot.length(); i++) {
             JSONObject item = snapshot.optJSONObject(i);
             if (item == null) continue;
             String id = item.optString("id");
             long turn = item.optLong("turn");
             if (!id.matches("[a-zA-Z0-9_-]{1,80}") || turn < 1) continue;
-            waiting.add(id);
-            String key = "turn:" + id;
-            if (prefs(this).getLong(key, 0) == turn) continue;
-            notifications.notify(id, DECISION, new Notification.Builder(this, DECISIONS)
-                    .setSmallIcon(R.drawable.ic_chat).setContentTitle("Herdr")
-                    .setContentText("finished".equals(item.optString("kind"))
-                            ? "A desktop chat finished its turn." : "A workspace needs your decision.")
-                    .setCategory(Notification.CATEGORY_MESSAGE)
-                    .setContentIntent(open(id)).setAutoCancel(true).build());
-            prefs(this).edit().putLong(key, turn).apply();
-        }
-        for (StatusBarNotification notification : notifications.getActiveNotifications()) {
-            if (notification.getId() == DECISION && !waiting.contains(notification.getTag())) {
-                dismiss(this, notification.getTag());
+            String tag = id + ":" + turn;
+            if (!waiting.add(tag) || notified.contains(tag)) continue;
+            boolean finished = "finished".equals(item.optString("kind"));
+            if (finished) {
+                String key = "finished:" + id;
+                if (turn <= prefs.getLong(key, 0)) continue;
+                changes.putLong(key, turn);
+                if (!completions) continue;
             }
+            if (turn == prefs.getLong("turn:" + id, 0)) continue;
+            notifications.notify(tag, ALERT, new Notification.Builder(this, finished ? COMPLETIONS : DECISIONS)
+                    .setSmallIcon(R.drawable.ic_chat).setContentTitle("Herdr")
+                    .setContentText(finished
+                            ? "A desktop chat finished its turn." : "A workspace needs your decision.")
+                    .setVisibility(Notification.VISIBILITY_PRIVATE)
+                    .setCategory(Notification.CATEGORY_MESSAGE)
+                    .setContentIntent(open(id, turn)).setOnlyAlertOnce(true).build());
         }
+        if (!waiting.equals(notified)) changes.putStringSet("notified", waiting);
+        changes.apply();
+        dismiss(this, n -> !waiting.contains(n.getTag()));
     }
 
     @Override public void onDestroy() {

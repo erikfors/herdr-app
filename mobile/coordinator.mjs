@@ -1,9 +1,12 @@
 import * as desktop from "./desktop.mjs";
 import { Decisions } from "./decisions.mjs";
+import { sameScope } from "./permissions.mjs";
 
 const decision = reply => ({ reply, needsDecision: true });
+const permissionLabel = row => ({ manual: "manual approval", broad: "preapproved, PC confirmation required" }
+  [row.permissions?.mode] ?? "permissions unknown");
 const label = row => `${row.title} (${row.agent}, ${row.status === "unavailable" && row.activity
-  ? `${row.activity.state}, status only` : row.status})`;
+  ? `${row.activity.state}, status only` : row.status}${row.session ? ", " + permissionLabel(row) : ""})`;
 const list = rows => rows.map((row, i) => `${i + 1}. ${label(row)}`).join("\n");
 const tokens = text => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 const consequential = /\b(?:deploy|publish|merge|delete|erase|drop|destroy|purchase|spend|pay|force[- ]?push|grant access|change permissions|production|send (?:an? )?email)\b/i;
@@ -117,6 +120,8 @@ export class Coordinator {
     this.ask = ask;
     this.transport = transport;
     this.decisions = new Decisions(db);
+    this.approved = new Map();
+    this.observed = new Map();
     db.exec(`CREATE TABLE IF NOT EXISTS desktop_focus (
       workspace TEXT, device TEXT, updated INTEGER NOT NULL, value TEXT NOT NULL,
       PRIMARY KEY(workspace, device));
@@ -124,7 +129,12 @@ export class Coordinator {
         workspace TEXT, terminal TEXT, turn INTEGER NOT NULL, PRIMARY KEY(workspace, terminal));
       CREATE TABLE IF NOT EXISTS desktop_receipts (
         workspace TEXT, terminal TEXT, tracking TEXT NOT NULL, PRIMARY KEY(workspace, terminal),
-        FOREIGN KEY(workspace, terminal) REFERENCES desktop_watches ON DELETE CASCADE)`);
+        FOREIGN KEY(workspace, terminal) REFERENCES desktop_watches ON DELETE CASCADE);
+      CREATE TRIGGER IF NOT EXISTS forget_desktop_target AFTER DELETE ON desktop_links BEGIN
+        DELETE FROM desktop_watches WHERE workspace = old.workspace;
+        DELETE FROM desktop_focus WHERE workspace = old.workspace;
+        DELETE FROM pending_decisions WHERE workspace = old.workspace;
+      END`);
   }
 
   focus(id, device) {
@@ -315,15 +325,39 @@ export class Coordinator {
       return { reply: `Yes. I can message ${title}. Just type your replies. Say "Back to lead" to leave this chat.` };
     }
 
+    const permission = current.permissions;
+    const link = this.db.prepare("SELECT since FROM desktop_links WHERE workspace = ?");
+    const since = link.get(id)?.since;
+    const slot = JSON.stringify([id, since, current.tab]);
+    const prior = this.approved.get(slot);
+    if (!desktop.sameChat(current, prior) || !sameScope(permission, prior?.permissions)) this.approved.delete(slot);
+    if (!permission?.scope || !["manual", "broad"].includes(permission.mode))
+      return decision(`${title}: permissions unknown. Nothing sent. Check Copilot's permission mode on the PC.`);
+    if (choice && !sameScope(target.permissions, permission))
+      return decision(`${title}: permissions changed. Nothing sent. Review the task again.`);
     if (!choice && consequential.test(action)) {
       return this.decisions.request(id, device, turn, { target: current, action,
         recommendation: "Confirm the scope with the agent first.", tradeoff: "Waiting delays the work but avoids an irreversible change." });
+    }
+    if (permission.mode === "broad" && !this.approved.has(slot)) {
+      const proposed = structuredClone(current);
+      const allowed = await this.transport.confirmOnDesktop?.(workspace, proposed).catch(() => false);
+      if (allowed !== true) return decision(`${title} has preapproved tools. The PC did not approve messaging. Nothing sent.`);
+      const fresh = await this.transport.directory(workspace).catch(() => []);
+      const checked = fresh.find(row => desktop.sameChat(proposed, row));
+      if (!checked || link.get(id)?.since !== since || checked.turn !== proposed.turn || checked.status !== proposed.status ||
+          !sameScope(checked.permissions, proposed.permissions))
+        return decision(`${title} or its permissions changed. Nothing sent.`);
+      this.approved.set(slot, proposed);
     }
     let result;
     try { result = await this.transport.deliver(workspace, current, action); }
     catch { result = { status: "uncertain" }; }
     if (result.status === "draft") return decision(`${title} may have a draft. Finish it on the PC? I left it untouched rather than risk overwriting it.`);
-    if (result.status === "changed") return decision(`${title} changed before delivery. Nothing sent. Check the chat on the PC?`);
+    if (result.status === "changed") {
+      this.approved.delete(slot);
+      return decision(`${title} changed before delivery. Nothing sent. Check the chat on the PC?`);
+    }
     if (result.status === "blocked") return this.blocked(workspace, result.target);
     if (result.status !== "answered" && result.status !== "sent") return decision(`I can't confirm an answer from ${title}. Check the desktop chat? ` +
       "I recommend checking before retrying. Another send could duplicate the work.");
@@ -341,9 +375,66 @@ export class Coordinator {
     return { reply, brief: `${input.brief}\n${reply.slice(0, 500)}`.trim().slice(-2000) };
   }
 
+  postAnswer(chats, row, event, reply, tracking, work) {
+    const next = proposal(reply);
+    const waiting = !!next || blocker.test(reply) || /\?\s*$/.test(reply);
+    const kind = waiting ? "decision" : "finished";
+    const id = chats.notice(row.workspace, `${kind}:${event}`, `${row.title}: ${reply}`, waiting, work);
+    if (id && next && tracking?.receipt.marker) {
+      const target = { ...tracking.target, turn: row.activity.turn, status: "live" };
+      const prompt = this.decisions.request(row.workspace, tracking.device, id, { ...next, target });
+      this.db.prepare("UPDATE turns SET reply = ? WHERE id = ?").run(prompt.reply, id);
+    }
+    return id;
+  }
+
+  async collect(chats, linked, row, item, watch, directories) {
+    const { workspace, activity } = row;
+    const key = terminalKey(row);
+    const since = this.db.prepare("SELECT since FROM desktop_links WHERE workspace = ?");
+    const link = since.get(workspace);
+    if (!link || linked?.desktop?.space !== row.space) return;
+    const version = JSON.stringify([link.since, activity.turn, activity.since]);
+    const prior = this.observed.get(key);
+    if (!item && prior?.version === version && await prior.unchanged().catch(() => false)) return;
+    if (!directories.has(workspace))
+      directories.set(workspace, await this.transport.directory(linked, false).catch(() => null));
+    const directory = directories.get(workspace);
+    if (!directory) return;
+    const target = directory.find(t => t.session && t.status === "live" &&
+      t.activity && terminalKey(t) === key && t.turn === activity.turn);
+    if (!target) return "status";
+    const position = this.db.prepare("SELECT position FROM desktop_offsets WHERE workspace = ? AND session = ?")
+      .get(workspace, target.session)?.position ?? 0;
+    const batch = await this.transport.finals(linked, target, position).catch(() => null);
+    if (!batch || since.get(workspace)?.since !== link.since ||
+        watch.get(workspace, key)?.tracking !== item?.tracking) return;
+    const tracking = item?.tracking && JSON.parse(item.tracking);
+    let matched = false;
+    for (const answer of batch.answers) {
+      const receipt = tracking?.receipt;
+      const requested = tracking && desktop.sameChat(tracking.target, target) &&
+        (receipt.marker ? answer.markers.includes(receipt.marker) : receipt.active?.origin === answer.origin);
+      if (!(answer.at >= link.since)) continue;
+      const id = this.postAnswer(chats, row, `${target.session}:${answer.origin}`, answer.reply,
+        requested ? tracking : null, answer.work);
+      if (id === false) return;
+      if (requested || (!tracking && id)) matched = true;
+    }
+    if (batch.partial) return;
+    this.db.prepare("INSERT OR REPLACE INTO desktop_offsets VALUES (?, ?, ?)").run(workspace, target.session, batch.next);
+    if (item && matched)
+      this.db.prepare("DELETE FROM desktop_watches WHERE workspace = ? AND terminal = ?").run(workspace, key);
+    if (batch.unchanged) this.observed.set(key, { version, unchanged: batch.unchanged });
+    if (!matched) return "status";
+  }
+
   async observe(chats, rows, registry) {
     const watch = this.db.prepare(`SELECT turn, tracking FROM desktop_watches LEFT JOIN desktop_receipts
       USING(workspace, terminal) WHERE workspace = ? AND terminal = ?`);
+    const directories = new Map();
+    const active = new Set(rows.map(terminalKey));
+    for (const key of this.observed.keys()) if (!active.has(key)) this.observed.delete(key);
     for (const row of rows) {
       const { workspace, activity } = row;
       const key = terminalKey(row);
@@ -353,28 +444,28 @@ export class Coordinator {
       }
       chats.resolveBlockers(workspace, key);
       const item = watch.get(workspace, key);
+      const tracking = item && JSON.parse(item.tracking);
+      const expectsAnswer = tracking && (!this.transport.finals || tracking.receipt.marker);
+      if (this.transport.finals) {
+        if (!["idle", "done"].includes(activity.state)) continue;
+        const result = await this.collect(chats, registry.get(workspace), row, item, watch, directories);
+        if (result !== "status" || !item || (!expectsAnswer && activity.state !== "done")) continue;
+        const current = watch.get(workspace, key);
+        if (current?.turn !== item.turn || current.tracking !== item.tracking) continue;
+      }
       if (!item || activity.turn < item.turn || activity.turn === item.turn && activity.state === "working") continue;
-      const tracking = JSON.parse(item.tracking);
-      if (tracking && activity.turn === item.turn && ["idle", "done"].includes(activity.state)) continue;
+      if (expectsAnswer && activity.turn === item.turn && ["idle", "done"].includes(activity.state)) continue;
       let reply;
-      if (tracking && activity.turn === item.turn + 1 && ["done", "idle"].includes(activity.state)) {
+      if (!this.transport.finals && tracking && activity.turn === item.turn + 1 && ["done", "idle"].includes(activity.state)) {
         reply = await this.transport.completion(registry.get(workspace), tracking.target, tracking.receipt).catch(() => null);
         if (watch.get(workspace, key)?.tracking !== item.tracking) continue;
       }
       const event = `${key}:${item.turn}`;
-      if (tracking && !reply) {
+      if (expectsAnswer && !reply) {
         const error = `${row.title}: I couldn't verify the result. Check the desktop chat before retrying.`;
         if (chats.notice(workspace, `error:${event}`, error, true) === false) continue;
       } else if (reply) {
-        const next = proposal(reply);
-        const waiting = !!next || blocker.test(reply) || /\?\s*$/.test(reply);
-        const id = chats.notice(workspace, `${waiting ? "decision" : "finished"}:${event}`, `${row.title}: ${reply}`, waiting);
-        if (id === false) continue;
-        if (id && next && tracking.receipt.marker) {
-          const target = { ...tracking.target, turn: activity.turn, status: "live" };
-          const prompt = this.decisions.request(workspace, tracking.device, id, { ...next, target });
-          this.db.prepare("UPDATE turns SET reply = ? WHERE id = ?").run(prompt.reply, id);
-        }
+        if (this.postAnswer(chats, row, event, reply, tracking) === false) continue;
       } else if (activity.state === "done" && activity.turn <= item.turn + 1 &&
           chats.notice(workspace, `finished:${event}`, report(row).reply) === false) continue;
       this.db.prepare("DELETE FROM desktop_watches WHERE workspace = ? AND terminal = ?").run(workspace, key);

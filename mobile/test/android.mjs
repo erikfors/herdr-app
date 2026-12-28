@@ -1,48 +1,14 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { promisify } from "node:util";
+import { android } from "./device.mjs";
 import { createMobile } from "../server.mjs";
 import { liveWorkspaces } from "../pc.mjs";
 
 const serial = process.argv[2];
-assert.match(serial ?? "", /^emulator-\d+$/, "Pass the HerdrScratch emulator serial");
-const run = promisify(execFile);
-const adb = async (...args) => (await run(join(process.env.ANDROID_HOME, "platform-tools", "adb.exe"),
-  ["-s", serial, ...args], { timeout: 20000, maxBuffer: 4_000_000 })).stdout.trim();
-assert.equal((await adb("emu", "avd", "name")).split("\n")[0].trim(), "HerdrScratch");
-assert.equal(await adb("shell", "getprop", "ro.kernel.qemu"), "1");
-const shell = (...args) => adb("shell", ...args);
-const input = (...args) => shell("input", ...args);
-const component = "app.herdr.mobile/.MainActivity";
-const start = () => shell("am", "start", "-W", "-n", component);
-const dump = "/data/local/tmp/herdr-ui.xml";
-
-async function find(label, timeout = 15000) {
-  const end = Date.now() + timeout;
-  do {
-    await shell("uiautomator", "dump", dump);
-    const xml = await adb("exec-out", "cat", dump);
-    const node = xml.match(/<node [^>]*>/g)?.find(tag => label instanceof RegExp
-      ? label.test(tag.match(/\btext="([^"]*)"/)?.[1] ?? "")
-      : tag.includes(`text="${label}"`) || tag.includes(`text="${label.toUpperCase()}"`));
-    if (node) {
-      const [, left, top, right, bottom] = node.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/).map(Number);
-      return [String(Math.floor((left + right) / 2)), String(Math.floor((top + bottom) / 2))];
-    }
-    await sleep(300);
-  } while (Date.now() < end);
-  throw new Error(`Not visible on ${serial}: ${label}`);
-}
-
-const tap = async label => input("tap", ...await find(label));
-async function type(label, text) {
-  await tap(label);
-  await input("text", text.replaceAll(" ", "%s"));
-}
+const { adb, shell, input, start, dump, find, tap, type } = await android(serial, "HerdrScratch");
 
 const root = mkdtempSync(join(tmpdir(), "herdr-android-"));
 const real = process.argv.includes("--copilot");
@@ -75,7 +41,7 @@ const options = {
   desktop: real ? false : {
     activity: async () => [editor],
     directory: async () => [{
-      ...editor, agent: "copilot", session: "editor-session", turn: activity.turn,
+      ...editor, agent: "copilot", session: "editor-session", turn: activity.turn, permissions: { mode: "manual", scope: "manual" },
       status: activity.state === "working" ? "busy" : "live",
     }],
     async deliver(workspace, target, message) {

@@ -17,7 +17,7 @@ Set needsDecision true only when waiting for the user. Keep the brief under 2000
 Retain goals, vocabulary, preferences, decisions, open work and blockers. Replace outdated facts.
 Leave out logs, secrets and task chatter.`;
 
-function executable() {
+export function executable() {
   for (const dir of process.env.PATH.split(delimiter).filter(isAbsolute)) {
     const binary = join(dir, process.platform === "win32" ? "copilot.exe" : "copilot");
     if (existsSync(binary)) return binary;

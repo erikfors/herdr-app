@@ -210,9 +210,14 @@ request. It does not interrupt a tool or undo work. "Sent" means the PC
 submitted your message, not that the agent acted on it. You can send
 another correction without waiting for the answer.
 
-The PC follows the current task when you select a busy chat or send a
-message. Open the workspace for the agent's final answer. If the PC
-cannot verify the answer, check the desktop before you retry.
+The PC posts new final answers from every verified Copilot chat in each
+linked workspace, including tasks you start on the desktop. Linking does
+not import old answers. A result names its chat and does not change where
+your next reply goes. After a disconnect, open the workspace to read missed
+answers. Keep the desktop session open until the PC has verified its answer.
+The service cannot recover an answer from a closed or unverified session.
+If a phone request ends without a verified answer, check the desktop chat
+before retrying. The PC warns you instead of reporting success.
 
 To follow a chat without messaging it, say "2 tell me when it is done" after listing chats.
 You can also say "Let me know when the map editor finishes". The PC watches
@@ -236,6 +241,17 @@ The PC never queues a correction for a later task or retries an uncertain send.
 In a linked workspace, the PC lead can read project files, search and use
 Copilot's `task` tool. Unlinked workspaces keep their existing lead permissions.
 The service handles desktop routing without approving shell commands or writes.
+The chat list shows Copilot's approval mode separately from the lead's.
+Manual mode uses Copilot's approval rules. Assisted permissions and
+preapproved tools can allow commands without a prompt. On first contact,
+confirm messaging that session on the PC. If the Copilot profile has saved
+rules in `permissions-config.json`, the PC asks even if
+the rules apply to another folder. When a working chat hides its mode,
+the PC needs a mode it already verified for that running session or a
+recorded mode change. Otherwise, wait until the chat is idle.
+The service checks the session and permission scope again before sending.
+Refusal, a changed scope, a replacement, or a service restart invalidates
+consent. If the PC cannot verify the mode, it sends nothing.
 For a proposed message, use the exact `Approve` or `Deny` code on the requesting
 device within ten minutes. Approval sends that message once. It does not approve
 a tool. Review native permission and trust prompts in the named chat on the PC.
@@ -310,14 +326,32 @@ Keep Tailscale connected to the PC. Android shows a quiet notification while
 the app listens. Tap an alert to open the workspace. Unread alerts arrive
 when the listener reconnects.
 
-The PC alerts you to questions, blocked desktop chats and unread results
-from chats you message or follow. Handle desktop permission prompts on
-the PC. Alerts keep chat text off the lock screen. Tap one to read the
-result. Older APKs label all alerts as decisions.
+The PC alerts you to questions, blocked desktop chats, and each new unread
+result in a linked workspace. Pairing a phone does not replay old completion
+alerts. Turn off **Completion alerts** to keep
+only requests for input. Handle desktop permission prompts on the PC.
+Alerts keep chat text off the lock screen. Tap a result to open its answer.
+If you deny notification permission, you can still read answers in **Chats**.
+Older APKs label all alerts as decisions.
 
 Run `npm test` in `mobile` separately from `just test`. For an emulator with a
 debug APK, omit `origin`, run `adb reverse tcp:4317 tcp:4317`, and pair with
 `http://127.0.0.1:4317`. Only the debug build allows HTTP on loopback.
+
+To check desktop routing, run `npm run test:routing` in `mobile` on Windows.
+Install `hc`, Copilot CLI, Android Studio, the SDK command-line tools, and
+the Android 36.1 Google Play x86_64 image first. Leave port 5586 free.
+The check creates a headless emulator, a loopback server, a temporary core,
+and two Copilot profiles. It sends synthetic requests through native Chats,
+checks both agents' delivery counts, and compares replies with their event logs.
+It uses live Copilot requests for topic changes, follow-ups, and a correction
+while an agent is working. Automated completion checks replay synthetic
+events. A scripted PC decision refuses
+and then allows a message to a preapproved agent limited to the view tool.
+The check closes the Android app while a phone task and a desktop task
+finish. It then reopens Chats and checks both replies. The lock-screen
+check uses two fixture workspaces and real Android notifications.
+The command takes no device, profile, or workspace arguments.
 
 To check the APK end to end, install it on a fresh English Android emulator
 named `HerdrScratch`. In `mobile`, run `npm run test:android -- emulator-5582`

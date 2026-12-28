@@ -89,18 +89,22 @@ public final class MainActivity extends Activity {
             Alerts.stop(this);
             Api.clear(this);
         }
-        open(state == null ? getIntent().getStringExtra("chat") : state.getString("chat"));
+        if (state == null) open(getIntent().getStringExtra("chat"), getIntent().getLongExtra("turn", 0));
+        else open(state.getString("chat"), state.getLong("turn"));
     }
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         String id = intent.getStringExtra("chat");
-        if (id != null) open(id);
+        if (id != null) open(id, intent.getLongExtra("turn", 0));
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
-        if (page instanceof Chat chat) out.putString("chat", chat.id);
+        if (page instanceof Chat chat) {
+            out.putString("chat", chat.id);
+            out.putLong("turn", chat.pendingTurn);
+        }
     }
 
     @Override protected void onResume() {
@@ -142,12 +146,16 @@ public final class MainActivity extends Activity {
     };
 
     private void open(String id) {
+        open(id, 0);
+    }
+
+    private void open(String id, long turn) {
         if (page instanceof Chat chat) chat.saveDraft();
         if (root.isAttachedToWindow()) {
             getSystemService(InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(), 0);
         }
         root.removeAllViews();
-        page = api == null ? null : id != null && id.matches("[a-zA-Z0-9_-]{1,80}") ? new Chat(id) : new Chats();
+        page = api == null ? null : id != null && id.matches("[a-zA-Z0-9_-]{1,80}") ? new Chat(id, turn) : new Chats();
         if (Build.VERSION.SDK_INT >= 33) {
             var dispatcher = getOnBackInvokedDispatcher();
             if (back != null) dispatcher.unregisterOnBackInvokedCallback(back);
@@ -291,15 +299,17 @@ public final class MainActivity extends Activity {
                 notice.setVisibility(View.GONE);
                 String next = data.toString();
                 try {
-                    if (older || !next.equals(snapshot)) render(data, older);
-                    else if (this instanceof Chat chat) chat.markRead();
+                    if (older || !next.equals(snapshot) || this instanceof Chat chat && chat.pendingTurn > 0) {
+                        render(data, older);
+                    } else if (this instanceof Chat chat) chat.markRead();
                     if (!older) snapshot = next;
                 } catch (JSONException invalid) {
                     problem("Unexpected chat data. Check the Herdr server.");
                 }
             }, message -> {
                 loading = false;
-                problem(message + (older ? " Tap Load earlier messages to retry." : " Retrying…"));
+                boolean manual = older && this instanceof Chat chat && chat.pendingTurn == 0;
+                problem(message + (manual ? " Tap Load earlier messages to retry." : " Retrying…"));
             });
         }
 
@@ -313,7 +323,8 @@ public final class MainActivity extends Activity {
     }
 
     private final class Chats extends Page {
-        final Switch alerts = new Switch(MainActivity.this);
+        final Switch alerts = alertSwitch(getString(R.string.decision_alerts));
+        final Switch completions = alertSwitch("Completion alerts");
 
         Chats() {
             super("chats");
@@ -333,20 +344,30 @@ public final class MainActivity extends Activity {
                     }).show());
             header.addView(unpair);
             scroll.setBackgroundColor(WHITE);
-            alerts.setText(R.string.decision_alerts);
-            alerts.setTextColor(INK);
-            alerts.setMinHeight(dp(54));
-            pad(alerts, 18, 4);
             alerts.setOnClickListener(v -> {
                 Alerts.toggle(MainActivity.this);
                 syncAlerts();
             });
             body.addView(alerts);
+            completions.setOnClickListener(v ->
+                    Alerts.setCompletionsEnabled(MainActivity.this, completions.isChecked()));
+            body.addView(completions);
             syncAlerts();
+        }
+
+        Switch alertSwitch(String title) {
+            Switch toggle = new Switch(MainActivity.this);
+            toggle.setText(title);
+            toggle.setTextColor(INK);
+            toggle.setMinHeight(dp(54));
+            pad(toggle, 18, 4);
+            return toggle;
         }
 
         void syncAlerts() {
             alerts.setChecked(Alerts.enabled(MainActivity.this));
+            completions.setVisibility(alerts.isChecked() ? View.VISIBLE : View.GONE);
+            completions.setChecked(Alerts.completionsEnabled(MainActivity.this));
         }
 
         @Override void render(JSONObject data, boolean older) throws JSONException {
@@ -408,11 +429,12 @@ public final class MainActivity extends Activity {
         final Button send = button("Send", true);
         boolean more, sending, reading, working = true;
         String listRequest;
-        long readThrough;
+        long readThrough, pendingTurn;
 
-        Chat(String id) {
+        Chat(String id, long turn) {
             super("chats/" + id);
             this.id = id;
+            pendingTurn = Math.max(0, turn);
             Button back = button("Chats", false);
             back.setOnClickListener(v -> open(null));
             header.addView(back);
@@ -428,7 +450,7 @@ public final class MainActivity extends Activity {
             pad(items, 12, 8);
             scroll.setOnScrollChangeListener((v, x, y, oldX, oldY) -> markRead());
             scroll.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-                if (atBottom(ob - ot)) scroll.scrollTo(0, items.getHeight());
+                if (pendingTurn == 0 && atBottom(ob - ot)) scroll.scrollTo(0, items.getHeight());
                 scroll.post(this::markRead);
             });
             LinearLayout composer = row();
@@ -543,11 +565,21 @@ public final class MainActivity extends Activity {
             if (!older && !turns.isEmpty() && rows.length() > 0 && rows.getJSONObject(0).getLong("id") > turns.lastKey()) {
                 turns.clear();
             }
-            if (turns.isEmpty() || older) more = data.getBoolean("more");
+            if (turns.isEmpty() || older) {
+                more = data.getBoolean("more") && rows.length() > 0
+                        && (turns.isEmpty() || rows.getJSONObject(0).getLong("id") < turns.firstKey());
+            }
             for (int i = 0; i < rows.length(); i++) {
                 JSONObject turn = rows.getJSONObject(i);
                 turns.put(turn.getLong("id"), turn);
                 confirmed(turn.getString("requestId"));
+            }
+            if (pendingTurn > 0 && more && pendingTurn < turns.firstKey()) {
+                notice.setText("Loading reply…");
+                notice.setTextColor(MUTED);
+                notice.setVisibility(View.VISIBLE);
+                refresh(true);
+                return;
             }
             items.removeAllViews();
             if (more) {
@@ -559,6 +591,8 @@ public final class MainActivity extends Activity {
             for (JSONObject turn : turns.values()) {
                 if (!turn.getString("requestId").startsWith("desktop:")) {
                     bubble(label(turn.getString("message"), INK), turn.getLong("createdAt"), true);
+                } else if (!turn.getString("message").equals("Desktop update")) {
+                    items.addView(hint(turn.getString("message")));
                 }
                 switch (turn.getString("state")) {
                     case "working" -> bubble(label("Working…", ACCENT), 0, false);
@@ -567,10 +601,18 @@ public final class MainActivity extends Activity {
                             .setTag(turn.getLong("id"));
                 }
             }
+            View answer = pendingTurn > 0 ? items.findViewWithTag(pendingTurn) : null;
+            if (pendingTurn > 0 && answer == null) {
+                pendingTurn = 0;
+                problem("This reply is no longer available.");
+            }
             scroll.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
                 @Override public boolean onPreDraw() {
                     scroll.getViewTreeObserver().removeOnPreDrawListener(this);
-                    if (older) scroll.scrollTo(0, oldY + items.getHeight() - oldHeight);
+                    if (answer != null) {
+                        scroll.scrollTo(0, answer.getTop() - items.getPaddingTop());
+                        pendingTurn = 0;
+                    } else if (older) scroll.scrollTo(0, oldY + items.getHeight() - oldHeight);
                     else if (follow) scroll.scrollTo(0, items.getHeight());
                     markRead();
                     return true;
@@ -621,7 +663,8 @@ public final class MainActivity extends Activity {
         }
 
         void markRead() {
-            if (!resumed || page != this || reading || !hasWindowFocus() || items.isLayoutRequested()) return;
+            if (pendingTurn > 0 || !resumed || page != this || reading || !hasWindowFocus()
+                    || items.isLayoutRequested()) return;
             int top = scroll.getScrollY(), bottom = top + scroll.getHeight();
             for (int i = items.getChildCount() - 1; i >= 0; i--) {
                 View child = items.getChildAt(i);
@@ -632,7 +675,7 @@ public final class MainActivity extends Activity {
                 request(session -> session.post(path + "/read", new JSONObject().put("through", through)), result -> {
                     reading = false;
                     readThrough = through;
-                    if (through.equals(turns.lastKey())) Alerts.dismiss(MainActivity.this, id);
+                    Alerts.dismissThrough(MainActivity.this, id, through);
                     markRead();
                 }, error -> {
                     reading = false;

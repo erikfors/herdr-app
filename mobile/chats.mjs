@@ -22,6 +22,19 @@ export class Chats {
       CREATE UNIQUE INDEX IF NOT EXISTS active ON turns(workspace) WHERE state = 'working';
       UPDATE turns SET state = 'error' WHERE state = 'working';
       CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS completion_start (
+        device TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE, through INTEGER NOT NULL
+      );
+      CREATE TRIGGER IF NOT EXISTS start_completion_alerts AFTER INSERT ON devices BEGIN
+        INSERT INTO completion_start VALUES (new.id, (SELECT coalesce(max(id), 0) FROM turns));
+      END;
+      CREATE TABLE IF NOT EXISTS desktop_links (
+        workspace TEXT PRIMARY KEY, identity TEXT NOT NULL, since INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS desktop_offsets (
+        workspace TEXT REFERENCES desktop_links(workspace) ON DELETE CASCADE,
+        session TEXT, position INTEGER NOT NULL, PRIMARY KEY(workspace, session)
+      );
       CREATE TABLE IF NOT EXISTS seen (
         device TEXT REFERENCES devices(id) ON DELETE CASCADE, workspace TEXT, through INTEGER,
         PRIMARY KEY(device, workspace)
@@ -29,12 +42,25 @@ export class Chats {
     `);
   }
 
+  syncLinks(workspaces) {
+    const links = new Map(workspaces.map(({ id, desktop, folder }) =>
+      [id, JSON.stringify([desktop.space, folder, desktop.copilotHome, desktop.appHome])]));
+    for (const { workspace, identity } of this.db.prepare("SELECT * FROM desktop_links").all()) {
+      if (links.get(workspace) === identity) links.delete(workspace);
+      else this.db.prepare("DELETE FROM desktop_links WHERE workspace = ?").run(workspace);
+    }
+    for (const [id, identity] of links)
+      this.db.prepare("INSERT INTO desktop_links VALUES (?, ?, ?)").run(id, identity, Date.now());
+  }
+
   decisions(device) {
     return this.db.prepare(`SELECT t.workspace AS id, t.id AS turn, t.requestId LIKE 'desktop:finished:%' AS finished FROM turns t
       LEFT JOIN seen s ON s.workspace = t.workspace AND s.device = ?
-      WHERE (t.waiting = 1 OR finished) AND t.id > coalesce(s.through, 0)
-        AND t.id = (SELECT max(id) FROM turns WHERE workspace = t.workspace)
-      ORDER BY t.id`).all(device).map(({ id, turn, finished }) => finished ? { id, turn, kind: "finished" } : { id, turn });
+      WHERE t.id > coalesce(s.through, 0) AND ((finished AND
+        t.id > coalesce((SELECT through FROM completion_start WHERE device = ?), 0)) OR (t.waiting = 1 AND
+        (t.requestId LIKE 'desktop:blocked:%' OR t.id = (SELECT max(id) FROM turns
+          WHERE workspace = t.workspace AND requestId NOT LIKE 'desktop:finished:%'))))
+      ORDER BY t.id`).all(device, device).map(({ id, turn, finished }) => finished ? { id, turn, kind: "finished" } : { id, turn });
   }
 
   resolveBlockers(workspace, terminal) {
@@ -42,12 +68,12 @@ export class Chats {
       .run(workspace, `desktop:blocked:${terminal}:`);
   }
 
-  notice(workspace, event, reply, waiting = event.startsWith("blocked:")) {
+  notice(workspace, event, reply, waiting = event.startsWith("blocked:"), work = "Desktop update") {
     if (this.db.prepare("SELECT 1 FROM turns WHERE workspace = ? AND state = 'working'").get(workspace)) return false;
     const now = Date.now();
     return this.db.prepare(`INSERT INTO turns(workspace, requestId, message, createdAt, state, reply, repliedAt, waiting)
-      VALUES (?, ?, 'Desktop update', ?, 'done', ?, ?, ?) ON CONFLICT(workspace, requestId) DO NOTHING RETURNING id`)
-      .get(workspace, `desktop:${event}`, now, reply, now, Number(waiting))?.id;
+      VALUES (?, ?, ?, ?, 'done', ?, ?, ?) ON CONFLICT(workspace, requestId) DO NOTHING RETURNING id`)
+      .get(workspace, `desktop:${event}`, work || "Desktop update", now, reply, now, Number(waiting))?.id;
   }
 
   summary({ id, name }, device) {
