@@ -113,6 +113,22 @@ the PC itself. No public certificate, DNS change or USB tunnel is needed.
 In a second terminal under `mobile`, run `node pc.mjs pair`. Enter the code on
 the phone. After a PC reboot, start the service again with the same options.
 
+### Check why the phone cannot reach desktop chats
+
+From `mobile` on the PC, run `node pc.mjs status`. The command checks the
+configured HTTPS listener against `pc.crt` and asks it for its build and
+desktop link count. It does not change settings, restart the service, or
+require a new pairing.
+
+- `Listener: stopped` means the PC refused the connection. `unknown` means
+  the command could not verify the service.
+- `Build: different` means the service loaded different code than the
+  `mobile` scripts in this checkout. Older services that cannot report a
+  build show `unknown`.
+- `Build: current` with `Desktop links: 0` means the service loaded no
+  desktop links. See [Contact an existing desktop chat](#contact-an-existing-desktop-chat).
+  The count includes all links loaded at startup, even for hidden workspaces.
+
 ### Keep Chats in sync with the PC
 
 By default, `node pc.mjs serve` uses only the folders in `config.json`.

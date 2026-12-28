@@ -227,6 +227,9 @@ Standalone hosts use `config.json` under `HERDR_MOBILE_HOME` (default `~\.herdr-
 Keep that folder private and outside Git. Never reuse an ID for another project.
 See "Text a workspace from your phone" in the checkout's README for pairing
 and decision alerts. Mobile chats do not open desktop tabs.
+If the phone cannot reach desktop chats, run `node pc.mjs status` from `mobile`
+on the PC. It checks the listener, build and desktop link count without changes.
+An unknown build or zero links is not a reason to pair again.
 PC desktop links are opt-in per workspace. `node pc.mjs spaces` lists local
 space IDs. After approval, set `desktop.space` on that workspace in the PC
 profile. Ask about the work directly: "What's blocking login?", "Finish it",

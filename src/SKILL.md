@@ -24,6 +24,8 @@ in the checkout's README for the Android APK and pairing steps.
 With the owner's permission to run Copilot in new local folders, use
 `node pc.mjs serve --sync-workspaces` in `mobile`. Android **Chats** then
 follows desktop additions, renames, hides and restores. Pairing stays intact.
+Run `node pc.mjs status` from `mobile` on the PC to check the listener,
+build and loaded desktop links without restarting the service or pairing again.
 With the owner's approval, link `desktop.space` per PC workspace using the
 local IDs from `node pc.mjs spaces`. The phone can list chats and contact a
 verified local Copilot session. "What's blocking login?" matches work by

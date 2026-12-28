@@ -9,6 +9,7 @@ import { createMobile } from "./server.mjs";
 import { pair } from "./devices.mjs";
 import { History, azureStore } from "./history.mjs";
 import { appDirectory, spaces } from "./desktop.mjs";
+import { pcBuild, pcStatus } from "./status.mjs";
 
 function folderId(folder) {
   return createHash("sha256").update(win32.normalize(folder).toLowerCase()).digest("hex").slice(0, 24);
@@ -111,7 +112,7 @@ async function start(restore, live = false) {
   if (key.length !== 32) throw Error("Expected the original PC history key.");
   const exchange = azureStore(machine, key);
   const origin = `https://${privateIP(host)}:4318`;
-  const pc = { host, phone: privateIP(phone), tls: { cert: read("pc.crt"), key: read("pc.key") } };
+  const pc = { host, phone: privateIP(phone), build: pcBuild(), tls: { cert: read("pc.crt"), key: read("pc.key") } };
   const syncWorkspaces = live ? () => liveWorkspaces(workspaces) : undefined;
   const app = createMobile({ home, workspaces, origin, pc, desktop: true, syncWorkspaces });
   const history = new History(app.db, key, exchange);
@@ -139,6 +140,17 @@ async function start(restore, live = false) {
 if (import.meta.main) {
   switch (process.argv[2]) {
     case "setup": setup(process.argv[3], process.argv[4]); break;
+    case "status": {
+      try {
+        const host = privateIP(JSON.parse(read("config.json")).host);
+        const { listener, build, links } = await pcStatus(host, read("pc.crt"));
+        console.log(`Listener: ${listener}\nBuild: ${build}\nDesktop links: ${links}`);
+      } catch {
+        console.error("Cannot read the PC profile. Listener: unknown\nBuild: unknown\nDesktop links: unknown");
+        process.exitCode = 1;
+      }
+      break;
+    }
     case "pair": console.log(`One-time pairing code (10 minutes): ${pair(home)}`); break;
     case "spaces":
       profile();
@@ -146,6 +158,6 @@ if (import.meta.main) {
       break;
     case "serve": await start(false, process.argv[3] === "--sync-workspaces"); break;
     case "restore": await start(true); break;
-    default: throw Error("Use setup, spaces, serve, pair or restore.");
+    default: throw Error("Use setup, status, spaces, serve, pair or restore.");
   }
 }

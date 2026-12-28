@@ -105,6 +105,8 @@ export function createMobile({ home, workspaces, origin, ask = copilot, pc, desk
     if (!post && req.method !== "GET") return fail(405, "Unsupported method.");
     if (!req.url.startsWith("/") || req.url.startsWith("//")) return fail(400, "Invalid path.");
     const { pathname, searchParams } = new URL(req.url, site);
+    if (!post && pathname === "/api/status" && pc?.build && req.socket.remoteAddress === pc.host)
+      return json(200, { service: "herdr-pc", build: pc.build, links: linked.size });
     const body = post ? await jsonBody(req) : null;
     if (post && !body) return fail(400, "Expected a small JSON message.");
     if (post && pathname === "/api/pair") {
