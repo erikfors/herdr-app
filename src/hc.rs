@@ -680,12 +680,25 @@ fn test_core(closed: bool) -> (Arc<Core>, mpsc::Receiver<Vec<u8>>) {
 }
 
 #[cfg(test)]
-pub fn with_test_rpc(mut rpc: impl FnMut(Value) -> Option<std::result::Result<Value, Value>> + Send + 'static) -> Arc<Core> {
+pub fn with_test_rpc(rpc: impl FnMut(Value) -> Option<std::result::Result<Value, Value>> + Send + 'static) -> Arc<Core> {
+    with_test_io(rpc, |_, _| {})
+}
+
+#[cfg(test)]
+pub fn with_test_io(
+    mut rpc: impl FnMut(Value) -> Option<std::result::Result<Value, Value>> + Send + 'static,
+    mut input: impl FnMut(u32, &[u8]) + Send + 'static,
+) -> Arc<Core> {
     let (core, frames) = test_core(false);
     let routes = core.routes.clone();
     std::thread::spawn(move || {
         for frame in frames {
-            if frame[..5] != [0, 0, 0, 0, DATA] { continue; }
+            if frame[4] != DATA { continue; }
+            let channel = u32::from_le_bytes(frame[..4].try_into().unwrap());
+            if channel != 0 {
+                input(channel, &frame[HEADER..]);
+                continue;
+            }
             let request: Value = serde_json::from_slice(&frame[HEADER..]).unwrap();
             let id = request["id"].as_u64().unwrap();
             if let Some(result) = rpc(request)
