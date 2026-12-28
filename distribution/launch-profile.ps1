@@ -19,6 +19,12 @@ $env:HC_SESSION = $Session
 foreach ($name in @('HC_SOCKET', 'HC_TERMINAL_ID', 'HC_TERMINAL_SOCKET', 'HC_SCOPE')) {
     Remove-Item "Env:$name" -ErrorAction SilentlyContinue
 }
+if ($Session -eq 'erik-conversations' -and $env:COPILOT_HOME -and
+    $env:COPILOT_HOME.TrimEnd('\') -eq (Join-Path $env:USERPROFILE '.copilot-factory')) {
+    foreach ($name in @('COPILOT_HOME', 'COPILOT_AGENT_SESSION_ID', 'COPILOT_SKILLS_DIRS', 'SKILL_CHAR_BUDGET')) {
+        Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+    }
+}
 
 function Stop-Launch($kind, $message, $hint) {
     if ($Connect) {

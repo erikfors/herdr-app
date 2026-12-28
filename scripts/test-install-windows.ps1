@@ -65,6 +65,25 @@ try {
         Assert ($link.Arguments.Contains($profile)) "Shortcut lost the existing profile"
         Assert (-not $link.Arguments.Contains("target\debug")) "Shortcut points at a development build"
     }
+    $homes = & $link.TargetPath -NoProfile -NonInteractive -Command {
+        param($launcher, $root)
+        function Start-Process($FilePath, $WorkingDirectory) {
+            "$env:COPILOT_HOME|$env:COPILOT_AGENT_SESSION_ID|$env:COPILOT_SKILLS_DIRS|$env:SKILL_CHAR_BUDGET"
+        }
+        $env:COPILOT_AGENT_SESSION_ID = 'trial'
+        $env:COPILOT_SKILLS_DIRS = 'trial-skills'
+        $env:SKILL_CHAR_BUDGET = '500'
+        $env:COPILOT_HOME = Join-Path $root 'custom-home'
+        & $launcher -ProfileRoot $root -Session erik-conversations
+        $env:COPILOT_HOME = Join-Path $env:USERPROFILE '.copilot-factory'
+        & $launcher -ProfileRoot $root -Session other
+        & $launcher -ProfileRoot $root -Session erik-conversations
+    } -Args "$destination\launch-profile.ps1",$profile
+    Assert ($homes.Count -eq 3) "Expected three profile launches"
+    Assert ($homes[0] -eq "$profile\custom-home|trial|trial-skills|500") "Custom Copilot profile changed"
+    Assert ($homes[1] -eq "$env:USERPROFILE\.copilot-factory|trial|trial-skills|500") "Other session lost its Factory profile"
+    Assert ($homes[2] -eq '|||') "Herdr Conversations inherited the Factory profile"
+
     $oldShortcut = "$desktop\Herdr Conversations.lnk"
     $old = $shell.CreateShortcut($oldShortcut)
     $old.TargetPath = "$tmp\old-build.exe"
