@@ -90,8 +90,8 @@ its terminals.
 
 ## Show something when asked
 
-To put a generated file in the right-side Documents panel beside this chat,
-use Conversations or Workspaces and the current terminal's address. In PowerShell:
+To show a file in Documents beside the active chat, use Conversations or
+Workspaces and the requesting terminal's address. In PowerShell:
 
 ```powershell
 herdr-app do document.open --terminal $env:HC_TERMINAL_ID --path "report.pdf"
@@ -102,15 +102,18 @@ herdr-app status
 Use `--interactive true` only when asked to run a trusted HTML page.
 Bundle CSS, scripts and images into one UTF-8 file. Files still shows HTML
 source by default. PDF, SVG and PNG previews do not need the flag.
-Use a relative or absolute path inside the focused terminal's current
-Windows folder (16 MiB maximum). No URLs, WSL or remote files. If the target
-is not focused, don't switch chats to force the request through.
+Use a relative or absolute path inside the requesting terminal's current
+Windows folder (16 MiB maximum). No URLs, WSL or remote files. A live local
+chat can request a preview from the background. Do not switch chats.
+The preview opens beside the chat active when it appears, without taking
+keyboard focus. A newer request supersedes a pending one.
 
-Opening starts WebView2. Wait for `status.document` to match the terminal
-and path with `ready` and `visible` both true. Report `error` or a missing
+Opening starts WebView2. `status.document.tab` and `status.document.terminal`
+identify the source, not necessarily the active chat. Wait for the source
+terminal and path to match with `ready` and `visible` both true. Report `error` or a missing
 preview instead of claiming success. Repeat the command to reload.
 `layout.hide` and `layout.show` with `--id documents` hide and restore
-the current preview. Close or switch chats to discard it.
+the current preview. Switching chats after the preview appears discards it.
 
 New spaces and tabs are shown immediately unless the person moves elsewhere
 while the launch starts (use the returned IDs rather than assuming focus): only

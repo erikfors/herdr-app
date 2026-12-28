@@ -1063,14 +1063,15 @@ The main ones:
   Terminals display Kitty graphics, including Unicode placeholder images used by
   programs such as yazi; partial images and scrolling follow the placeholder cells.
 - Agents: `agent.next`, `agent.prev`, `agent.select {index}`, `agent.focus {terminal}`.
-- Documents: `document.open {path, terminal, interactive?}`. When asked to put a
-  file beside this chat, use the focused local Windows terminal's address.
+- Documents: `document.open {path, terminal, interactive?}`. Use the requesting
+  local Windows terminal's address, even in a background chat. The preview
+  opens beside the active chat without moving focus. Do not switch chats.
   In PowerShell, run `herdr-app do document.open --terminal $env:HC_TERMINAL_ID --path report.pdf`.
   For trusted HTML with inline scripts and styles, add `--interactive true`.
-  PDF, SVG and PNG need no flag. The file must be inside the terminal's
+  PDF, SVG and PNG need no flag. The file must be inside the requesting terminal's
   current folder and at most 16 MiB. No remote files, URLs or sibling assets.
-  Check `herdr-app status` for the matching `document.path`, `ready` and
-  `visible` before reporting success. A request alone does not prove display.
+  Check `herdr-app status` for the source `document.terminal` and `document.path`
+  with `ready` and `visible` both true before reporting success.
 - Layout: `layout.switch {name?}`, `layout.toggle {id}`, `layout.show {id}`, `layout.hide {id}`,
   `layout.resize {id, px | weight}`, `layout.select {stack, child}`, `layout.set {layout}`
   (personal tree edits; on shipped layouts only click/look fields change),

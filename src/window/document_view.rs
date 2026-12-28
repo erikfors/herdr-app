@@ -104,6 +104,15 @@ impl View {
     pub(super) fn bounds(&self) -> Option<[i32; 4]> {
         self.0.rect.get()
     }
+
+    #[cfg(test)]
+    pub(super) fn title(&self) -> String {
+        let mut title = PWSTR::null();
+        unsafe {
+            self.0.controller.get().unwrap().CoreWebView2().unwrap().DocumentTitle(&mut title).unwrap();
+            take_pwstr(title)
+        }
+    }
 }
 
 impl Drop for State {

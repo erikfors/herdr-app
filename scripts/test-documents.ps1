@@ -96,7 +96,8 @@ function Wait-Document($name, [switch]$Hidden, [switch]$Overlay, [int]$LeftOf, $
             if ($state.tab -eq $Tab -and !$doc -and !$visible.Count) { return }
             continue
         }
-        if ($state.tab -ne $chat.tab -or $doc.tab -ne $chat.tab -or $doc.terminal -ne $chat.terminal -or
+        if ($state.tab -ne $other.tab -or $state.focused_pane -ne $pane -or
+            $doc.tab -ne $chat.tab -or $doc.terminal -ne $chat.terminal -or
             $doc.path -ne (Join-Path $work $name)) { throw "Wrong chat or document. $($state | ConvertTo-Json -Depth 4)" }
         if (!$doc.ready -or $doc.visible -ne (!$Hidden) -or ($state.overlays -contains 'help') -ne $Overlay.IsPresent) { continue }
         if ($Hidden) {
@@ -242,16 +243,20 @@ try {
         if (Test-Path -LiteralPath "$trial\address") { Get-Content -LiteralPath "$trial\address" }
     }
     if ($address -ne $chat.terminal) { throw "Expected $($chat.terminal), received $address" }
-    $pane = Wait-For "the pane for $address" {
-        ((Invoke-App ls).spaces.tabs.terminals | Where-Object terminal -eq $address).pane
+    $otherFolder = New-Item -ItemType Directory -Path "$trial\Other"
+    Set-Content -LiteralPath (Join-Path $otherFolder.FullName 'prototype.html') -Value '<title>Wrong folder</title>'
+    $other = Invoke-App do space.new --name Other --tab Typing --folder $otherFolder.FullName
+    if (!$other.tab -or $other.tab -eq $chat.tab) { throw 'Expected a different chat' }
+    $pane = Wait-For 'the active chat pane' {
+        ((Invoke-App ls).spaces.tabs.terminals | Where-Object terminal -eq $other.terminal).pane
     }
-    Assert-Rejected 'wrong' 'report.pdf' 'not the focused chat'
+    Assert-Rejected 'wrong' 'report.pdf' 'not a live local chat'
     Assert-Rejected $address 'prototype.html' 'interactive true'
-    Assert-Rejected $address '..\outside.svg' 'inside the focused terminal'
-    $baseline = Wait-For "keyboard focus on $address in the trial window" {
+    Assert-Rejected $address '..\outside.svg' 'inside the requesting terminal'
+    $baseline = Wait-For "keyboard focus on $($other.terminal) in the trial window" {
         $state = Invoke-App status
         $window = [DocumentWindow]::new($hwnd, $proc.Id)
-        if ($state.tab -eq $chat.tab -and $state.focused_pane -eq $pane -and !$state.overlays.Count -and
+        if ($state.tab -eq $other.tab -and $state.focused_pane -eq $pane -and !$state.overlays.Count -and
             !$state.document -and $window.Focus -eq $hwnd) { $window }
     }
     Open-Document open
@@ -277,12 +282,11 @@ try {
     $null = Wait-Document diagram.svg
     Open-Document pdf
     $null = Wait-Document report.pdf
-    $other = Invoke-App do tab.new --name Other --folder $work
-    if (!$other.tab -or $other.tab -eq $chat.tab) { throw 'Expected a different chat' }
-    Wait-Document -Tab $other.tab
     $null = Invoke-App do tab.select --id $chat.tab
     Wait-Document -Tab $chat.tab
-    Write-Host "Switched to $($other.tab) and back to $($chat.tab). The preview stayed closed with no native child."
+    $null = Invoke-App do tab.select --id $other.tab
+    Wait-Document -Tab $other.tab
+    Write-Host "Switched to $($chat.tab) and back to $($other.tab). The preview stayed closed with no native child."
     if ($SecondMonitor) {
         Assert-Placement
         Write-Host "Still $placement"
