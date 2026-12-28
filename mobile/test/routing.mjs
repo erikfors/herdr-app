@@ -60,7 +60,7 @@ try {
       argv: [binary, "--no-auto-update", "--sync-session=off", "--session-id", agent.id,
         ...(agent === agents[1] ? ["--allow-all"] : []), "--available-tools", "view", "-i",
         `Synthetic ${agent.title}. No tools. Reply only Ready. ` +
-        `The survey is complete with four points. For later questions give one short sentence ending in a period. Never use tools.`],
+        `The survey is complete with four points. For later questions give one short sentence ending in a period. Use view only if asked.`],
       cwd: workspace.folder, env: { COPILOT_HOME: agent.profile }, no_parent: true, no_notify: true,
       labels: { "herdr.space": "maps", "herdr.tab": agent.tab },
     });
@@ -116,8 +116,14 @@ try {
   assert.equal(app.db.prepare("SELECT count(*) AS n FROM desktop_focus").get().n, 0);
   const counts = [0, 0];
   const requests = agent => events(agent).filter(e => e.type === "user.message" && e.data.content?.startsWith("# herdr-phone-"));
-  async function send(message, index, expected) {
+  async function send(message, index, expected, duringTask = false) {
     await type("Message", message);
+    if (duringTask) {
+      const agent = agents[index];
+      rpc("terminal.send", { terminal: agent.address,
+        text: "Use view to read the directory listing ten times, one at a time. Then reply only Amber. No other tools." });
+      await until(() => hc(["get", agent.address]).status.state === "working", "Desktop task did not start");
+    }
     await tap("Send");
     const turn = await until(() => {
       const row = app.db.prepare("SELECT message, state, reply FROM turns WHERE requestId NOT LIKE 'desktop:%' ORDER BY id DESC LIMIT 1").get();
@@ -130,10 +136,15 @@ try {
       assert.equal(turn.reply, `Sent to ${agent.title}.`);
       const answer = await until(() => {
         const request = requests(agent)[counts[index] - 1];
-        return request && events(agent).find(e => !e.agentId && e.type === "assistant.message" &&
-          e.data.originatingMessageId === request.data.messageId && e.data.phase === "final_answer")?.data.content;
+        if (!request) return;
+        if (duringTask) assert.equal(request.data.delivery, "steering");
+        const origin = duringTask ? events(agent).find(e => e.type === "user.message" &&
+          e.data.interactionId === request.data.interactionId && e.data.delivery !== "steering") : request;
+        return events(agent).find(e => !e.agentId && e.type === "assistant.message" &&
+          e.data.originatingMessageId === origin?.data.messageId && e.data.phase === "final_answer")?.data.content;
       }, `No final answer for ${message}`);
       assert.match(answer, /\p{P}$/u);
+      if (duringTask) assert.match(answer, expected);
       await find(new RegExp(`^${RegExp.escape(agent.title + ": " + answer)}$`, "u"), 30000);
     } else await find(expected, 30000);
     assert.deepEqual(agents.map(a => requests(a).length), counts);
@@ -141,6 +152,7 @@ try {
   }
   await send("How is River", 0);
   await send("Give one detail", 0);
+  await send("Use Blue instead of Amber and end with a period", 0, /Blue/i, true);
   await send("How is Forest", null, /PC did not approve messaging\. Nothing sent\./);
   await send("What about Forest", 1);
   const before = agents.map(agent => events(agent).length);

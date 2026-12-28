@@ -1,11 +1,13 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
 
 function launchGrants(argv) {
-  if (/^(?:.*[\\/])?(?:pwsh|powershell)(?:\.exe)?$/i.test(argv[0])) {
+  if (/^(?:.*[\\/])?(?:pwsh|powershell)(?:\.exe)?$/i.test(argv[0]) || argv[0]?.startsWith("& '")) {
     const command = argv.at(-1).replace(/^& '[^']+powershell\.exe' .*?; & /i, "& ");
     const args = command.startsWith("& ''") ? command.replaceAll("''", "'") : command;
     argv = [...args.matchAll(/'((?:[^']|'')*)'|([^\s']+)/g)].map(m => m[1] ?? m[2]);
@@ -26,8 +28,18 @@ function launchGrants(argv) {
   return grants;
 }
 
-export function providerPermissions(events, footer, argv) {
-  const change = events.findLast(e => !e.agentId && e.type === "session.permissions_changed");
+export async function savedPermissions(home) {
+  const config = await readFile(join(home, "permissions-config.json"), "utf8").then(JSON.parse, error => {
+    if (error.code === "ENOENT") return {};
+    throw error;
+  });
+  if (!config || typeof config !== "object" || Array.isArray(config)) throw Error("Invalid permission settings.");
+  return Object.keys(config).length ? createHash("sha256").update(JSON.stringify(config)).digest("hex") : null;
+}
+
+export function providerPermissions(events, footer, argv, saved, previous) {
+  const resume = events.findLastIndex(e => !e.agentId && e.type === "session.resume");
+  const change = events.findLast((e, i) => i > resume && !e.agentId && e.type === "session.permissions_changed");
   const data = change?.data;
   const mode = data?.mode ?? (data?.allowAllPermissions === true ? "allow-all" :
     data?.allowAllPermissions === false ? "manual" : undefined);
@@ -36,14 +48,17 @@ export function providerPermissions(events, footer, argv) {
   if ((change && !mode) || (shown && mode && shown !== mode) ||
       (typeof data?.allowAllPermissions === "boolean" && data.allowAllPermissions !== (mode === "allow-all")))
     return { mode: "unknown" };
-  const current = shown ?? mode;
+  const resumed = events[resume]?.id;
+  const working = /\bctrl\+c interrupt\b/.test(footer) && previous?.resumed === resumed;
+  const current = shown ?? mode ?? (working ? previous?.providerMode : undefined);
   if (!["manual", "allow-all", "assisted"].includes(current)) return { mode: "unknown" };
   const launch = launchGrants(argv);
   const grant = events.findLast(e => !e.agentId && e.type === "permission.completed" &&
     ["approved-for-session", "approved-for-location"].includes(e.data.result?.kind));
   return {
-    mode: current === "manual" && !launch.length && !grant ? "manual" : "broad",
-    scope: createHash("sha256").update(JSON.stringify([current, change?.id, grant?.id, launch])).digest("hex"),
+    providerMode: current, resumed,
+    mode: current === "manual" && !launch.length && !grant && !saved ? "manual" : "broad",
+    scope: createHash("sha256").update(JSON.stringify([current, resumed, change?.id, grant?.id, launch, saved])).digest("hex"),
   };
 }
 

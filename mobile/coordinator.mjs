@@ -385,7 +385,7 @@ export class Coordinator {
       const prompt = this.decisions.request(row.workspace, tracking.device, id, { ...next, target });
       this.db.prepare("UPDATE turns SET reply = ? WHERE id = ?").run(prompt.reply, id);
     }
-    return id !== false;
+    return id;
   }
 
   async collect(chats, linked, row, item, watch, directories) {
@@ -401,7 +401,7 @@ export class Coordinator {
       directories.set(workspace, await this.transport.directory(linked, false).catch(() => []));
     const target = directories.get(workspace).find(t => t.session && t.status === "live" &&
       t.activity && terminalKey(t) === key && t.turn === activity.turn);
-    if (!target) return;
+    if (!target) return "status";
     const position = this.db.prepare("SELECT position FROM desktop_offsets WHERE workspace = ? AND session = ?")
       .get(workspace, target.session)?.position ?? 0;
     const batch = await this.transport.finals(linked, target, position).catch(() => null);
@@ -414,15 +414,17 @@ export class Coordinator {
       const requested = tracking && desktop.sameChat(tracking.target, target) &&
         (receipt.marker ? answer.markers.includes(receipt.marker) : receipt.active?.origin === answer.origin);
       if (!(answer.at >= link.since)) continue;
-      if (requested || !tracking) matched = true;
-      if (!this.postAnswer(chats, row, `${target.session}:${answer.origin}`, answer.reply,
-          requested ? tracking : null, answer.work)) return;
+      const id = this.postAnswer(chats, row, `${target.session}:${answer.origin}`, answer.reply,
+        requested ? tracking : null, answer.work);
+      if (id === false) return;
+      if (requested || (!tracking && id)) matched = true;
     }
     if (batch.partial) return;
     this.db.prepare("INSERT OR REPLACE INTO desktop_offsets VALUES (?, ?, ?)").run(workspace, target.session, batch.next);
     if (item && matched)
       this.db.prepare("DELETE FROM desktop_watches WHERE workspace = ? AND terminal = ?").run(workspace, key);
     if (batch.unchanged) this.observed.set(key, { version, unchanged: batch.unchanged });
+    if (!matched) return "status";
   }
 
   async observe(chats, rows, registry) {
@@ -441,12 +443,14 @@ export class Coordinator {
       chats.resolveBlockers(workspace, key);
       const item = watch.get(workspace, key);
       if (this.transport.finals) {
-        if (["idle", "done"].includes(activity.state))
-          await this.collect(chats, registry.get(workspace), row, item, watch, directories);
-        continue;
+        if (!["idle", "done"].includes(activity.state)) continue;
+        const result = await this.collect(chats, registry.get(workspace), row, item, watch, directories);
+        if (result !== "status" || !item || activity.state !== "done" || JSON.parse(item.tracking)?.receipt.marker) continue;
+        const current = watch.get(workspace, key);
+        if (current?.turn !== item.turn || current.tracking !== item.tracking) continue;
       }
       if (!item || activity.turn < item.turn || activity.turn === item.turn && activity.state === "working") continue;
-      const tracking = JSON.parse(item.tracking);
+      const tracking = !this.transport.finals && JSON.parse(item.tracking);
       if (tracking && activity.turn === item.turn && ["idle", "done"].includes(activity.state)) continue;
       let reply;
       if (tracking && activity.turn === item.turn + 1 && ["done", "idle"].includes(activity.state)) {
@@ -458,7 +462,7 @@ export class Coordinator {
         const error = `${row.title}: I couldn't verify the result. Check the desktop chat before retrying.`;
         if (chats.notice(workspace, `error:${event}`, error, true) === false) continue;
       } else if (reply) {
-        if (!this.postAnswer(chats, row, event, reply, tracking)) continue;
+        if (this.postAnswer(chats, row, event, reply, tracking) === false) continue;
       } else if (activity.state === "done" && activity.turn <= item.turn + 1 &&
           chats.notice(workspace, `finished:${event}`, report(row).reply) === false) continue;
       this.db.prepare("DELETE FROM desktop_watches WHERE workspace = ? AND terminal = ?").run(workspace, key);

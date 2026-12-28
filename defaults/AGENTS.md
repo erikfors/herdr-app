@@ -246,7 +246,7 @@ New final answers from verified Copilot sessions in linked workspaces
 appear in Chats without changing the reply target. Keep the desktop session
 open until the PC verifies the result. With **Chats** > **Decision alerts**
 enabled and Tailscale connected, Android notifies you of questions, blocked
-chats, and unread results. Turn off **Completion alerts** to mute only
+chats, and new unread results since pairing. Turn off **Completion alerts** to mute only
 results. Tap an alert to open the answer. After a
 list, "2 tell me when it is done" watches the current turn without posting.
 "What about now?" checks progress. Status alone does not verify a recipient.
@@ -257,6 +257,8 @@ a saved tab or a new agent. A phone decision code
 authorizes one message only. Resolve native permission prompts on the PC.
 Desktop chats show the agent's own approval mode. Unknown modes block delivery.
 Preapproved tools require separate PC consent for that session and scope.
+Saved permission settings in the Copilot profile also require PC consent,
+even if the rules apply to another folder.
 Use + New chat for title, model and reasoning setup. Advanced settings selects
 the agent/project, Autopilot and supported next-launch MCP intent. New chat
 captures its source workspace/folder and preserves newer focus during agent checks.

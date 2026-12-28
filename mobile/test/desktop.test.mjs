@@ -9,7 +9,7 @@ import { parseAnswer } from "../lead.mjs";
 import { Chats } from "../chats.mjs";
 import { Coordinator } from "../coordinator.mjs";
 import { createMobile } from "../server.mjs";
-import { providerPermissions } from "../permissions.mjs";
+import { providerPermissions, savedPermissions } from "../permissions.mjs";
 
 const login = { title: "Login web", topic: "Redirect loop", status: "live", agent: "copilot",
   permissions: { mode: "manual", scope: "manual" },
@@ -36,6 +36,42 @@ test("only provider mode and tool grants identify preapproval, not message text"
   const grant = tool => providerPermissions([], footer, ["--allow-tool", tool]).scope;
   assert.notEqual(grant("shell(git)"), grant("shell(npm)"));
   assert.equal(providerPermissions([{ ...broad, data: { mode: "assisted" } }], undefined, []).mode, "broad");
+});
+
+test("the working footer needs a known mode for this run and cannot hide a permission change", () => {
+  const working = "Working ctrl+c interrupt";
+  const manual = providerPermissions([], "Interactive · Manual Approval · / commands", []);
+  const change = { type: "session.permissions_changed", id: "a", data: { mode: "allow-all" } };
+  const resume = { type: "session.resume", id: "b" };
+  assert.equal(providerPermissions([], working, []).mode, "unknown");
+  assert.equal(providerPermissions([], working, [], null, manual).mode, "manual");
+  assert.equal(providerPermissions([change], working, [], null, manual).mode, "broad");
+  assert.equal(providerPermissions([change, resume], working, [], null, manual).mode, "unknown");
+  const grant = { type: "permission.completed", id: "c", data: { result: { kind: "approved-for-session" } } };
+  assert.equal(providerPermissions([grant, resume], "Interactive · Manual Approval · / commands", []).mode, "broad");
+});
+
+test("saved profile rules need separate PC consent even with a manual footer", async t => {
+  const home = mkdtempSync(join(tmpdir(), "saved-rules-"));
+  t.after(() => rmSync(home, { recursive: true }));
+  const file = join(home, "permissions-config.json");
+  const row = { ...login };
+  const { send, sent, transport } = await fixture(t, [row]);
+  transport.directory = async () => {
+    row.permissions = providerPermissions([], "Interactive · Manual Approval · / commands", [], await savedPermissions(home));
+    return [row];
+  };
+  assert.match(await send("List desktop chats"), /manual approval/);
+  writeFileSync(file, JSON.stringify({ [home]: ["shell(Get-Date)"] }));
+  assert.match(await send(ask), /PC did not approve/);
+  transport.confirmOnDesktop = async () => true;
+  assert.match(await send(ask), /Waiting on redirect/);
+  transport.confirmOnDesktop = async () => false;
+  writeFileSync(file, JSON.stringify({ [home]: ["shell(Get-Location)"] }));
+  assert.match(await send("Another detail"), /PC did not approve/);
+  writeFileSync(file, "{");
+  assert.match(await send(ask), /couldn't verify/);
+  assert.deepEqual(sent, [["original", ask]]);
 });
 
 test("a task code cannot replace desktop consent or carry consent to a changed scope or session", async t => {

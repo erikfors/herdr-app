@@ -4,7 +4,7 @@ import { open, readFile, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, win32 } from "node:path";
 import { promisify } from "node:util";
-import { providerPermissions, sameScope } from "./permissions.mjs";
+import { providerPermissions, sameScope, savedPermissions } from "./permissions.mjs";
 export { confirmOnDesktop } from "./permissions.mjs";
 
 const run = promisify(execFile);
@@ -217,17 +217,26 @@ export function blankComposer(screen, working = false) {
   return !!(screen.complete && footer && (working ? /\bctrl\+c interrupt\b/ : /\/ commands\b/).test(footer));
 }
 
+const observedModes = new Map();
+
 async function permissions(workspace, target, terminal, screen) {
-  const file = await open(join(sessionHome(workspace.desktop), target.session, "events.jsonl"));
+  const home = sessionHome(workspace.desktop);
+  const file = await open(join(home, target.session, "events.jsonl"));
   const events = [];
   try {
     for await (const line of file.readLines({ autoClose: false })) {
-      if (line.includes('"session.permissions_changed"') || line.includes('"permission.completed"'))
-        events.push(JSON.parse(line));
+      if (line.includes('"session.permissions_changed"') || line.includes('"permission.completed"') ||
+          line.includes('"session.resume"')) events.push(JSON.parse(line));
     }
   } finally { await file.close(); }
   screen ??= await core("terminal.read", { terminal: target.address, lines: 0 });
-  return providerPermissions(events, composerFooter(screen), terminal.argv);
+  const saved = await savedPermissions(join(home, ".."));
+  const prior = observedModes.get(target.address);
+  const previous = target.status === "busy" && sameChat(prior, target) ? prior.permissions : undefined;
+  const result = providerPermissions(events, composerFooter(screen), terminal.argv, saved, previous);
+  if (result.providerMode) observedModes.set(target.address, { ...target, permissions: result });
+  else observedModes.delete(target.address);
+  return result;
 }
 
 export function resultFor(events, marker, active) {

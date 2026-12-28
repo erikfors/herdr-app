@@ -22,6 +22,12 @@ export class Chats {
       CREATE UNIQUE INDEX IF NOT EXISTS active ON turns(workspace) WHERE state = 'working';
       UPDATE turns SET state = 'error' WHERE state = 'working';
       CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS completion_start (
+        device TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE, through INTEGER NOT NULL
+      );
+      CREATE TRIGGER IF NOT EXISTS start_completion_alerts AFTER INSERT ON devices BEGIN
+        INSERT INTO completion_start VALUES (new.id, (SELECT coalesce(max(id), 0) FROM turns));
+      END;
       CREATE TABLE IF NOT EXISTS desktop_links (
         workspace TEXT PRIMARY KEY, identity TEXT NOT NULL, since INTEGER NOT NULL
       );
@@ -50,10 +56,11 @@ export class Chats {
   decisions(device) {
     return this.db.prepare(`SELECT t.workspace AS id, t.id AS turn, t.requestId LIKE 'desktop:finished:%' AS finished FROM turns t
       LEFT JOIN seen s ON s.workspace = t.workspace AND s.device = ?
-      WHERE t.id > coalesce(s.through, 0) AND (finished OR (t.waiting = 1 AND
+      WHERE t.id > coalesce(s.through, 0) AND ((finished AND
+        t.id > coalesce((SELECT through FROM completion_start WHERE device = ?), 0)) OR (t.waiting = 1 AND
         (t.requestId LIKE 'desktop:blocked:%' OR t.id = (SELECT max(id) FROM turns
           WHERE workspace = t.workspace AND requestId NOT LIKE 'desktop:finished:%'))))
-      ORDER BY t.id`).all(device).map(({ id, turn, finished }) => finished ? { id, turn, kind: "finished" } : { id, turn });
+      ORDER BY t.id`).all(device, device).map(({ id, turn, finished }) => finished ? { id, turn, kind: "finished" } : { id, turn });
   }
 
   resolveBlockers(workspace, terminal) {

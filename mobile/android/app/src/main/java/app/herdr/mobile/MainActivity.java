@@ -603,9 +603,8 @@ public final class MainActivity extends Activity {
             }
             View answer = pendingTurn > 0 ? items.findViewWithTag(pendingTurn) : null;
             if (pendingTurn > 0 && answer == null) {
-                items.removeAllViews();
+                pendingTurn = 0;
                 problem("This reply is no longer available.");
-                return;
             }
             scroll.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
                 @Override public boolean onPreDraw() {

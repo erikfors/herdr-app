@@ -242,6 +242,10 @@ The service handles desktop routing without approving shell commands or writes.
 The chat list shows Copilot's approval mode separately from the lead's.
 Manual mode uses Copilot's approval rules. Preapproved tools can run without
 a prompt. On first contact, confirm messaging that session on the PC.
+If the Copilot profile has saved permission settings, the PC asks even if
+the rules apply to another folder. When a working chat hides its mode,
+the PC needs a mode it already verified for that running session or a
+recorded mode change. Otherwise, wait until the chat is idle.
 The service checks the session and permission scope again before sending.
 Refusal, a changed scope, a replacement, or a service restart invalidates
 consent. If the PC cannot verify the mode, it sends nothing.
@@ -319,8 +323,9 @@ Keep Tailscale connected to the PC. Android shows a quiet notification while
 the app listens. Tap an alert to open the workspace. Unread alerts arrive
 when the listener reconnects.
 
-The PC alerts you to questions, blocked desktop chats, and each unread
-result in a linked workspace. Turn off **Completion alerts** to keep
+The PC alerts you to questions, blocked desktop chats, and each new unread
+result in a linked workspace. Pairing a phone does not replay old completion
+alerts. Turn off **Completion alerts** to keep
 only requests for input. Handle desktop permission prompts on the PC.
 Alerts keep chat text off the lock screen. Tap a result to open its answer.
 If you deny notification permission, you can still read answers in **Chats**.
@@ -336,8 +341,9 @@ the Android 36.1 Google Play x86_64 image first. Leave port 5586 free.
 The check creates a headless emulator, a loopback server, a temporary core,
 and two Copilot profiles. It sends synthetic requests through native Chats,
 checks both agents' delivery counts, and compares replies with their event logs.
-It uses live Copilot requests for topic changes and follow-ups. Automated
-completion checks replay synthetic events. A scripted PC decision refuses
+It uses live Copilot requests for topic changes, follow-ups, and a correction
+while an agent is working. Automated completion checks replay synthetic
+events. A scripted PC decision refuses
 and then allows a message to a preapproved agent limited to the view tool.
 The check closes the Android app while a phone task and a desktop task
 finish. It then reopens Chats and checks both replies. The lock-screen

@@ -143,6 +143,8 @@ try {
     await find(`${name} editor: Saffron ${i + 1}.`);
     await tap("Chats");
   }
+  await shell("am", "start", "-W", "-n", `${pkg}/.MainActivity`, "--es", "chat", "maps", "--el", "turn", "999999");
+  await find("Maps editor: Saffron 1.");
   console.log("Native Android: completion mute preserved decisions. Denied permission kept both answers in Chats.");
 } finally {
   if (forwarded) await adb("reverse", "--remove", socket);
