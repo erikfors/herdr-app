@@ -16,10 +16,38 @@ open, because the sidebar reopens it when it goes missing. Right-click a child c
 Drag the divider above Agents up or down to resize the two lists.
 Agents selects or launches a direct tab. Selecting a saved chat shows its
 existing tab without restarting the agent.
+
+Herdr Mobile keeps one chat per project folder. PC mode runs Copilot
+in the desktop session's project folders and saves encrypted history on Azure.
+These chats are not window tabs. See "Text a workspace from your phone"
+in the checkout's README for the Android APK and pairing steps.
+With the owner's permission to run Copilot in new local folders, use
+`node pc.mjs serve --sync-workspaces` in `mobile`. Android **Chats** then
+follows desktop additions, renames, hides and restores. Pairing stays intact.
+With the owner's approval, link `desktop.space` per PC workspace using the
+local IDs from `node pc.mjs spaces`. The phone can list chats and contact a
+verified local Copilot session. "What's blocking login?" matches work by
+title or topic. "Finish it" follows up. "How's checkout going?" changes
+topics. Clarify ambiguous work with a detail like "the API one".
+"2 post in it hello" uses the last
+numbered list on that phone. "Can you talk to it?" checks without sending.
+Choose a chat by title or number, then type normally. "Switch to chat 2"
+uses the last list. "Back to lead" clears the selection.
+With **Decision alerts** on, Android reports questions and blocked desktop
+chats. "2 tell me when it is done" watches the current turn without posting.
+"What about now?" checks progress. Status alone never authorizes delivery.
+Multiple sessions in one terminal prevent delivery unless both records
+identify one parent and its Double verifier. Only the parent can receive a message.
+Follow-ups stay with that session. Approval codes send one message, never
+grant CLI permissions. Leave blocked desktop prompts for the person.
+
 New chat opens a small setup window beside the chat list (title, model,
 reasoning). Advanced settings opens beside it for agent/project, Autopilot and
 supported next-launch MCP intent. Apply returns focus to the title field,
 even when saving project defaults. Press Enter or click Start chat to submit.
+Click the subagent count below a chat to expand or collapse its rows.
+Select a child terminal to open it. Click the parent chat to return.
+Local Copilot tasks open read-only. Back closes the transcript.
 Right-click a chat for Rename, Edit chat,
 New tab, Mark unread, MCP servers (read-only On/Off), Stop, Force stop and
 Close; the last three confirm once and cover the chat's subagents. Mod commands
@@ -63,9 +91,10 @@ its terminals.
 ## Show something when asked
 
 In Conversations or Workspaces, offer to show generated PDFs, SVGs, PNGs
-and standalone HTML in the Documents side pane beside this chat. When asked
-to show a supported file, prefer the pane to a browser or local web server
-unless the person requests one. Use the current terminal's address in PowerShell:
+and standalone HTML in the Documents side pane beside the active chat.
+When asked to show a supported file, prefer the pane to a browser or local web
+server unless the person requests one. Use the requesting terminal's address
+in PowerShell:
 
 ```powershell
 herdr-app do document.open --terminal $env:HC_TERMINAL_ID --path "report.pdf"
@@ -76,15 +105,18 @@ herdr-app status
 Use `--interactive true` only when asked to run a trusted HTML page.
 Bundle CSS, scripts and images into one UTF-8 file. Files still shows HTML
 source by default. PDF, SVG and PNG previews do not need the flag.
-Use a relative or absolute path inside the focused terminal's current
-Windows folder (16 MiB maximum). No URLs, WSL or remote files. If the target
-is not focused, don't switch chats to force the request through.
+Use a relative or absolute path inside the requesting terminal's current
+Windows folder (16 MiB maximum). No URLs, WSL or remote files. A live local
+chat can request a preview from the background. Do not switch chats.
+The preview opens beside the chat active when it appears, without taking
+keyboard focus. A newer request supersedes a pending one.
 
-Opening starts WebView2. Wait for `status.document` to match the terminal
-and path with `ready` and `visible` both true. Report `error` or a missing
+Opening starts WebView2. `status.document.tab` and `status.document.terminal`
+identify the source, not necessarily the active chat. Wait for the source
+terminal and path to match with `ready` and `visible` both true. Report `error` or a missing
 preview instead of claiming success. Repeat the command to reload.
 `layout.hide` and `layout.show` with `--id documents` hide and restore
-the current preview. Close or switch chats to discard it.
+the current preview. Switching chats after the preview appears discards it.
 
 New spaces and tabs are shown immediately unless the person moves elsewhere
 while the launch starts (use the returned IDs rather than assuming focus): only

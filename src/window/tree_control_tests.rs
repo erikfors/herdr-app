@@ -1,4 +1,73 @@
 #[gpui::test]
+fn subagent_disclosure_opens_in_the_parent_pane_and_returns(cx: &mut gpui::TestAppContext) {
+    in_own_process(cx, |cx| {
+        use crate::model::Tab;
+        use serde_json::json;
+
+        let (view, cx) = open_window(cx, "erik-conversations",
+            include_str!("../../defaults/mods/erik-conversations/main.js"), json!({
+                "id":"root", "type":"row", "children":[
+                    {"id":"chats", "type":"block", "size":{"px":280}, "content":{"mod":"erik-conversations"}},
+                    {"id":"terminal", "type":"block", "content":{"tab":"active"}}
+                ]
+            }));
+        cx.simulate_resize(gpui::size(gpui::px(940.0), gpui::px(800.0)));
+        view.update_in(cx, |this, window, cx| {
+            this.model.add_space("s", "Fictional", "", Tab::new("t", "Terminal", "pt", "t1"));
+            this.model.add_tab_unselected("s", Tab::new("parent", "Search", "pp", "t2"));
+            crate::mods::set_shared("erik-conversations.workspace-terminal.[null,\"s\"]".into(), json!({"tab":"t"}));
+            this.model.select_tab("t");
+            this.model.focus_pane("pt");
+            this.documents.entry(String::new()).or_default().available = true;
+            this.terminals_listed(json!({"terminals":[
+                {"address":"t1","state":"live","argv":["pwsh"]},
+                {"address":"t2","state":"live","argv":["copilot"]},
+                {"address":"t3","state":"live","parent":"t2","name":"History review",
+                    "status":{"app":"copilot","state":"working"}}
+            ]}), window, cx);
+            this.sync(window, cx);
+        });
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        draw(cx);
+        let parent = cx.debug_bounds("chat-parent").unwrap();
+        let fold = cx.debug_bounds("children-parent").unwrap();
+        assert!(fold.top() >= parent.bottom());
+        cx.simulate_click(fold.center(), Default::default());
+        draw(cx);
+        view.update(cx, |this, _| assert_eq!(this.model.active_tab().unwrap().id, "t"));
+        let child = cx.debug_bounds("helper-t3").unwrap();
+        assert!(child.top() >= fold.bottom());
+        cx.simulate_click(child.center(), Default::default());
+        draw(cx);
+        view.update(cx, |this, _| {
+            assert_eq!(this.model.active_tab().unwrap().id, "parent");
+            assert_eq!(this.swapped.get("pp").map(String::as_str), Some("t3"));
+            assert_eq!(this.model.address_of("pp").as_deref(), Some("t2"));
+            assert!(this.overlays.is_empty());
+        });
+        cx.simulate_click(fold.center(), Default::default());
+        draw(cx);
+        assert!(cx.debug_bounds("helper-t3").is_none());
+        view.update(cx, |this, _| assert_eq!(this.swapped.get("pp").map(String::as_str), Some("t3")));
+        view.update_in(cx, |this, window, cx| {
+            this.model.select_tab("t");
+            this.sync(window, cx);
+        });
+        draw(cx);
+        view.update(cx, |this, _| assert_eq!(this.swapped.get("pp").map(String::as_str), Some("t3")));
+        cx.simulate_click(parent.center(), Default::default());
+        draw(cx);
+        view.update(cx, |this, _| {
+            assert!(this.swapped.is_empty());
+            assert_eq!(this.model.focused_pane().as_deref(), Some("pp"));
+        });
+    });
+}
+
+#[gpui::test]
 #[ignore = "requires a prepared tree session with a live test core"]
 fn native_tree_close_observer(cx: &mut gpui::TestAppContext) {
     use serde_json::json;

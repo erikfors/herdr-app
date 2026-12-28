@@ -3,11 +3,12 @@ applyTo: "**"
 ---
 
 Offer to show generated PDFs, SVGs, PNGs, and standalone HTML files in
-Herdr's Documents side pane beside this chat. When asked to show a supported
+Herdr's Documents side pane beside the active chat. When asked to show a supported
 file, use the pane unless the user requests another app. Don't open a
 browser or start a web server by default.
 
-For a file inside the focused terminal's current folder, up to 16 MiB, run:
+Use the requesting terminal's address even when its chat is in the background.
+For a file inside that terminal's current folder, up to 16 MiB, run:
 
 ```powershell
 herdr-app do document.open --terminal $env:HC_TERMINAL_ID --path "report.pdf"

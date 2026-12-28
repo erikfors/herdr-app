@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { inspect as inspectTasks } from "../defaults/mods/erik-conversations/copilot-tasks.cjs";
 import { createLaunchProfileService } from "../defaults/mods/erik-conversations/launch-profiles.js";
 import { createLaunchProfileHost } from "../defaults/mods/erik-conversations/launch-profile-host.js";
 import { projectChatProfile } from "../defaults/mods/erik-conversations/chat-profile-view.js";
@@ -3024,20 +3027,26 @@ test("split tabs distinguish errors from input and do not attribute them to the 
   assert.ok(ui.text.includes("1  2 panes"));
 });
 
-test("live descendants use left arrow/count disclosure while right-click only opens the menu", async () => {
-  const calls = [], space = { id: "s", machine: null, active: true, tabs: [{ id: "chat", named: true, name: "Build" }] };
+test("each card has a separate fold row for its live descendants, without opening the chat", async () => {
+  const calls = [], space = { id: "s", machine: null, active: true,
+    tabs: [{ id: "chat", named: true, name: "Build" }, { id: "other" }, { id: "empty" }] };
   const host = {
-    panes: () => [{ tab: "chat", terminal: "root" }],
+    panes: () => [{ tab: "chat", pane: "p", terminal: "root" }, { tab: "other", pane: "q", terminal: "second" }],
     terminals: () => [
       { address: "root", state: "live" },
       { address: "helper", name: "Research", state: "live", parent: "root", status: "working" },
       { address: "child", name: "Review", state: "live", parent: "helper", status: "blocked" },
+      { address: "second", state: "live" },
+      { address: "test", name: "Keyboard checks", state: "running", parent: "second", status: "done" },
       { address: "gone", name: "Finished", state: "exited", parent: "root" },
       { address: "other", name: "Elsewhere", state: "live", parent: "unrelated" },
     ],
   };
   const ui = mount(null, [space], calls, new Map(), host);
-  assert.ok(ui.text.includes("2") && !ui.text.includes("Research"));
+  assert.deepEqual(ui.textAt("chat-chat"), ["Build"]);
+  assert.deepEqual(ui.textAt("children-chat"), ["\u25b8", "2 subagents", "1 working"]);
+  assert.deepEqual(ui.textAt("children-other"), ["\u25b8", "1 subagent"]);
+  assert.ok(!ui.has("children-empty"));
   ui.right("chat-chat");
   assert.equal(calls.pop().kind, "popup");
   await ui.settle();
@@ -3045,22 +3054,209 @@ test("live descendants use left arrow/count disclosure while right-click only op
   ui.click("children-chat");
   assert.equal(ui.stopped, 2);
   await ui.settle();
-  assert.ok(ui.text.includes("Research") && ui.text.includes("Review"));
-  assert.ok(ui.text.indexOf("\u25be") < ui.text.indexOf("2"));
+  assert.deepEqual(ui.textAt("children-chat"), ["\u25be", "2 subagents"]);
+  assert.deepEqual(ui.textAt("helper-helper"), ["Research", "Working"]);
+  assert.deepEqual(ui.textAt("helper-child"), ["Review", "Blocked"]);
+  assert.equal(ui.height("helper-child"), 30);
+  assert.ok(!ui.has("helper-test"));
   assert.ok(!ui.text.includes("Finished") && !ui.text.includes("Elsewhere"));
-  ui.click("helper-child");
+  ui.click("children-other");
+  await ui.settle();
+  assert.deepEqual(ui.textAt("helper-test"), ["Keyboard checks", "Done"]);
+  assert.ok(ui.has("helper-child"));
   ui.click("children-chat");
   await ui.settle();
-  assert.ok(!ui.text.includes("Review"));
-  assert.deepEqual(calls, [["terminal.peek", { terminal: "child" }]]);
+  assert.ok(!ui.has("helper-child") && ui.has("helper-test"));
+  assert.deepEqual(calls, []);
   assert.ok(mount({ part: "rail" }, [space], calls, new Map(), host).tips.includes("Awaiting input: 1"));
+});
+
+test("a grandchild opens in its root pane, stays selected while folded and returns to the parent", async () => {
+  const calls = [], store = new Map(), tab = { id: "chat", status: "idle" };
+  const space = { id: "s", machine: null, active: true, tabs: [tab, { id: "other", active: true }] };
+  const right = { tab: "chat", pane: "right", terminal: "two" };
+  const host = {
+    theme: () => ({ selected: "#222433", accent: "#9dbaff", background: "#10111e" }),
+    panes: () => [{ tab: "chat", pane: "left", terminal: "one" }, right,
+      { tab: "other", pane: "away", terminal: "elsewhere", shown: "another" }],
+    terminals: () => [
+      { address: "one", state: "live" }, { address: "two", state: "live" },
+      { address: "helper", parent: "two", state: "live", name: "Search index", status: "working" },
+      { address: "child", parent: "helper", state: "live", name: "History review", status: "working" },
+    ],
+  };
+  store.set("erik-conversations.unread.v1", { '[null,"s","chat"]': true });
+  const ui = mount(null, [space], calls, store, host);
+  ui.click("children-chat");
+  await ui.settle();
+  ui.click("helper-child");
+  assert.deepEqual(calls, [["terminal.show", { pane: "right", terminal: "child" }]]);
+  tab.active = true;
+  space.tabs[1].active = false;
+  right.focused = true;
+  right.shown = "child";
+  await ui.settle();
+  assert.equal(ui.bg("helper-child"), "#222433");
+  assert.notEqual(ui.bg("helper-helper"), "#222433");
+  ui.click("children-chat");
+  await ui.settle();
+  assert.deepEqual(ui.textAt("children-chat"), ["\u25b8", "2 subagents", "History review"]);
+  assert.ok(ui.tips.includes("Unread"));
+  ui.click("chat-chat");
+  assert.deepEqual(calls.slice(1), [["terminal.show", { pane: "right" }], ["tab.select", { id: "chat" }]]);
+  right.shown = null;
+  await ui.settle();
+  assert.deepEqual(ui.textAt("children-chat"), ["\u25b8", "2 subagents", "2 working"]);
+  assert.ok(!ui.tips.includes("Unread"));
+});
+
+test("stale rows never swap a new pane, restore an unrelated terminal or mark a replacement seen", async () => {
+  const calls = [], store = new Map(), space = { id: "s", machine: null, active: true, tabs: [{ id: "chat", active: true }] };
+  const root = { address: "root", state: "live" };
+  const child = { address: "child", name: "Check", parent: "root", state: "live", status: "done", turn: 3, created_ms: 1 };
+  let pane = "p", layout = "ready", shown = "child";
+  const ui = mount(null, [space], calls, store, {
+    machines: () => [{ name: null, layout }],
+    panes: () => [{ tab: "chat", pane, terminal: "root", focused: true, shown }],
+    terminals: () => [{ ...root }, { ...child }],
+  });
+  ui.click("children-chat");
+  await ui.settle();
+  pane = "different";
+  ui.click("helper-child");
+  pane = "p";
+  child.state = "exited";
+  ui.click("helper-child");
+  child.state = "live";
+  root.state = "exited";
+  ui.click("helper-child");
+  root.state = "live";
+  layout = "unavailable";
+  ui.click("helper-child");
+  layout = "ready";
+  child.created_ms++;
+  ui.click("helper-child");
+  shown = "unrelated";
+  ui.click("chat-chat");
+  assert.deepEqual(calls, [["tab.select", { id: "chat" }]]);
+  await ui.settle();
+  assert.deepEqual(ui.textAt("helper-child"), ["Check", "Done"]);
+  ui.click("helper-child");
+  assert.deepEqual(calls.at(-1), ["terminal.show", { pane: "p", terminal: "child" }]);
+});
+
+test("returning to an inactive parent restores only its own displayed child", async () => {
+  const calls = [], parent = { id: "parent", active: false }, other = { id: "other", active: true };
+  const space = { id: "s", machine: null, active: true, tabs: [parent, other] };
+  let shown = "child";
+  const ui = mount(null, [space], calls, new Map(), {
+    panes: () => [{ tab: "parent", pane: "p", terminal: "root", shown },
+      { tab: "other", pane: "q", terminal: "other", focused: true, shown: "unrelated" }],
+    terminals: () => [{ address: "root", state: "live" }, { address: "child", state: "live", parent: "root" }],
+  });
+  for (shown of ["child", "unrelated"]) {
+    await ui.settle();
+    ui.click("chat-parent");
+    const expected = shown === "child" ? [["terminal.show", { pane: "p" }]] : [];
+    assert.deepEqual(calls.splice(0), [...expected, ["tab.select", { id: "parent" }]]);
+    parent.active = true;
+    other.active = false;
+    await ui.settle();
+    assert.deepEqual(calls.splice(0), []);
+    parent.active = false;
+    other.active = true;
+    await ui.settle();
+  }
+});
+
+test("Copilot shows only the selected worker's conversation from the session that owns the launcher", async () => {
+  const home = mkdtempSync(join(tmpdir(), "herdr-tasks-"));
+  const session = "11111111-1111-4111-8111-111111111111", cwd = "C:\\Garden";
+  const source = { address: "t1", pid: 7, foreground: 7, created: 100, home, cwd };
+  const processes = [{ name: "pwsh.exe", pid: 7, started: 100 },
+    { name: "node.exe", pid: 8, parent: 7, started: 110 },
+    { name: "copilot.exe", pid: 9, parent: 8, started: 120 }];
+  function hold(id) {
+    const dir = join(home, "session-state", id);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "inuse.9.lock"), "9");
+    writeFileSync(join(dir, "inuse.9.hold"), "");
+    return dir;
+  }
+  try {
+    const dir = hold(session);
+    const events = [
+      { type: "session.start", data: { sessionId: session, context: { cwd } } },
+      { type: "tool.execution_start", data: { toolName: "task", toolCallId: "a", arguments: { description: "Check dates" } } },
+      { type: "subagent.started", agentId: "first", data: { toolCallId: "a" } },
+      { type: "user.message", agentId: "first", data: { source: `agent-${session}`, content: "Check February", transformedContent: "context" } },
+      { type: "subagent.started", agentId: "second", data: { toolCallId: "b", agentDisplayName: "Check names" } },
+      { type: "assistant.message", agentId: "second", data: { content: "Other reply" } },
+      { type: "assistant.message", agentId: "first", data: { phase: "analysis", content: "internal" } },
+      { type: "assistant.message", agentId: "first", data: { content: "28 days", reasoningText: "internal" } },
+      { type: "subagent.completed", agentId: "first", data: {} },
+    ];
+    writeFileSync(join(dir, "events.jsonl"), events.map(e => JSON.stringify(e)).join("\n") + '\n{"type":');
+    const [list] = await inspectTasks([source], processes);
+    assert.deepEqual(list.tasks, [
+      { id: "first", name: "Check dates", status: "done" }, { id: "second", name: "Check names", status: "working" },
+    ]);
+    const selected = { ...source, session, selected: "first" };
+    const [chat] = await inspectTasks([selected], processes);
+    assert.deepEqual(chat.tasks.messages, [{ role: "Parent chat", text: "Check February" }, { role: "Subagent", text: "28 days" }]);
+    assert.deepEqual(await inspectTasks([{ ...selected, session: "old" }, { ...source, cwd: "C:\\Other" }], processes), []);
+    const child = "22222222-2222-4222-8222-222222222222";
+    const other = hold(child);
+    assert.deepEqual(await inspectTasks([selected], processes), []);
+    writeFileSync(join(dir, "double-supervised"), child);
+    writeFileSync(join(other, "workspace.yaml"), `id: ${child}\ncreated_by_session_id: ${session}\n`);
+    assert.equal((await inspectTasks([selected], processes))[0].tasks.name, "Check dates");
+  } finally {
+    rmSync(home, { recursive: true });
+  }
+});
+
+test("a local Pstack task opens read-only below its own card and disappears when the launcher changes", async () => {
+  const calls = [], space = { id: "s", active: true, machine: null, tabs: [{ id: "chat" }, { id: "other", active: true }] };
+  const program = { key: "copilot" };
+  const terminal = { address: "t1", state: "live", program, cwd: "C:\\Orchard", created_ms: 100,
+    pid: 7, foreground: { pid: 7 }, argv: ["pwsh.exe", "-NoExit", "-Command", powershellLine(pstackPreset())] };
+  const ui = mount(null, [space], calls, new Map(), {
+    terminals: () => [terminal], panes: () => [{ tab: "chat", pane: "p", terminal: "t1", program }],
+    window: () => ({ visible: true }), appHome: () => "C:\\Test",
+    exec: async (_, args) => {
+      const [source] = JSON.parse(args[1]);
+      if (source.home !== "C:\\Profile" || !source.wrapper) return { code: 1 };
+      const task = { id: "worker", name: "Check dates", status: "done" };
+      const tasks = source.selected === "worker" && source.session === "session"
+        ? { ...task, messages: [{ role: "Subagent", text: "28 days" }] } : [task];
+      return { code: 0, stdout: JSON.stringify([{ address: "t1", session: "session", tasks }]) };
+    },
+    closeOverlay: id => calls.push(id),
+  });
+  await ui.settle();
+  assert.deepEqual(ui.textAt("children-chat"), ["\u25b8", "1 subagent"]);
+  assert.ok(!ui.has("children-other"));
+  ui.click("children-chat");
+  await ui.settle();
+  assert.deepEqual(ui.textAt("task-worker"), ["Check dates", "Done"]);
+  ui.click("task-worker");
+  const panel = ui.openOverlay();
+  await panel.settle();
+  assert.deepEqual(panel.textAt("task-messages"), ["Subagent", "28 days"]);
+  assert.equal(panel.inputCount, 0);
+  terminal.pid++;
+  await panel.settle();
+  assert.deepEqual(panel.textAt("task-messages"), ["This subagent is no longer available."]);
+  panel.click("task-back");
+  assert.equal(calls.at(-1), "overlay-1");
 });
 
 test("hidden subagents count only unseen turns, including when their parent has no report", async () => {
   const child = { address: "child", parent: "root", state: "live", status: "done", turn: 7, labels: { "herdr.seen": "7" } };
   const space = { id: "s", machine: null, active: true, tabs: [{ id: "t", status: "idle" }] };
   const host = {
-    panes: () => [{ tab: "t", terminal: "root" }],
+    panes: () => [{ tab: "t", pane: "p", terminal: "root" }],
     terminals: () => [{ address: "root", state: "live" }, child],
   };
   const store = new Map();
@@ -3084,7 +3280,7 @@ test("disclosed children focus their existing panes without opening the parent o
   const calls = [], space = { id: "s", machine: null, active: true,
     tabs: [{ id: "parent" }, { id: "current", active: true }] };
   const ui = mount(null, [space], calls, new Map(), {
-    panes: () => [{ tab: "parent", terminal: "root" }, { tab: "current", terminal: "child" }],
+    panes: () => [{ tab: "parent", pane: "p", terminal: "root" }, { tab: "current", pane: "q", terminal: "child" }],
     terminals: () => [{ address: "root", state: "live" },
       { address: "child", parent: "root", state: "live", name: "Fictional child" }],
   });
@@ -4076,7 +4272,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   if (!overrides.moduleExports && (mod === "erik-conversations" || mod === "erik-workspaces")) {
     const modules = mod === "erik-workspaces" ? ["workspace-actions.js"] :
       ["ui.js", "shared-state.js", "chat-drag.js", "workspace-terminal.js", "profile-helpers.js", "workspace-actions.js", "chat-settings.js", "chat-launcher.js", "chat-titles.js",
-      "unread.js", "tree-controls.js", "tree-panel.js", "chat-mcp.js", "chat-menu.js",
+      "copilot-chats.js", "unread.js", "tree-controls.js", "tree-panel.js", "chat-mcp.js", "chat-menu.js",
       ...(overrides.nativeProfiles ? ["native-chat-launch.js"] : [])];
     for (const file of modules) {
       const module = read(`mods/${mod}/${file}`);
@@ -4148,6 +4344,7 @@ function mount(props, spaces, calls, store = new Map(), overrides = {}, mod = "e
   }
   const own = { text, tips, labels, clickTargets, get visibleText() { return materialized(snapshot).text; }, get renderCount() { return renderCount; },
   textAt: id => materialized(nodesById.get(id)).text,
+  height: id => materialized(nodesById.get(id)).height,
   get inputCount() { return inputs.length; }, get view() { return view; }, get stopped() { return stopped; }, has: id => events.has(id),
   bg: id => backgrounds.get(id),
   configureLaunchProfiles: adapter => host.configureChatLauncher(adapter),

@@ -3,6 +3,7 @@ use super::{AppWindow, Content as Block, c, settings};
 use gpui::{AnyElement, Context, Window, canvas, div, prelude::*};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde_json::{Value, json};
+use std::cell::OnceCell;
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::Read;
@@ -91,7 +92,7 @@ fn open_verified(path: &Path) -> Result<File, String> {
 }
 
 fn snapshot(root: &Path, path: &Path, format: Format) -> Result<(PathBuf, Content), String> {
-    let outside = "Choose a file inside the focused terminal's local folder";
+    let outside = "Choose a file inside the requesting terminal's local folder";
     if !matches!(root.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
         || !root.is_absolute()
     {
@@ -146,17 +147,18 @@ fn snapshot(root: &Path, path: &Path, format: Format) -> Result<(PathBuf, Conten
 }
 
 #[derive(PartialEq)]
-struct Target {
+struct Source {
     tab: String,
     terminal: String,
     root: PathBuf,
 }
 
 pub(super) struct Preview {
-    target: Target,
+    source: Source,
+    shown_beside: OnceCell<String>,
     path: PathBuf,
     format: Format,
-    view: View,
+    pub(super) view: View,
 }
 
 impl Preview {
@@ -164,7 +166,7 @@ impl Preview {
         let ready = self.view.status();
         let bounds = self.view.bounds();
         let mut status = json!({
-            "tab": self.target.tab, "terminal": self.target.terminal,
+            "tab": self.source.tab, "terminal": self.source.terminal,
             "path": self.path, "format": self.format.label(),
             "ready": ready == Ok(true),
             "bounds": bounds, "visible": bounds.is_some() && ready == Ok(true),
@@ -183,24 +185,31 @@ impl AppWindow {
             && self.shown_chrome().find("documents").is_some_and(is_panel)
     }
 
-    fn preview_target(&self, terminal: &str) -> Result<Target, String> {
+    fn preview_source(&self, terminal: &str) -> Result<Source, String> {
         if !self.has_documents_panel() {
             return Err("This layout has no Documents panel beside the chat".into());
         }
-        let space = self.model.active_space().ok_or("No active workspace")?;
-        if space.machine.is_some() || crate::wsl::active().is_some() {
+        if self.model.focused_pane().is_none() {
+            return Err("No selected chat".into());
+        }
+        let missing = "The requested terminal is not a live local chat";
+        if !self.live.get(terminal).is_some_and(|record| record["state"] == "live") {
+            return Err(missing.into());
+        }
+        let pane = self.model.pane_of(terminal).ok_or(missing)?;
+        let space = self.model.space_of(&pane).ok_or(missing)?;
+        if space.machine.is_some() || terminal.contains('/') || crate::wsl::active().is_some() {
             return Err("Document previews require a local Windows terminal".into());
         }
-        let tab = space.active_tab().ok_or("No selected chat")?;
-        let pane = tab.focused_pane().ok_or("No focused pane")?;
-        if tab.root.find(&pane).and_then(|n| n.terminal()) != Some(terminal) || self.swapped.contains_key(&pane) {
-            return Err("The requested terminal is not the focused chat".into());
+        if self.swapped.contains_key(&pane) {
+            return Err(missing.into());
         }
+        let tab = self.model.tab_of(&pane).ok_or(missing)?;
         let root = self
             .cwds
             .get(terminal)
             .ok_or("The terminal's folder is not available yet")?;
-        Ok(Target {
+        Ok(Source {
             tab: tab.id.clone(),
             terminal: terminal.into(),
             root: root.into(),
@@ -226,29 +235,25 @@ impl AppWindow {
             Ok(format) => format,
             Err(error) => return json!({"error":error}),
         };
-        let target = match self.preview_target(args["terminal"].as_str().unwrap_or_default()) {
-            Ok(target) => target,
+        let source = match self.preview_source(args["terminal"].as_str().unwrap_or_default()) {
+            Ok(source) => source,
             Err(error) => return json!({"error":error}),
         };
         self.preview_request += 1;
         let request = self.preview_request;
-        self.track_launch_view();
-        let revision = self.navigation_revision;
         let reply = reply.take();
         let job = cx.background_executor().spawn(async move {
-            let result = snapshot(&target.root, &path, format);
-            (target, result)
+            let result = snapshot(&source.root, &path, format);
+            (source, result)
         });
         cx.spawn_in(window, async move |this, cx| {
-            let (target, result) = job.await;
+            let (source, result) = job.await;
             let response = this
                 .update_in(cx, |this, window, cx| {
-                    this.track_launch_view();
                     if request != this.preview_request
-                        || revision != this.navigation_revision
-                        || this.preview_target(&target.terminal).as_ref() != Ok(&target)
+                        || this.preview_source(&source.terminal).as_ref() != Ok(&source)
                     {
-                        return json!({"error":"Document request superseded or chat changed"});
+                        return json!({"error":"Document request superseded or source changed"});
                     }
                     let result = result.and_then(|(path, content)| {
                         let parent = hwnd(window).ok_or("Document previews require a Windows window")?;
@@ -272,7 +277,8 @@ impl AppWindow {
                         })
                         .detach();
                         let preview = Rc::new(Preview {
-                            target,
+                            source,
+                            shown_beside: OnceCell::new(),
                             path,
                             format,
                             view,
@@ -305,8 +311,11 @@ impl AppWindow {
 
     pub(super) fn sync_preview(&mut self, window: &Window) {
         let Some(preview) = &self.preview else { return };
-        if self.preview_target(&preview.target.terminal).as_ref() != Ok(&preview.target) {
-            self.close_preview();
+        if self.preview_source(&preview.source.terminal).as_ref() != Ok(&preview.source)
+            || preview.shown_beside.get().is_some_and(|pane| self.model.focused_pane().as_ref() != Some(pane))
+        {
+            // Discarding the old view must not cancel a newer file read.
+            self.preview = None;
         } else if !self.overlays.is_empty() || !self.shown_chrome().visible_blocks().iter().any(|n| is_panel(n)) {
             // A native child would otherwise cover GPUI dialogs and popups.
             if preview.view.bounds().is_some() {
@@ -331,7 +340,7 @@ impl AppWindow {
         };
         let path = preview.path.to_string_lossy().into_owned();
         let reload =
-            json!({"path":path,"terminal":preview.target.terminal,"interactive":preview.format == Format::Html});
+            json!({"path":path,"terminal":preview.source.terminal,"interactive":preview.format == Format::Html});
         let header = div()
             .flex()
             .items_center()
@@ -382,6 +391,7 @@ impl AppWindow {
         match preview.view.status() {
             Ok(true) if self.overlays.is_empty() => {
                 let weak = Rc::downgrade(preview);
+                let beside = self.model.focused_pane();
                 panel = panel.child(
                     div().flex_1().min_h_0().child(
                         canvas(
@@ -392,9 +402,14 @@ impl AppWindow {
                                 let scale = window.scale_factor();
                                 let rect = [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()]
                                     .map(|p| (f32::from(p) * scale).round() as i32);
-                                preview
-                                    .view
-                                    .place((rect[0] < rect[2] && rect[1] < rect[3]).then_some(rect));
+                                if rect[0] < rect[2] && rect[1] < rect[3] {
+                                    if let Some(pane) = beside {
+                                        let _ = preview.shown_beside.set(pane);
+                                    }
+                                    preview.view.place(Some(rect));
+                                } else {
+                                    preview.view.place(None);
+                                }
                             },
                         )
                         .size_full(),

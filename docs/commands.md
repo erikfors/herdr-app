@@ -414,7 +414,7 @@ Show an agent by position (1 = first), in the same navigation order as `agent.ne
 
 ## `document.open`
 
-Show a local PDF, SVG or PNG in Documents beside the focused terminal. For a trusted standalone HTML file, pass interactive true to run its JavaScript. Paths are relative to or inside the terminal's folder. Check status for the result.
+Show a PDF, SVG or PNG beside the active chat without moving focus. Use a path inside the requesting local terminal's folder, even when that chat is in the background. For trusted standalone HTML, pass interactive true. Check status for the result.
 
 | Argument | Required |
 |---|---|

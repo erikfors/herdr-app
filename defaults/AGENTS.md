@@ -205,8 +205,8 @@ chat's tab takes its title in place of the "Chat pending" placeholder.
 These tabs only store chat IDs, names and folds on this screen; they never merge histories.
 Create workspace takes a name and optional local folder; blank creates an
 unassigned root with a home-directory shell. Right-click a workspace without
-selecting it to rename, edit its path, hide or remove it. Hide is desktop-only
-and keeps sessions running; Hidden workspaces restores them across restarts
+selecting it to rename, edit its path, hide or remove it. Hide keeps sessions
+running; Hidden workspaces restores them across restarts
 and retains attention hints. Remove confirms before stopping its terminals
 and removing it across connected clients; it never deletes project files.
 Workspace path (top bar) and Workspace and chat paths (Edit chat) validate
@@ -216,6 +216,36 @@ Blank overrides inherit; a blank workspace root uses that machine's home.
 The live folder is separate: saving never changes a running session's working
 directory, loaded instructions or tools. Existing spaces keep native folder
 following until a default is explicitly saved.
+Herdr Mobile is a native Android app. In PC mode, `mobile\pc.mjs setup` snapshots
+local workspace Terminal folders from `HC_SESSION`. Review `~\.herdr-mobile\pc\config.json`
+before `node pc.mjs serve`. The PC runs Copilot and syncs encrypted turns to the
+configured Azure machine via `hc exec`. Keep `history.key` and `pc.key` private.
+With permission to run Copilot in new local project folders, start the PC service
+with `node pc.mjs serve --sync-workspaces` instead. Android **Chats** then follows
+desktop additions, renames, hides and restores without a new APK or pairing.
+New folders do not inherit desktop chat access.
+Standalone hosts use `config.json` under `HERDR_MOBILE_HOME` (default `~\.herdr-mobile`).
+Keep that folder private and outside Git. Never reuse an ID for another project.
+See "Text a workspace from your phone" in the checkout's README for pairing
+and decision alerts. Mobile chats do not open desktop tabs.
+PC desktop links are opt-in per workspace. `node pc.mjs spaces` lists local
+space IDs. After approval, set `desktop.space` on that workspace in the PC
+profile. Ask about the work directly: "What's blocking login?", "Finish it",
+then "How's checkout going?". If two topics match, clarify with a detail
+like "the API one". "List desktop chats" shows explicit choices.
+"Can you talk to it?" checks availability without sending. After
+selection or a confirmed reply, ordinary messages stay with that chat.
+"Switch to chat 2" and "2 post in it the test passed" use the last numbered
+list on that phone. "Back to lead" clears the selection.
+With **Chats** > **Decision alerts** enabled and Tailscale connected, Android
+notifies you of questions and blocked chats in linked workspaces. After a
+list, "2 tell me when it is done" watches the current turn without posting.
+"What about now?" checks progress. Status alone does not verify a recipient.
+Only a matching Double marker and child creator record distinguish a
+supervised parent from its verifier.
+Never guess between sessions sharing a terminal or substitute
+a saved tab or a new agent. A phone decision code
+authorizes one message only. Resolve native permission prompts on the PC.
 Use + New chat for title, model and reasoning setup. Advanced settings selects
 the agent/project, Autopilot and supported next-launch MCP intent. New chat
 captures its source workspace/folder and preserves newer focus during agent checks.
@@ -339,13 +369,16 @@ alone with one short line; other offline machines never block it.
 The sidebar also takes mod commands, which act on the selected chat and can be
 bound to keys: `erik-conversations.new-chat`, `.advanced`, `.chat-menu`,
 `.close-chat`, `.stop-chat`, `.force-stop-chat` and `.mcp`.
-Click the disclosure arrow to the left of the live child count, or the count
-itself, to expand or fold children without selecting the parent. Chats with
-no children have no disclosure control.
-Select an indented child terminal beneath a chat to peek at it
-or focus its existing pane. Only core-reported parent links are shown.
+Click the subagent count below a chat to show or hide its status rows
+without selecting the chat. Select a child terminal to open its pane or
+show it in the parent's pane. Click the parent chat to return.
+The `shown` field on each terminal in `panes()` identifies a replacement
+even in an inactive tab.
+Local Copilot tasks open read-only. **Back** closes the transcript.
+These tasks have no terminal of their own and do not count as separate
+targets for Stop, Force stop or Close.
 Hidden children use `herdr.seen` when available, otherwise the last turn
-opened here, falling back to the reported state before the first peek.
+opened here, falling back to the reported state before the first visit.
 Workspace and tab totals count chats by their most urgent report:
 yellow pulse (blocked), red (error), blue (unseen completion, not necessarily
 success; a chat marked unread gets the same blue wash), light green grid and a faint green
@@ -1034,13 +1067,15 @@ The main ones:
 - Documents: `document.open {path, terminal, interactive?}`. Offer to show
   generated files in the Documents side pane in Conversations or Workspaces.
   When asked to show a supported file, prefer the pane unless the person
-  requests a browser or another app. Use the focused local Windows terminal's address.
+  requests a browser or another app. Use the requesting
+  local Windows terminal's address, even in a background chat. The preview
+  opens beside the active chat without moving focus. Do not switch chats.
   In PowerShell, run `herdr-app do document.open --terminal $env:HC_TERMINAL_ID --path report.pdf`.
   Add `--interactive true` only when asked to run trusted, self-contained HTML.
-  PDF, SVG and PNG need no flag. The file must be inside the terminal's
+  PDF, SVG and PNG need no flag. The file must be inside the requesting terminal's
   current folder and at most 16 MiB. No remote files, URLs or sibling assets.
-  Check `herdr-app status` for the matching `document.path`, `ready` and
-  `visible` before reporting success. A request alone does not prove display.
+  Check `herdr-app status` for the source `document.terminal` and `document.path`
+  with `ready` and `visible` both true before reporting success.
 - Layout: `layout.switch {name?}`, `layout.toggle {id}`, `layout.show {id}`, `layout.hide {id}`,
   `layout.resize {id, px | weight}`, `layout.select {stack, child}`, `layout.set {layout}`
   (personal tree edits; on shipped layouts only click/look fields change),

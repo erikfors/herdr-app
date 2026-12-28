@@ -8,6 +8,7 @@ import { ChatMcpPanel, openChatMcp } from "./chat-mcp.js";
 import { isUnread, openUnreadChat, reconcileUnread } from "./unread.js";
 import { ChatLauncher, reconcileChatLaunches, settleChatPlaceholders, hasLaunchProfileAdapter, captureChatLaunchContext, chatLaunchFolderArgs, chatLaunchFocus, openNewChat, newChatEntry, currentNewChat } from "./chat-launcher.js";
 import { reconcileChatTitles, chatDisplayTitle } from "./chat-titles.js";
+import { CopilotChats, CopilotTranscript, openCopilotChat } from "./copilot-chats.js";
 import { ChatSettingsEditor } from "./chat-settings.js";
 import { initializeNativeChatLauncher } from "./native-chat-launch.js";
 import { uiWindow, uiButton, uiSection, uiFooter, uiError } from "./ui.js";
@@ -54,24 +55,26 @@ function reports() {
   const all = panes();
   const listed = new Set(all.map(p => p.terminal));
   const seen = new Set();
-  function descend(tab, parent, depth) {
+  function descend(owner, parent, depth) {
+    const { tab } = owner;
     for (const child of children.get(parent) ?? []) {
       if (seen.has(child.address)) continue;
       seen.add(child.address);
       const hasPane = listed.has(child.address);
       const status = childStatus(tab, child, reported.get(child.address));
       if (!helpers.has(tab)) helpers.set(tab, []);
-      helpers.get(tab).push({ child, depth, status, hasPane });
+      helpers.get(tab).push({ child, depth, status, hasPane, owner });
       if (!hasPane) {
         add(tab, child.address);
-        descend(tab, child.address, depth + 1);
+        descend(owner, child.address, depth + 1);
       }
     }
   }
   for (const pane of all) {
     if (pane.terminal) {
       add(pane.tab, pane.terminal);
-      descend(pane.tab, pane.terminal, 1);
+      const root = live.get(pane.terminal);
+      if (root) descend({ ...pane, created: root.created_ms }, pane.terminal, 1);
     }
   }
   return {
@@ -91,7 +94,7 @@ function reports() {
   };
 }
 
-const labels = { blocked: "Awaiting input", error: "Error", working: "Working", done: "Done",
+const labels = { blocked: "Awaiting input", error: "Error", working: "Working", done: "Done", stopped: "Stopped",
   offline: "Offline", loading: "Connecting", unread: "Unread" };
 
 // A chat with no agent report (a plain terminal, or an agent that has not spoken yet) shows nothing.
@@ -315,8 +318,60 @@ function moveBeside(space, id, other, after) {
   if (at >= 0) run("tab.move", { id, index: at + (after ? 2 : 1) });
 }
 
+const helperName = child => child.name || child.template || child.program?.name || child.address;
+
+function liveHelper(space, { owner, child }) {
+  if (!machineReady(space) || !spaces().some(s => s.active && s.id === space.id &&
+      (s.machine ?? null) === (space.machine ?? null) && s.tabs.some(t => t.id === owner.tab))) return;
+  return reports().helpers.get(owner.tab)?.find(h => h.owner.pane === owner.pane &&
+    h.owner.terminal === owner.terminal && h.owner.created === owner.created &&
+    h.child.address === child.address && h.child.created_ms === child.created_ms);
+}
+
+function openHelper(space, helper) {
+  const current = liveHelper(space, helper);
+  if (!current) return;
+  const { child, owner, hasPane } = current;
+  if (hasPane) return run("pane.focus", { terminal: child.address });
+  if (!owner.pane || helper.hasPane) return;
+  run("terminal.show", { pane: owner.pane, terminal: child.address });
+  if (Number.isSafeInteger(child.turn) && !/^\d+$/.test(child.labels?.["herdr.seen"]))
+    setShared(seenKey(owner.tab, child), child.turn);
+}
+
+function helperRow(space, helper, connection, selected) {
+  const { child, task, depth = 1 } = helper;
+  const name = task ? task.name : helperName(child);
+  const id = task ? `task-${task.id}` : `helper-${child.address}`;
+  const status = task ? task.status : helper.status;
+  const t = colors(), state = displayState(status, connection);
+  const label = state === "blocked" ? "Blocked" : labels[state] ?? "Idle";
+  const tone = { working: t.working, done: t.done, error: t.ansi1, blocked: t.blocked }[state] ?? t.muted;
+  const icon = h_flex().size(14).flex_none().items_center().justify_center().text_color(tone);
+  if (state === "working") {
+    const grid = v_flex().gap(2);
+    for (let i = 0; i < 2; i++) grid.child(h_flex().gap(2)
+      .child(div().size(4).rounded(1).bg(tone).opacity(i ? 0.55 : 1))
+      .child(div().size(4).rounded(1).bg(tone).opacity(i ? 1 : 0.55)));
+    icon.child(grid);
+  } else if (state === "done") icon.child(svg("mods/erik-conversations/check.svg").size(13).text_color(tone));
+  else icon.child(div().size(6).rounded_full().bg(tone));
+  return h_flex().id(id).relative().h(30).flex_none().min_w(0)
+    .ml(26 + 12 * Math.min(depth - 1, 4)).px(9).gap(8).items_center().rounded(6)
+    .when(selected, el => el.bg(t.selected).border_2().border_color(t.accent))
+    .cursor_pointer().hover(s => s.bg(t.hover)).tooltip(task ? `Copilot: ${name}` : `Subagent: ${name} (${child.address})`)
+    .on_click(() => task ? openCopilotChat(helper.target) : openHelper(space, helper))
+    .child(div().absolute().left(-6).top(-4).w(11).h(19).border_l(1).border_b(1).rounded_bl(6).border_color(t.input))
+    .child(icon).child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().child(name))
+    .child(div().flex_none().text_size(11).text_color(tone).child(label));
+}
+
 function chat(space, tab, title, report, connection, expanded, dnd = null, role = null) {
-  const t = colors(), helpers = report.helpers.get(tab.id) ?? [];
+  const t = colors(), core = report.helpers.get(tab.id) ?? [];
+  const helpers = core.concat(report.tasks.get(tab.id) ?? []);
+  const open = expanded.has(tab.id);
+  const selected = core.find(h => h.owner.focused && h.owner.shown === h.child.address);
+  const active = tab.active && !selected;
   const state = displayState(report.state(tab), connection);
   const unread = isUnread(space, tab);
   // A chat marked unread reads like a finished one, so it gets the done blue.
@@ -324,10 +379,19 @@ function chat(space, tab, title, report, connection, expanded, dnd = null, role 
   const wash = tone ? mix(t.background, tone, state === "working" ? 0.12 : 0.4) : t.selected;
   const edit = () => dialog(space, { tab: tab.id });
   const row = h_flex().id(`chat-${tab.id}`).items_center().flex_none().min_w(0).h(64).gap(10).px(12)
-    .rounded(9).bg(wash).border_color(tab.active ? t.accent : t.border)
-    .when(tab.active, el => el.border_2()).when(!tab.active, el => el.border_1())
+    .rounded(9).bg(wash).border_color(active || selected && !open ? t.accent : t.border)
+    .when(active, el => el.border_2()).when(!active, el => el.border_1())
     .cursor_pointer().hover(s => s.border_color(t.accent)).tooltip(title)
-    .on_click(e => e.modifiers?.shift ? edit() : openUnreadChat(space, tab))
+    .on_click(e => {
+      if (e.modifiers?.shift) return edit();
+      for (const helper of core) {
+        if (helper.owner.shown !== helper.child.address) continue;
+        const current = liveHelper(space, helper);
+        if (current && current.owner.shown === current.child.address)
+          run("terminal.show", { pane: current.owner.pane });
+      }
+      return openUnreadChat(space, tab);
+    })
     .on_mouse_down("right", (e, cx) => {
       cx.stop_propagation();
       openChatMenu(workspaceMod.mod, space, tab, e.position);
@@ -337,28 +401,24 @@ function chat(space, tab, title, report, connection, expanded, dnd = null, role 
     .when(unread, el => el.child(signal("unread")))
     .child(v_flex().flex_1().min_w(0).gap(4)
       .when(typeof role === "string", el => el.child(div().truncate().text_size(11).text_color(t.muted).child(role)))
-      .child(div().truncate().text_size(14).font_semibold().child(title))
-      .when(helpers.length > 0, el => el.child(h_flex().id(`children-${tab.id}`).gap(5).text_size(12)
-        .cursor_pointer().tooltip(expanded.has(tab.id) ? "Hide child agents" : "Show child agents")
-        .on_click((_, cx) => {
-          cx.stop_propagation();
-          if (!expanded.delete(tab.id)) expanded.add(tab.id);
-          cx.notify();
-        })
-        .child(expanded.has(tab.id) ? "\u25be" : "\u25b8").child(String(helpers.length)))));
-  if (!helpers.length || !expanded.has(tab.id)) return row;
-  return v_flex().flex_none().gap(3).child(row)
-    .children(helpers.map(({ child, depth, status, hasPane }) => {
-      const name = child.name || child.template || child.program?.name || child.address;
-      return button(`helper-${child.address}`, div().flex_1().min_w(0).truncate().child(name),
-        () => {
-          run(hasPane ? "pane.focus" : "terminal.peek", { terminal: child.address });
-          if (!hasPane && Number.isSafeInteger(child.turn) && !/^\d+$/.test(child.labels?.["herdr.seen"]))
-            setShared(seenKey(tab.id, child), child.turn);
-        })
-        .ml(12 * Math.min(depth, 5)).mr(6).h(36).border_l(2).border_color(colors().input)
-        .tooltip(`Subagent: ${name} (${child.address})`).child(signal(displayState(status, connection)));
-    }));
+      .child(div().truncate().text_size(14).font_semibold().child(title)));
+  if (!helpers.length) return row;
+  const count = `${helpers.length} subagent${helpers.length === 1 ? "" : "s"}`;
+  const working = helpers.filter(h => (h.task ?? h).status === "working" && connection === "ready").length;
+  const hint = selected ? helperName(selected.child) : working ? `${working} working` : "";
+  const toggle = h_flex().id(`children-${tab.id}`).h(28).ml(8).mt(3).px(8).gap(6).items_center()
+    .flex_none().min_w(0).rounded(6).text_size(12).text_color(t.accent).cursor_pointer().hover(s => s.bg(t.hover))
+    .tooltip(`${open ? "Hide" : "Show"} ${count} for ${title}`)
+    .on_click((_, cx) => {
+      cx.stop_propagation();
+      if (!expanded.delete(tab.id)) expanded.add(tab.id);
+      cx.notify();
+    })
+    .child(open ? "\u25be" : "\u25b8").child(div().flex_none().font_semibold().child(count))
+    .when(!open && !!hint, el => el.child(div().flex_1().min_w(0).truncate().text_right()
+      .text_size(11).text_color(selected ? t.foreground : t.muted).child(hint)));
+  return v_flex().flex_none().min_w(0).child(row).child(toggle)
+    .when(open, el => el.children(helpers.map(h => helperRow(space, h, connection, h === selected))));
 }
 
 export default class Conversations extends View {
@@ -367,6 +427,10 @@ export default class Conversations extends View {
     this.expanded = new Set();
     this.dnd = new DragDrop();
     const p = props();
+    if (p?.copilotTask) {
+      this.transcript = new CopilotTranscript(p, cx);
+      return;
+    }
     if (p?.newChat) {
       const entry = newChatEntry(p.newChat, p.overlay);
       // A window left from an earlier run has no captured context: close it.
@@ -400,7 +464,10 @@ export default class Conversations extends View {
       this.input.focus();
     }
     // Only the chat list copy listens, so each command runs once.
-    if (!p?.space && !p?.part && !p?.overlay) this.listen(cx);
+    if (!p?.space && !p?.part && !p?.overlay) {
+      this.copilot = new CopilotChats(cx);
+      this.listen(cx);
+    }
   }
 
   listen(cx) {
@@ -593,6 +660,7 @@ export default class Conversations extends View {
   }
 
   render(cx) {
+    if (this.transcript) return this.transcript.render(labels);
     if (this.chatLauncher) {
       reconcileChatLaunches(cx, spaces());
       this.chatLauncher.reconcile();
@@ -678,6 +746,7 @@ export default class Conversations extends View {
     const groups = groupsFor(space);
     const grouped = new Set(groups.flatMap(g => g.members));
     const connection = connections.get(space.machine);
+    report.tasks = this.copilot?.rows(cx) ?? new Map();
     const row = (tab, role = null) => dropMark(chat(space, tab, titleOf(tab), report, connection, this.expanded, this.dnd, role),
       this.dnd.over("chat", tab.id));
     const list = column.id(`chats-${space.id}`).overflow_y_scrollbar()
