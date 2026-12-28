@@ -179,11 +179,14 @@ impl Preview {
 }
 
 impl AppWindow {
+    pub(super) fn has_documents_panel(&self) -> bool {
+        self.layout_problem.is_none()
+            && self.shows_tab()
+            && self.shown_chrome().find("documents").is_some_and(is_panel)
+    }
+
     fn preview_source(&self, terminal: &str) -> Result<Source, String> {
-        if self.layout_problem.is_some()
-            || !self.shows_tab()
-            || !self.shown_chrome().find("documents").is_some_and(is_panel)
-        {
+        if !self.has_documents_panel() {
             return Err("This layout has no Documents panel beside the chat".into());
         }
         if self.model.focused_pane().is_none() {

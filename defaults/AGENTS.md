@@ -89,6 +89,7 @@ first frame or during GPU recovery it reports an error instead of a PNG.
 | `settings.json` | the person: zoom, sounds, fonts, layout options, worktree directory | live |
 | `mods/<name>/` | panels: small JavaScript programs | live (hot reload) |
 | `AGENTS.local.md` | the person's notes on their setup, for agents | never written by Herdr |
+| `chat-instructions/documents.instructions.md` | Copilot's file preview guidance for new local Windows terminals in layouts with Documents | rewritten by Herdr on start |
 | `programs.json` | how programs show (name, icon, tile), on top of the built-in table | live |
 | `icons/` | the shipped program icons | written by Herdr (put your own elsewhere) |
 | `frame/` | the app's own screens (welcome, ...) | rewritten by Herdr on every start: don't edit, it won't stick |
@@ -1069,11 +1070,14 @@ The main ones:
   Terminals display Kitty graphics, including Unicode placeholder images used by
   programs such as yazi; partial images and scrolling follow the placeholder cells.
 - Agents: `agent.next`, `agent.prev`, `agent.select {index}`, `agent.focus {terminal}`.
-- Documents: `document.open {path, terminal, interactive?}`. Use the requesting
+- Documents: `document.open {path, terminal, interactive?}`. Offer to show
+  generated files in the Documents side pane in Conversations or Workspaces.
+  When asked to show a supported file, prefer the pane unless the person
+  requests a browser or another app. Use the requesting
   local Windows terminal's address, even in a background chat. The preview
   opens beside the active chat without moving focus. Do not switch chats.
   In PowerShell, run `herdr-app do document.open --terminal $env:HC_TERMINAL_ID --path report.pdf`.
-  For trusted HTML with inline scripts and styles, add `--interactive true`.
+  Add `--interactive true` only when asked to run trusted, self-contained HTML.
   PDF, SVG and PNG need no flag. The file must be inside the requesting terminal's
   current folder and at most 16 MiB. No remote files, URLs or sibling assets.
   Check `herdr-app status` for the source `document.terminal` and `document.path`

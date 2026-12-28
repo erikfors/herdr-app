@@ -2853,6 +2853,23 @@ impl AppWindow {
             .is_some_and(|id| self.pending_launches.contains(id))
     }
 
+    fn terminal_env(&self, machine: Option<&str>) -> Value {
+        let mut env = json!({"TERM": "xterm-256color", "COLORTERM": "truecolor", "TERM_PROGRAM": "herdr"});
+        if machine.is_some() || crate::wsl::active().is_some() || !self.has_documents_panel() {
+            return env;
+        }
+        env["HERDR_APP_HOME"] = json!(crate::mods::app_dir());
+        let chat = crate::mods::chat_instructions_dir();
+        let Some(dir) = chat.to_str().filter(|dir| !dir.contains(',')) else { return env };
+        let existing = std::env::var("COPILOT_CUSTOM_INSTRUCTIONS_DIRS").unwrap_or_default();
+        let mut dirs: Vec<_> = existing.split(',').filter(|path| !path.is_empty()).collect();
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+        env["COPILOT_CUSTOM_INSTRUCTIONS_DIRS"] = Value::String(dirs.join(","));
+        env
+    }
+
     fn start_launch(&mut self, launch: TerminalLaunch, name: &str, reply: Option<std::sync::mpsc::Sender<Value>>, window: &mut Window, cx: &mut Context<Self>) {
         self.track_launch_view();
         if launch.focus {
@@ -2862,6 +2879,7 @@ impl AppWindow {
         let generation = self.core_generation;
         let core = self.core.clone();
         let display = crate::terminal::initial_display(window);
+        let env = self.terminal_env(launch.machine.as_deref());
         let name = name.to_owned();
         self.pending_launches.insert(launch.pane.clone());
         let job = cx.background_executor().spawn(async move {
@@ -2874,7 +2892,7 @@ impl AppWindow {
                 "herdr.launch": launch.pane,
             });
             let result = run_following_folder(launch.cwd.clone(), launch.follow, on, |cwd| {
-                let run = |argv, cwd| core.run(argv, cwd, labels.clone(), on, launch.size, display.clone());
+                let run = |argv, cwd| core.run(argv, cwd, &env, labels.clone(), on, launch.size, display.clone());
                 match run(argv.to_vec(), cwd.clone()) {
                     // A machine without sh may have PowerShell instead.
                     Err(e) if on.is_some() && argv.first().map(String::as_str) == Some("sh")
@@ -8491,6 +8509,52 @@ export default class extends View {
             assert_eq!(this.model.focused_pane().as_deref(), Some("pb"));
             assert_eq!((this.veil(Some(0.5), "pa"), this.veil(Some(0.5), "pb")), (None, None), "a zoomed tab isn't veiled");
         }));
+    }
+
+    #[gpui::test]
+    fn local_chats_receive_the_window_and_document_instructions(cx: &mut TestAppContext) {
+        in_own_process_with(cx, chat_document_environment, |name, seed| {
+            run_in_scratch_home(name, &[("SEED", seed), ("COPILOT_CUSTOM_INSTRUCTIONS_DIRS", r"C:\personal")]);
+        });
+    }
+
+    fn chat_document_environment(cx: &mut TestAppContext) {
+        use serde_json::json;
+        let (view, cx) = open_window(cx, "files", "", json!({
+            "id":"root", "type":"row", "children":[
+                {"id":"main", "type":"block", "content":{"tab":"active"}},
+                {"id":"documents", "type":"block", "hidden":true, "content":{"mod":"files"}}
+            ]
+        }));
+        let (send, requests) = std::sync::mpsc::channel();
+        let core = crate::hc::with_test_rpc(move |request| {
+            if request["method"] == "terminal.run" {
+                send.send(request["params"]["env"].clone()).unwrap();
+                return Some(Err(json!({"kind":"spawn_failed","message":"end of launch probe"})));
+            }
+            Some(Ok(json!({})))
+        });
+        view.update_in(cx, |this, _, _| this.core = core);
+        let launch = |cx: &mut gpui::VisualTestContext, machine| {
+            view.update_in(cx, |this, window, cx| {
+                let launch = this.prepare_space("one", None, None, Some(vec!["copilot".into()]), None, machine, true, window);
+                this.start_launch(launch, "space.new", None, window, cx);
+            });
+            cx.run_until_parked();
+            requests.try_recv().unwrap()
+        };
+        let local = launch(cx, None);
+        assert_eq!(local["HERDR_APP_HOME"], json!(crate::mods::app_dir()), "local chat cannot reach its Herdr window");
+        let dirs = local["COPILOT_CUSTOM_INSTRUCTIONS_DIRS"].as_str().unwrap();
+        let (personal, chat) = dirs.split_once(',').unwrap();
+        assert_eq!(personal, r"C:\personal");
+        let guide = std::fs::read_to_string(std::path::Path::new(chat).join("documents.instructions.md")).unwrap();
+        assert!(guide.contains("herdr-app do document.open --terminal $env:HC_TERMINAL_ID"));
+        let remote = launch(cx, Some("remote".into()));
+        assert!(remote.get("HERDR_APP_HOME").is_none());
+        assert!(remote.get("COPILOT_CUSTOM_INSTRUCTIONS_DIRS").is_none());
+        view.update_in(cx, |this, _, _| this.chrome_mut().find_mut("documents").unwrap().id = "other".into());
+        assert!(launch(cx, None).get("COPILOT_CUSTOM_INSTRUCTIONS_DIRS").is_none());
     }
 
     #[gpui::test]

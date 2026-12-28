@@ -92,8 +92,11 @@ its terminals.
 
 ## Show something when asked
 
-To show a file in Documents beside the active chat, use Conversations or
-Workspaces and the requesting terminal's address. In PowerShell:
+In Conversations or Workspaces, offer to show generated PDFs, SVGs, PNGs
+and standalone HTML in the Documents side pane beside the active chat.
+When asked to show a supported file, prefer the pane to a browser or local web
+server unless the person requests one. Use the requesting terminal's address
+in PowerShell:
 
 ```powershell
 herdr-app do document.open --terminal $env:HC_TERMINAL_ID --path "report.pdf"
