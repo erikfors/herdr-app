@@ -8634,9 +8634,50 @@ export default class extends View {
     #[ignore = "requires the Windows WebView2 runtime"]
     fn background_images_wait_for_the_requesting_chat() {
         use gpui::AppContext;
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
         use serde_json::json;
         use std::sync::mpsc;
         use std::time::{Duration, Instant};
+        use windows_sys::Win32::{
+            Foundation::HWND,
+            UI::{
+                Input::KeyboardAndMouse::{GetFocus, SetFocus},
+                WindowsAndMessaging::{
+                    GW_CHILD, GW_HWNDNEXT, GetWindow, GetWindowInfo, IsWindowVisible, WINDOWINFO, WS_VISIBLE,
+                },
+            },
+        };
+
+        fn window_info(hwnd: HWND) -> WINDOWINFO {
+            let mut info = WINDOWINFO {
+                cbSize: size_of::<WINDOWINFO>() as u32,
+                ..Default::default()
+            };
+            assert_ne!(unsafe { GetWindowInfo(hwnd, &mut info) }, 0);
+            info
+        }
+
+        fn native_panels(parent: HWND) -> Vec<[i32; 4]> {
+            assert_eq!(unsafe { GetFocus() }, parent, "preview took keyboard focus");
+            let origin = window_info(parent).rcClient;
+            let mut panels = Vec::new();
+            let mut child = unsafe { GetWindow(parent, GW_CHILD) };
+            while !child.is_null() {
+                let info = window_info(child);
+                // IsWindowVisible includes the hidden parent. Check the child's own style.
+                if info.dwStyle & WS_VISIBLE != 0 {
+                    let r = info.rcWindow;
+                    panels.push([
+                        r.left - origin.left,
+                        r.top - origin.top,
+                        r.right - origin.left,
+                        r.bottom - origin.top,
+                    ]);
+                }
+                child = unsafe { GetWindow(child, GW_HWNDNEXT) };
+            }
+            panels
+        }
 
         let name = "background_images_wait_for_the_requesting_chat";
         if std::env::var_os("HERDR_TEST_WINDOW").is_none() {
@@ -8669,7 +8710,7 @@ export default class extends View {
             let app = cx.open_window(options, |window, cx| {
                 cx.new(|cx| super::AppWindow::with_file_events(crate::hc::offline(), requests, None, window, cx))
             }).unwrap();
-            let replies = app.update(cx, |this, window, cx| {
+            let (parent, replies) = app.update(cx, |this, window, cx| {
                 window.resize(size(px(1024.), px(720.)));
                 this._tasks.clear();
                 this.model.add_space("sa", "A", "", super::Tab::new("a", "", "pa", "t1"));
@@ -8681,6 +8722,15 @@ export default class extends View {
                     this.cwds.insert(terminal.into(), home.join(folder).display().to_string());
                 }
                 this.sync(window, cx);
+                let RawWindowHandle::Win32(handle) = HasWindowHandle::window_handle(window).unwrap().as_raw() else {
+                    panic!("expected a Windows host");
+                };
+                let parent = handle.hwnd.get() as HWND;
+                unsafe {
+                    assert_eq!(IsWindowVisible(parent), 0);
+                    SetFocus(parent);
+                    assert_eq!(GetFocus(), parent);
+                }
                 let replies = ["t1", "t2"].map(|terminal| {
                     let (reply, rx) = mpsc::channel();
                     let cmd = json!({"do":"document.open","args":{"path":"chart.svg","terminal":terminal}});
@@ -8688,7 +8738,7 @@ export default class extends View {
                     rx
                 });
                 this.run_as("tab.select", json!({"id":"c"}), false, window, cx);
-                replies
+                (parent, replies)
             }).unwrap();
             cx.spawn(async move |cx| {
                 let replies = cx.background_executor().spawn(async move {
@@ -8701,6 +8751,7 @@ export default class extends View {
                     assert_eq!(status["document"], json!(null), "another chat took over Documents");
                     assert!(this.shown_chrome().find("documents").unwrap().hidden);
                     assert!(this.pane_term("pc").unwrap().focus.is_focused(window));
+                    assert!(native_panels(parent).is_empty());
                 }).unwrap();
                 for (reply, (tab, terminal)) in replies.into_iter().zip([("a", "t1"), ("b", "t2")]) {
                     assert_eq!(reply["terminal"], terminal, "{reply}");
@@ -8721,7 +8772,11 @@ export default class extends View {
                         assert_eq!(doc["terminal"], terminal, "{doc}");
                         assert_eq!(doc["path"], json!(home.join(tab).join("chart.svg")));
                         assert!(doc["error"].is_null() && Instant::now() < deadline, "{doc}");
-                        if doc["visible"] == true { break; }
+                        if doc["visible"] == true {
+                            let bounds: [i32; 4] = serde_json::from_value(doc["bounds"].clone()).unwrap();
+                            assert_eq!(native_panels(parent), [bounds], "native bounds in {tab}");
+                            break;
+                        }
                         cx.background_executor().timer(Duration::from_millis(20)).await;
                     }
                 }
@@ -8732,6 +8787,7 @@ export default class extends View {
                 gpui::AnyWindowHandle::from(app).update(cx, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
                 app.update(cx, |this, window, cx| {
                     assert_eq!(this.control(json!({"status":true}), window, cx)["document"], json!(null));
+                    assert!(native_panels(parent).is_empty(), "preview reopened on return to A");
                 }).unwrap();
                 let deadline = Instant::now() + Duration::from_secs(20);
                 while std::fs::read_dir(std::env::temp_dir()).unwrap()

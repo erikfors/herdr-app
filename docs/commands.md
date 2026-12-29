@@ -414,7 +414,7 @@ Show an agent by position (1 = first), in the same navigation order as `agent.ne
 
 ## `document.open`
 
-Show a PDF, SVG or PNG only beside the requesting chat. Background requests queue until you select that chat. Use a path inside the local terminal's folder. For trusted standalone HTML, pass interactive true. Check status for the result.
+Show a PDF, SVG or PNG only beside the requesting chat. Use a path inside the local terminal's folder. For trusted standalone HTML, pass interactive true. If the reply says `queued: true`, the preview waits until you select that chat. `status.document` describes the selected chat's preview, not queued requests.
 
 | Argument | Required |
 |---|---|
