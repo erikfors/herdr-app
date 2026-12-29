@@ -1085,12 +1085,14 @@ The main ones:
   When asked to show a supported file, prefer the pane unless the person
   requests a browser or another app. Use the requesting
   local Windows terminal's address, even in a background chat. The preview
-  opens beside the active chat without moving focus. Do not switch chats.
+  opens only beside the requesting chat without moving focus. Do not switch chats.
   In PowerShell, run `herdr-app do document.open --terminal $env:HC_TERMINAL_ID --path report.pdf`.
   Add `--interactive true` only when asked to run trusted, self-contained HTML.
   PDF, SVG and PNG need no flag. The file must be inside the requesting terminal's
   current folder and at most 16 MiB. No remote files, URLs or sibling assets.
-  Check `herdr-app status` for the source `document.terminal` and `document.path`
+  If the reply says `queued: true`, report that the preview will appear when
+  the person returns to this chat. Do not wait or retry. Otherwise, check
+  `herdr-app status` for the source `document.terminal` and `document.path`
   with `ready` and `visible` both true before reporting success.
 - Layout: `layout.switch {name?}`, `layout.toggle {id}`, `layout.show {id}`, `layout.hide {id}`,
   `layout.resize {id, px | weight}`, `layout.select {stack, child}`, `layout.set {layout}`

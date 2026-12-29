@@ -96,7 +96,7 @@ its terminals.
 ## Show something when asked
 
 In Conversations or Workspaces, offer to show generated PDFs, SVGs, PNGs
-and standalone HTML in the Documents side pane beside the active chat.
+and standalone HTML in the Documents side pane beside the requesting chat.
 When asked to show a supported file, prefer the pane to a browser or local web
 server unless the person requests one. Use the requesting terminal's address
 in PowerShell:
@@ -113,13 +113,14 @@ source by default. PDF, SVG and PNG previews do not need the flag.
 Use a relative or absolute path inside the requesting terminal's current
 Windows folder (16 MiB maximum). No URLs, WSL or remote files. A live local
 chat can request a preview from the background. Do not switch chats.
-The preview opens beside the chat active when it appears, without taking
-keyboard focus. A newer request supersedes a pending one.
+The preview opens only in the requesting chat, without taking keyboard focus.
+Each terminal's latest request replaces its own pending request.
 
-Opening starts WebView2. `status.document.tab` and `status.document.terminal`
-identify the source, not necessarily the active chat. Wait for the source
-terminal and path to match with `ready` and `visible` both true. Report `error` or a missing
-preview instead of claiming success. Repeat the command to reload.
+If the reply says `queued: true`, report that the preview will appear when
+the person returns to this chat. Do not wait or retry. `status.document`
+describes only the selected chat. Check its `space`, `tab`, `terminal` and
+`path` before reporting that a preview is visible. Both `ready` and `visible`
+must be true. Report any `error` instead. Repeat the command to reload.
 `layout.hide` and `layout.show` with `--id documents` hide and restore
 the current preview. Switching chats after the preview appears discards it.
 

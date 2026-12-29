@@ -503,7 +503,7 @@ pub struct AppWindow {
     copies: HashMap<String, Copy>,
     overlays: Vec<Overlay>,
     preview: Option<Rc<document_preview::Preview>>,
-    preview_request: u64,
+    pending_previews: HashMap<String, document_preview::Pending>,
     toast_scroll: ScrollHandle,
     folders: BTreeMap<String, Found>,
     link_handlers: Rc<RefCell<crate::links::Handlers>>,
@@ -643,7 +643,7 @@ impl AppWindow {
             copies: HashMap::new(),
             overlays: Vec::new(),
             preview: None,
-            preview_request: 0,
+            pending_previews: HashMap::new(),
             toast_scroll: ScrollHandle::new(),
             folders: mods::scan(&BTreeMap::new()),
             link_handlers: Rc::default(),
@@ -1140,7 +1140,8 @@ impl AppWindow {
     /// it. A missing or broken file shows only why, and is never written to
     /// (nor its clicks) until it's fixed.
     fn load_layout(&mut self, name: &str) {
-        self.close_preview();
+        self.pending_previews.clear();
+        self.preview = None;
         self.reset_divider_interaction();
         self.layout_name = name.to_owned();
         self.failed_link_enrollments.clear();
@@ -1709,6 +1710,8 @@ impl AppWindow {
         self.model.order_spaces();
         let (model, live) = (&self.model, &self.live);
         self.swapped.retain(|p, a| model.address_of(p).is_some() && live.contains_key(a));
+        self.prune_preview_requests();
+        self.sync_preview(window);
         let (mut terms, mods_visible) = self.visible();
         let covered: HashSet<&str> = terms.iter().filter_map(|(slot, _)| slot.strip_suffix(SWAP)).collect();
         let mut displayed: HashSet<String> = terms.iter().filter(|(slot, _)| !covered.contains(slot.as_str())).map(|(slot, _)| slot.clone()).collect();
@@ -4042,7 +4045,7 @@ impl AppWindow {
                     _ => true,
                 };
                 if id == "documents" && n.hidden {
-                    self.preview_request += 1;
+                    self.cancel_preview_request();
                 }
             }
             "layout.resize" => {
@@ -6181,6 +6184,7 @@ impl Render for AppWindow {
         }
         self.publish_focused_selection(window, cx);
         self.sync_preview(window);
+        self.resume_preview(window, cx);
         self.tick_floats(window);
         self.apply_titlebar(window);
         self.apply_blur(window);
@@ -8628,6 +8632,123 @@ export default class extends View {
 
     #[test]
     #[ignore = "requires the Windows WebView2 runtime"]
+    fn background_images_wait_for_the_requesting_chat() {
+        use gpui::AppContext;
+        use serde_json::json;
+        use std::sync::mpsc;
+        use std::time::{Duration, Instant};
+
+        let name = "background_images_wait_for_the_requesting_chat";
+        if std::env::var_os("HERDR_TEST_WINDOW").is_none() {
+            let scratch = tempfile::tempdir_in(crate::test_tmp()).unwrap();
+            let temp = scratch.path().to_str().unwrap();
+            run_window_child(name, &scratch.path().join("home"), &[("TMP", temp), ("TEMP", temp)]);
+            scratch.close().unwrap();
+            return;
+        }
+        require_window_child(name);
+        let home = crate::mods::app_dir();
+        std::fs::create_dir_all(home.join("layouts")).unwrap();
+        std::fs::write(home.join("layouts/test.json"), json!({
+            "id":"root", "type":"row", "children":[
+                {"id":"terminal", "type":"block", "content":{"tab":"active"}},
+                {"id":"documents", "type":"block", "size":{"px":360}, "hidden":true, "content":{"mod":"files"}}
+            ]
+        }).to_string()).unwrap();
+        for folder in ["a", "b"] {
+            std::fs::create_dir(home.join(folder)).unwrap();
+            std::fs::write(home.join(folder).join("chart.svg"), r#"<svg xmlns="http://www.w3.org/2000/svg"/>"#).unwrap();
+        }
+        let (done, result) = mpsc::channel();
+        gpui_platform::application().run(move |cx| {
+            crate::mods::init(cx);
+            crate::mods::set_shared("layout".into(), json!("test"));
+            crate::mods::set_shared("frame.welcomed".into(), json!(true));
+            let requests = crate::mods::install_policy();
+            let options = gpui::WindowOptions { show: false, focus: false, ..Default::default() };
+            let app = cx.open_window(options, |window, cx| {
+                cx.new(|cx| super::AppWindow::with_file_events(crate::hc::offline(), requests, None, window, cx))
+            }).unwrap();
+            let replies = app.update(cx, |this, window, cx| {
+                window.resize(size(px(1024.), px(720.)));
+                this._tasks.clear();
+                this.model.add_space("sa", "A", "", super::Tab::new("a", "", "pa", "t1"));
+                this.model.add_space("sb", "B", "", super::Tab::new("b", "", "pb", "t2"));
+                this.model.add_tab("sb", super::Tab::new("c", "", "pc", "t3"));
+                this.model.select_tab("b");
+                for (terminal, folder) in [("t1", "a"), ("t2", "b"), ("t3", "b")] {
+                    this.live.insert(terminal.into(), json!({"state":"live"}));
+                    this.cwds.insert(terminal.into(), home.join(folder).display().to_string());
+                }
+                this.sync(window, cx);
+                let replies = ["t1", "t2"].map(|terminal| {
+                    let (reply, rx) = mpsc::channel();
+                    let cmd = json!({"do":"document.open","args":{"path":"chart.svg","terminal":terminal}});
+                    this.handle(super::Request::Control { cmd, reply }, window, cx);
+                    rx
+                });
+                this.run_as("tab.select", json!({"id":"c"}), false, window, cx);
+                replies
+            }).unwrap();
+            cx.spawn(async move |cx| {
+                let replies = cx.background_executor().spawn(async move {
+                    replies.map(|rx| rx.recv_timeout(Duration::from_secs(5)).unwrap())
+                }).await;
+                gpui::AnyWindowHandle::from(app).update(cx, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+                app.update(cx, |this, window, cx| {
+                    let status = this.control(json!({"status":true}), window, cx);
+                    assert_eq!(status["tab"], "c");
+                    assert_eq!(status["document"], json!(null), "another chat took over Documents");
+                    assert!(this.shown_chrome().find("documents").unwrap().hidden);
+                    assert!(this.pane_term("pc").unwrap().focus.is_focused(window));
+                }).unwrap();
+                for (reply, (tab, terminal)) in replies.into_iter().zip([("a", "t1"), ("b", "t2")]) {
+                    assert_eq!(reply["terminal"], terminal, "{reply}");
+                    assert_eq!(reply["queued"], true);
+                    app.update(cx, |this, window, cx| {
+                        this.run_as("tab.select", json!({"id":tab}), false, window, cx);
+                    }).unwrap();
+                    let deadline = Instant::now() + Duration::from_secs(20);
+                    loop {
+                        gpui::AnyWindowHandle::from(app).update(cx, |_, window, cx| {
+                            window.refresh();
+                            window.draw(cx).clear(cx);
+                        }).unwrap();
+                        let status = app.update(cx, |this, window, cx| this.control(json!({"status":true}), window, cx)).unwrap();
+                        assert_eq!(status["tab"], tab);
+                        assert_eq!(status["space"], format!("s{tab}"));
+                        let doc = &status["document"];
+                        assert_eq!(doc["terminal"], terminal, "{doc}");
+                        assert_eq!(doc["path"], json!(home.join(tab).join("chart.svg")));
+                        assert!(doc["error"].is_null() && Instant::now() < deadline, "{doc}");
+                        if doc["visible"] == true { break; }
+                        cx.background_executor().timer(Duration::from_millis(20)).await;
+                    }
+                }
+                app.update(cx, |this, window, cx| {
+                    this.run_as("tab.select", json!({"id":"a"}), false, window, cx);
+                    window.refresh();
+                }).unwrap();
+                gpui::AnyWindowHandle::from(app).update(cx, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+                app.update(cx, |this, window, cx| {
+                    assert_eq!(this.control(json!({"status":true}), window, cx)["document"], json!(null));
+                }).unwrap();
+                let deadline = Instant::now() + Duration::from_secs(20);
+                while std::fs::read_dir(std::env::temp_dir()).unwrap()
+                    .any(|entry| entry.unwrap().file_name().to_string_lossy().starts_with("herdr-document-"))
+                {
+                    assert!(Instant::now() < deadline, "WebView2 did not release its test profiles");
+                    cx.background_executor().timer(Duration::from_millis(20)).await;
+                }
+                done.send(()).unwrap();
+                cx.update(|cx| cx.quit());
+            }).detach();
+        });
+        result.try_recv().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires the Windows WebView2 runtime"]
     fn document_open_replies_to_the_cli_in_a_hidden_window() {
         use gpui::AppContext;
         use serde_json::json;
@@ -8730,9 +8851,17 @@ export default class extends View {
             cx.spawn(async move |cx| {
                 let receive = |rx: mpsc::Receiver<serde_json::Value>| rx.recv_timeout(std::time::Duration::from_secs(5));
                 let [wrong, html] = cx.background_executor().spawn(async move { [wrong, html].map(receive) }).await;
-                let status = displayed(app, cx, "pb").await;
-                assert_eq!(status["space"], "sb");
-                assert_eq!(status["tab"], "b");
+                app.update(cx, |this, window, cx| {
+                    let status = this.control(json!({"status":true}), window, cx);
+                    assert_eq!(status["space"], "sb");
+                    assert_eq!(status["tab"], "b");
+                    assert!(status["document"].is_null());
+                    assert!(this.pane_term("pb").unwrap().focus.is_focused(window));
+                    this.run_as("tab.select", json!({"id":"a"}), false, window, cx);
+                }).unwrap();
+                let status = displayed(app, cx, "pa").await;
+                assert_eq!(status["space"], "sa");
+                assert_eq!(status["tab"], "a");
                 assert_eq!(status["document"]["terminal"], "t1");
                 assert_eq!(status["document"]["tab"], "a");
                 assert_eq!(status["document"]["path"], json!(source.join("prototype.html")));
@@ -8743,6 +8872,7 @@ export default class extends View {
                 gpui::AnyWindowHandle::from(app).update(cx, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
                 let replies = app.update(cx, |this, window, cx| {
                     assert_eq!(this.preview.as_ref().unwrap().status()["visible"], false);
+                    this.run_as("tab.select", json!({"id":"b"}), false, window, cx);
                     let term = this.pane_term("pb").unwrap().view.clone();
                     // Put the caret between "dr" and "ft" in insert mode.
                     term.update(cx, |t, cx| t.ingest_test_output(b"\rdrft\x1b[2D\x1b[4h", cx));
@@ -8751,19 +8881,27 @@ export default class extends View {
                     [stale, latest]
                 }).unwrap();
                 let [superseded, accepted] = cx.background_executor().spawn(async move { replies.map(receive) }).await;
-                let status = displayed(app, cx, "pb").await;
-                assert_eq!(status["document"]["path"], json!(source.join("prototype.html")));
+                app.update(cx, |this, window, cx| {
+                    assert_eq!(this.model.focused_pane().as_deref(), Some("pb"));
+                    assert!(this.pane_term("pb").unwrap().focus.is_focused(window));
+                    assert!(this.control(json!({"status":true}), window, cx)["document"].is_null());
+                }).unwrap();
                 gpui::AnyWindowHandle::from(app).update(cx, |_, window, cx| {
                     window.dispatch_keystroke(gpui::Keystroke::parse("a").unwrap(), cx);
                 }).unwrap();
                 let (channel, bytes) = cx.background_executor().spawn(async move { input.recv_timeout(Duration::from_secs(3)) }).await.unwrap();
                 assert_eq!((channel, bytes.as_slice()), (2, b"a".as_slice()));
-                let moved = app.update(cx, |this, window, cx| {
+                app.update(cx, |this, window, cx| {
                     this.pane_term("pb").unwrap().view.update(cx, |t, cx| {
                         t.ingest_test_output(&bytes, cx);
                         let text: String = t.text_rows(0, 1).rows[0].cells.iter().map(|c| c.text.as_str()).collect();
                         assert_eq!(text.trim(), "draft");
                     });
+                    this.run_as("tab.select", json!({"id":"a"}), false, window, cx);
+                }).unwrap();
+                let status = displayed(app, cx, "pa").await;
+                assert_eq!(status["document"]["path"], json!(source.join("prototype.html")));
+                let moved = app.update(cx, |this, window, cx| {
                     let moved = open(this, "t1", "chart.svg", window, cx);
                     this.run_as("tab.select", json!({"id":"c"}), false, window, cx);
                     this.sync_preview(window);
@@ -8771,8 +8909,14 @@ export default class extends View {
                     moved
                 }).unwrap();
                 let moved = cx.background_executor().spawn(async move { receive(moved) }).await;
-                let status = displayed(app, cx, "pc").await;
-                assert_eq!(status["tab"], "c");
+                app.update(cx, |this, window, cx| {
+                    let status = this.control(json!({"status":true}), window, cx);
+                    assert_eq!(status["tab"], "c");
+                    assert!(status["document"].is_null());
+                    assert!(this.pane_term("pc").unwrap().focus.is_focused(window));
+                    this.run_as("tab.select", json!({"id":"a"}), false, window, cx);
+                }).unwrap();
+                let status = displayed(app, cx, "pa").await;
                 assert_eq!(status["document"]["path"], json!(source.join("chart.svg")));
                 app.update(cx, |this, window, cx| {
                     this.run_as("tab.select", json!({"id":"b"}), false, window, cx);
@@ -8804,6 +8948,8 @@ export default class extends View {
             let reply = reply.unwrap();
             assert_eq!(reply["terminal"], "t1", "{reply}");
             assert_eq!(reply["tab"], "a");
+            assert_eq!(reply["queued"], true);
+            assert_eq!(reply["visible"], false);
             assert!(reply.get("error").is_none(), "{reply}");
             assert_eq!(crate::control::print_reply(&reply, false), 0);
         }

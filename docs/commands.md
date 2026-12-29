@@ -414,7 +414,7 @@ Show an agent by position (1 = first), in the same navigation order as `agent.ne
 
 ## `document.open`
 
-Show a PDF, SVG or PNG beside the active chat without moving focus. Use a path inside the requesting local terminal's folder, even when that chat is in the background. For trusted standalone HTML, pass interactive true. Check status for the result.
+Show a PDF, SVG or PNG only beside the requesting chat. Background requests queue until you select that chat. Use a path inside the local terminal's folder. For trusted standalone HTML, pass interactive true. Check status for the result.
 
 | Argument | Required |
 |---|---|
