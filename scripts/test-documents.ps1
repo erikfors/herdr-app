@@ -96,7 +96,8 @@ function Wait-Document($name, [switch]$Hidden, [switch]$Overlay, [int]$LeftOf, $
             if ($state.tab -eq $Tab -and !$doc -and !$visible.Count) { return }
             continue
         }
-        if ($state.tab -ne $other.tab -or $state.focused_pane -ne $pane -or
+        if (!$doc -and $state.tab -eq $chat.tab -and !$visible.Count) { continue }
+        if ($state.space -ne $chat.space -or $state.tab -ne $chat.tab -or $state.focused_pane -ne $pane -or
             $doc.tab -ne $chat.tab -or $doc.terminal -ne $chat.terminal -or
             $doc.path -ne (Join-Path $work $name)) { throw "Wrong chat or document. $($state | ConvertTo-Json -Depth 4)" }
         if (!$doc.ready -or $doc.visible -ne (!$Hidden) -or ($state.overlays -contains 'help') -ne $Overlay.IsPresent) { continue }
@@ -149,6 +150,9 @@ function Open-Document($step) {
     $accepted = $reply.body | ConvertFrom-Json
     if ($accepted.PSObject.Properties['error'] -or $accepted.terminal -ne $chat.terminal -or $accepted.tab -ne $chat.tab) {
         throw "Unexpected reply. $($reply.body)"
+    }
+    if ($step -eq 'open' -and ($accepted.queued -ne $true -or $accepted.visible -ne $false)) {
+        throw "Expected a queued preview. $($reply.body)"
     }
 }
 
@@ -247,8 +251,11 @@ try {
     Set-Content -LiteralPath (Join-Path $otherFolder.FullName 'prototype.html') -Value '<title>Wrong folder</title>'
     $other = Invoke-App do space.new --name Other --tab Typing --folder $otherFolder.FullName
     if (!$other.tab -or $other.tab -eq $chat.tab) { throw 'Expected a different chat' }
-    $pane = Wait-For 'the active chat pane' {
+    $otherPane = Wait-For 'the active chat pane' {
         ((Invoke-App ls).spaces.tabs.terminals | Where-Object terminal -eq $other.terminal).pane
+    }
+    $pane = Wait-For 'the requesting chat pane' {
+        ((Invoke-App ls).spaces.tabs.terminals | Where-Object terminal -eq $chat.terminal).pane
     }
     Assert-Rejected 'wrong' 'report.pdf' 'not a live local chat'
     Assert-Rejected $address 'prototype.html' 'interactive true'
@@ -256,10 +263,18 @@ try {
     $baseline = Wait-For "keyboard focus on $($other.terminal) in the trial window" {
         $state = Invoke-App status
         $window = [DocumentWindow]::new($hwnd, $proc.Id)
-        if ($state.tab -eq $other.tab -and $state.focused_pane -eq $pane -and !$state.overlays.Count -and
+        if ($state.tab -eq $other.tab -and $state.focused_pane -eq $otherPane -and !$state.overlays.Count -and
             !$state.document -and $window.Focus -eq $hwnd) { $window }
     }
     Open-Document open
+    $state = Invoke-App status
+    $window = [DocumentWindow]::new($hwnd, $proc.Id)
+    if ($state.space -ne $other.space -or $state.tab -ne $other.tab -or $state.focused_pane -ne $otherPane -or
+        $state.document -or $window.Focus -ne $baseline.Focus -or
+        ($window.Children.Keys | Where-Object { $_ -notin $baseline.Children.Keys })) {
+        throw "The background request changed the active chat. $($state | ConvertTo-Json -Depth 4)"
+    }
+    $null = Invoke-App do tab.select --id $chat.tab
     $first = Wait-Document prototype.html
     if ($first.Focus -ne $baseline.Focus -or $first.Pane -ne $pane) {
         throw "Keyboard focus moved from $pane/$($baseline.Focus) to $($first.Pane)/$($first.Focus)"
@@ -282,11 +297,11 @@ try {
     $null = Wait-Document diagram.svg
     Open-Document pdf
     $null = Wait-Document report.pdf
-    $null = Invoke-App do tab.select --id $chat.tab
-    Wait-Document -Tab $chat.tab
     $null = Invoke-App do tab.select --id $other.tab
     Wait-Document -Tab $other.tab
-    Write-Host "Switched to $($chat.tab) and back to $($other.tab). The preview stayed closed with no native child."
+    $null = Invoke-App do tab.select --id $chat.tab
+    Wait-Document -Tab $chat.tab
+    Write-Host "Switched to $($other.tab) and back to $($chat.tab). The preview stayed closed with no native child."
     if ($SecondMonitor) {
         Assert-Placement
         Write-Host "Still $placement"

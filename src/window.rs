@@ -8851,9 +8851,17 @@ export default class extends View {
             cx.spawn(async move |cx| {
                 let receive = |rx: mpsc::Receiver<serde_json::Value>| rx.recv_timeout(std::time::Duration::from_secs(5));
                 let [wrong, html] = cx.background_executor().spawn(async move { [wrong, html].map(receive) }).await;
-                let status = displayed(app, cx, "pb").await;
-                assert_eq!(status["space"], "sb");
-                assert_eq!(status["tab"], "b");
+                app.update(cx, |this, window, cx| {
+                    let status = this.control(json!({"status":true}), window, cx);
+                    assert_eq!(status["space"], "sb");
+                    assert_eq!(status["tab"], "b");
+                    assert!(status["document"].is_null());
+                    assert!(this.pane_term("pb").unwrap().focus.is_focused(window));
+                    this.run_as("tab.select", json!({"id":"a"}), false, window, cx);
+                }).unwrap();
+                let status = displayed(app, cx, "pa").await;
+                assert_eq!(status["space"], "sa");
+                assert_eq!(status["tab"], "a");
                 assert_eq!(status["document"]["terminal"], "t1");
                 assert_eq!(status["document"]["tab"], "a");
                 assert_eq!(status["document"]["path"], json!(source.join("prototype.html")));
@@ -8864,6 +8872,7 @@ export default class extends View {
                 gpui::AnyWindowHandle::from(app).update(cx, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
                 let replies = app.update(cx, |this, window, cx| {
                     assert_eq!(this.preview.as_ref().unwrap().status()["visible"], false);
+                    this.run_as("tab.select", json!({"id":"b"}), false, window, cx);
                     let term = this.pane_term("pb").unwrap().view.clone();
                     // Put the caret between "dr" and "ft" in insert mode.
                     term.update(cx, |t, cx| t.ingest_test_output(b"\rdrft\x1b[2D\x1b[4h", cx));
@@ -8872,19 +8881,27 @@ export default class extends View {
                     [stale, latest]
                 }).unwrap();
                 let [superseded, accepted] = cx.background_executor().spawn(async move { replies.map(receive) }).await;
-                let status = displayed(app, cx, "pb").await;
-                assert_eq!(status["document"]["path"], json!(source.join("prototype.html")));
+                app.update(cx, |this, window, cx| {
+                    assert_eq!(this.model.focused_pane().as_deref(), Some("pb"));
+                    assert!(this.pane_term("pb").unwrap().focus.is_focused(window));
+                    assert!(this.control(json!({"status":true}), window, cx)["document"].is_null());
+                }).unwrap();
                 gpui::AnyWindowHandle::from(app).update(cx, |_, window, cx| {
                     window.dispatch_keystroke(gpui::Keystroke::parse("a").unwrap(), cx);
                 }).unwrap();
                 let (channel, bytes) = cx.background_executor().spawn(async move { input.recv_timeout(Duration::from_secs(3)) }).await.unwrap();
                 assert_eq!((channel, bytes.as_slice()), (2, b"a".as_slice()));
-                let moved = app.update(cx, |this, window, cx| {
+                app.update(cx, |this, window, cx| {
                     this.pane_term("pb").unwrap().view.update(cx, |t, cx| {
                         t.ingest_test_output(&bytes, cx);
                         let text: String = t.text_rows(0, 1).rows[0].cells.iter().map(|c| c.text.as_str()).collect();
                         assert_eq!(text.trim(), "draft");
                     });
+                    this.run_as("tab.select", json!({"id":"a"}), false, window, cx);
+                }).unwrap();
+                let status = displayed(app, cx, "pa").await;
+                assert_eq!(status["document"]["path"], json!(source.join("prototype.html")));
+                let moved = app.update(cx, |this, window, cx| {
                     let moved = open(this, "t1", "chart.svg", window, cx);
                     this.run_as("tab.select", json!({"id":"c"}), false, window, cx);
                     this.sync_preview(window);
@@ -8892,8 +8909,14 @@ export default class extends View {
                     moved
                 }).unwrap();
                 let moved = cx.background_executor().spawn(async move { receive(moved) }).await;
-                let status = displayed(app, cx, "pc").await;
-                assert_eq!(status["tab"], "c");
+                app.update(cx, |this, window, cx| {
+                    let status = this.control(json!({"status":true}), window, cx);
+                    assert_eq!(status["tab"], "c");
+                    assert!(status["document"].is_null());
+                    assert!(this.pane_term("pc").unwrap().focus.is_focused(window));
+                    this.run_as("tab.select", json!({"id":"a"}), false, window, cx);
+                }).unwrap();
+                let status = displayed(app, cx, "pa").await;
                 assert_eq!(status["document"]["path"], json!(source.join("chart.svg")));
                 app.update(cx, |this, window, cx| {
                     this.run_as("tab.select", json!({"id":"b"}), false, window, cx);
@@ -8925,6 +8948,8 @@ export default class extends View {
             let reply = reply.unwrap();
             assert_eq!(reply["terminal"], "t1", "{reply}");
             assert_eq!(reply["tab"], "a");
+            assert_eq!(reply["queued"], true);
+            assert_eq!(reply["visible"], false);
             assert!(reply.get("error").is_none(), "{reply}");
             assert_eq!(crate::control::print_reply(&reply, false), 0);
         }
