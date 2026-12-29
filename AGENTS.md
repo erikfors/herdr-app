@@ -81,8 +81,13 @@ Windows, plus the WebView2 runtime for the hidden Documents checks.
 It adds Git's `sh` to PATH itself and fails if a tool is missing
 rather than skipping tests. A test that measures real time goes in `$alone`
 in `scripts/ci.ps1`. `tests/shot_pixels.rs` opens a real window, so it never
-runs there. For the opt-in Documents window trial, see
-`.github/skills/verify-documents/SKILL.md`.
+runs there.
+
+For UI changes, exercise the affected flow in the app and inspect the visible
+result. `just test` alone is not enough. For Documents UI changes, follow
+`.github/skills/verify-documents/SKILL.md` for the isolated window trial.
+If you can't run the UI check, report what remains unverified and why.
+
 `just hooks` makes every `git push` from the clone run `just test` first; it
 refuses uncommitted changes or pushing a commit that isn't checked out.
 `just preflight <branch>` runs `just test` on the branch merged into the live
