@@ -8628,6 +8628,123 @@ export default class extends View {
 
     #[test]
     #[ignore = "requires the Windows WebView2 runtime"]
+    fn background_images_wait_for_the_requesting_chat() {
+        use gpui::AppContext;
+        use serde_json::json;
+        use std::sync::mpsc;
+        use std::time::{Duration, Instant};
+
+        let name = "background_images_wait_for_the_requesting_chat";
+        if std::env::var_os("HERDR_TEST_WINDOW").is_none() {
+            let scratch = tempfile::tempdir_in(crate::test_tmp()).unwrap();
+            let temp = scratch.path().to_str().unwrap();
+            run_window_child(name, &scratch.path().join("home"), &[("TMP", temp), ("TEMP", temp)]);
+            scratch.close().unwrap();
+            return;
+        }
+        require_window_child(name);
+        let home = crate::mods::app_dir();
+        std::fs::create_dir_all(home.join("layouts")).unwrap();
+        std::fs::write(home.join("layouts/test.json"), json!({
+            "id":"root", "type":"row", "children":[
+                {"id":"terminal", "type":"block", "content":{"tab":"active"}},
+                {"id":"documents", "type":"block", "size":{"px":360}, "hidden":true, "content":{"mod":"files"}}
+            ]
+        }).to_string()).unwrap();
+        for folder in ["a", "b"] {
+            std::fs::create_dir(home.join(folder)).unwrap();
+            std::fs::write(home.join(folder).join("chart.svg"), r#"<svg xmlns="http://www.w3.org/2000/svg"/>"#).unwrap();
+        }
+        let (done, result) = mpsc::channel();
+        gpui_platform::application().run(move |cx| {
+            crate::mods::init(cx);
+            crate::mods::set_shared("layout".into(), json!("test"));
+            crate::mods::set_shared("frame.welcomed".into(), json!(true));
+            let requests = crate::mods::install_policy();
+            let options = gpui::WindowOptions { show: false, focus: false, ..Default::default() };
+            let app = cx.open_window(options, |window, cx| {
+                cx.new(|cx| super::AppWindow::with_file_events(crate::hc::offline(), requests, None, window, cx))
+            }).unwrap();
+            let replies = app.update(cx, |this, window, cx| {
+                window.resize(size(px(1024.), px(720.)));
+                this._tasks.clear();
+                this.model.add_space("sa", "A", "", super::Tab::new("a", "", "pa", "t1"));
+                this.model.add_space("sb", "B", "", super::Tab::new("b", "", "pb", "t2"));
+                this.model.add_tab("sb", super::Tab::new("c", "", "pc", "t3"));
+                this.model.select_tab("b");
+                for (terminal, folder) in [("t1", "a"), ("t2", "b"), ("t3", "b")] {
+                    this.live.insert(terminal.into(), json!({"state":"live"}));
+                    this.cwds.insert(terminal.into(), home.join(folder).display().to_string());
+                }
+                this.sync(window, cx);
+                let replies = ["t1", "t2"].map(|terminal| {
+                    let (reply, rx) = mpsc::channel();
+                    let cmd = json!({"do":"document.open","args":{"path":"chart.svg","terminal":terminal}});
+                    this.handle(super::Request::Control { cmd, reply }, window, cx);
+                    rx
+                });
+                this.run_as("tab.select", json!({"id":"c"}), false, window, cx);
+                replies
+            }).unwrap();
+            cx.spawn(async move |cx| {
+                let replies = cx.background_executor().spawn(async move {
+                    replies.map(|rx| rx.recv_timeout(Duration::from_secs(5)).unwrap())
+                }).await;
+                gpui::AnyWindowHandle::from(app).update(cx, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+                app.update(cx, |this, window, cx| {
+                    let status = this.control(json!({"status":true}), window, cx);
+                    assert_eq!(status["tab"], "c");
+                    assert_eq!(status["document"], json!(null), "another chat took over Documents");
+                    assert!(this.shown_chrome().find("documents").unwrap().hidden);
+                    assert!(this.pane_term("pc").unwrap().focus.is_focused(window));
+                }).unwrap();
+                for (reply, (tab, terminal)) in replies.into_iter().zip([("a", "t1"), ("b", "t2")]) {
+                    assert_eq!(reply["terminal"], terminal, "{reply}");
+                    assert_eq!(reply["queued"], true);
+                    app.update(cx, |this, window, cx| {
+                        this.run_as("tab.select", json!({"id":tab}), false, window, cx);
+                    }).unwrap();
+                    let deadline = Instant::now() + Duration::from_secs(20);
+                    loop {
+                        gpui::AnyWindowHandle::from(app).update(cx, |_, window, cx| {
+                            window.refresh();
+                            window.draw(cx).clear(cx);
+                        }).unwrap();
+                        let status = app.update(cx, |this, window, cx| this.control(json!({"status":true}), window, cx)).unwrap();
+                        assert_eq!(status["tab"], tab);
+                        assert_eq!(status["space"], format!("s{tab}"));
+                        let doc = &status["document"];
+                        assert_eq!(doc["terminal"], terminal, "{doc}");
+                        assert_eq!(doc["path"], json!(home.join(tab).join("chart.svg")));
+                        assert!(doc["error"].is_null() && Instant::now() < deadline, "{doc}");
+                        if doc["visible"] == true { break; }
+                        cx.background_executor().timer(Duration::from_millis(20)).await;
+                    }
+                }
+                app.update(cx, |this, window, cx| {
+                    this.run_as("tab.select", json!({"id":"a"}), false, window, cx);
+                    window.refresh();
+                }).unwrap();
+                gpui::AnyWindowHandle::from(app).update(cx, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+                app.update(cx, |this, window, cx| {
+                    assert_eq!(this.control(json!({"status":true}), window, cx)["document"], json!(null));
+                }).unwrap();
+                let deadline = Instant::now() + Duration::from_secs(20);
+                while std::fs::read_dir(std::env::temp_dir()).unwrap()
+                    .any(|entry| entry.unwrap().file_name().to_string_lossy().starts_with("herdr-document-"))
+                {
+                    assert!(Instant::now() < deadline, "WebView2 did not release its test profiles");
+                    cx.background_executor().timer(Duration::from_millis(20)).await;
+                }
+                done.send(()).unwrap();
+                cx.update(|cx| cx.quit());
+            }).detach();
+        });
+        result.try_recv().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires the Windows WebView2 runtime"]
     fn document_open_replies_to_the_cli_in_a_hidden_window() {
         use gpui::AppContext;
         use serde_json::json;
