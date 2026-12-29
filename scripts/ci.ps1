@@ -149,6 +149,7 @@ $afterwards = @(
     if ($appTests.Count -ne 1) { Fail 'expected one herdr-app test binary for WebView2' }
     $documents = @(
         'window::document_view::tests::hidden_document_renders_sandboxed_html_svg_and_pdf',
+        'window::tests::background_images_wait_for_the_requesting_chat',
         'window::tests::document_open_replies_to_the_cli_in_a_hidden_window'
     )
     @{ Name = 'WebView2 Documents'; File = $appTests[0].Exe; Dir = $repo

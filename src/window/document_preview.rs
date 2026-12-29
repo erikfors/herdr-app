@@ -3,7 +3,7 @@ use super::{AppWindow, Content as Block, c, settings};
 use gpui::{AnyElement, Context, Window, canvas, div, prelude::*};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde_json::{Value, json};
-use std::cell::OnceCell;
+use std::cell::Cell;
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::Read;
@@ -148,14 +148,26 @@ fn snapshot(root: &Path, path: &Path, format: Format) -> Result<(PathBuf, Conten
 
 #[derive(PartialEq)]
 struct Source {
+    space: String,
     tab: String,
+    pane: String,
     terminal: String,
     root: PathBuf,
 }
 
+pub(super) struct Pending {
+    source: Rc<Source>,
+    ready: Option<Queued>,
+}
+
+enum Queued {
+    Snapshot(PathBuf, Format, Content),
+    Loading(Rc<Preview>),
+}
+
 pub(super) struct Preview {
-    source: Source,
-    shown_beside: OnceCell<String>,
+    source: Rc<Source>,
+    shown: Cell<bool>,
     path: PathBuf,
     format: Format,
     pub(super) view: View,
@@ -166,7 +178,7 @@ impl Preview {
         let ready = self.view.status();
         let bounds = self.view.bounds();
         let mut status = json!({
-            "tab": self.source.tab, "terminal": self.source.terminal,
+            "space": self.source.space, "tab": self.source.tab, "terminal": self.source.terminal,
             "path": self.path, "format": self.format.label(),
             "ready": ready == Ok(true),
             "bounds": bounds, "visible": bounds.is_some() && ready == Ok(true),
@@ -210,7 +222,9 @@ impl AppWindow {
             .get(terminal)
             .ok_or("The terminal's folder is not available yet")?;
         Ok(Source {
+            space: space.id.clone(),
             tab: tab.id.clone(),
+            pane,
             terminal: terminal.into(),
             root: root.into(),
         })
@@ -236,56 +250,46 @@ impl AppWindow {
             Err(error) => return json!({"error":error}),
         };
         let source = match self.preview_source(args["terminal"].as_str().unwrap_or_default()) {
-            Ok(source) => source,
+            Ok(source) => Rc::new(source),
             Err(error) => return json!({"error":error}),
         };
-        self.preview_request += 1;
-        let request = self.preview_request;
+        self.pending_previews.insert(
+            source.pane.clone(),
+            Pending {
+                source: source.clone(),
+                ready: None,
+            },
+        );
         let reply = reply.take();
-        let job = cx.background_executor().spawn(async move {
-            let result = snapshot(&source.root, &path, format);
-            (source, result)
-        });
+        let root = source.root.clone();
+        let job = cx.background_executor().spawn(async move { snapshot(&root, &path, format) });
         cx.spawn_in(window, async move |this, cx| {
-            let (source, result) = job.await;
+            let result = job.await;
             let response = this
                 .update_in(cx, |this, window, cx| {
-                    if request != this.preview_request
-                        || this.preview_source(&source.terminal).as_ref() != Ok(&source)
-                    {
-                        return json!({"error":"Document request superseded or source changed"});
+                    let stale = json!({"error":"Document request superseded or source changed"});
+                    if !this.pending_previews.get(&source.pane).is_some_and(|p| Rc::ptr_eq(&p.source, &source)) {
+                        return stale;
+                    }
+                    this.pending_previews.remove(&source.pane);
+                    if this.preview_source(&source.terminal).as_ref() != Ok(source.as_ref()) {
+                        return stale;
                     }
                     let result = result.and_then(|(path, content)| {
-                        let parent = hwnd(window).ok_or("Document previews require a Windows window")?;
-                        let (changed, updates) = async_channel::bounded(1);
-                        let view = View::new(parent, content, move || {
-                            let _ = changed.try_send(());
-                        })?;
-                        let shown = this.run_as("layout.show", json!({"id":"documents"}), false, window, cx);
-                        if let Some(error) = shown["error"].as_str() {
-                            return Err(error.to_owned());
+                        if this.model.focused_pane().as_ref() == Some(&source.pane) {
+                            return this.show_preview(source, Queued::Snapshot(path, format, content), window, cx);
                         }
-                        if !this.shown_chrome().visible_blocks().iter().any(|n| is_panel(n)) {
-                            return Err("Documents is inside a hidden panel".into());
-                        }
-                        cx.spawn(async move |this, cx| {
-                            while updates.recv().await.is_ok() {
-                                if this.update(cx, |_, cx| cx.notify()).is_err() {
-                                    break;
-                                }
-                            }
-                        })
-                        .detach();
-                        let preview = Rc::new(Preview {
-                            source,
-                            shown_beside: OnceCell::new(),
-                            path,
-                            format,
-                            view,
+                        let response = json!({
+                            "space":source.space, "tab":source.tab, "terminal":source.terminal,
+                            "path":path, "format":format.label(), "queued":true, "ready":false, "visible":false
                         });
-                        let response = preview.status();
-                        this.preview = Some(preview);
-                        cx.notify();
+                        this.pending_previews.insert(
+                            source.pane.clone(),
+                            Pending {
+                                source,
+                                ready: Some(Queued::Snapshot(path, format, content)),
+                            },
+                        );
                         Ok(response)
                     });
                     result.unwrap_or_else(|error| {
@@ -304,25 +308,116 @@ impl AppWindow {
         json!({"pending":true})
     }
 
-    pub(super) fn close_preview(&mut self) {
-        self.preview_request += 1;
+    fn show_preview(
+        &mut self,
+        source: Rc<Source>,
+        queued: Queued,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Value, String> {
+        let preview = match queued {
+            Queued::Snapshot(path, format, content) => {
+                let parent = hwnd(window).ok_or("Document previews require a Windows window")?;
+                let (changed, updates) = async_channel::bounded(1);
+                let view = View::new(parent, content, move || {
+                    let _ = changed.try_send(());
+                })?;
+                cx.spawn(async move |this, cx| {
+                    while updates.recv().await.is_ok() {
+                        if this.update(cx, |_, cx| cx.notify()).is_err() {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+                Rc::new(Preview {
+                    source,
+                    shown: Cell::new(false),
+                    path,
+                    format,
+                    view,
+                })
+            }
+            Queued::Loading(preview) => preview,
+        };
+        let shown = self.run_as("layout.show", json!({"id":"documents"}), false, window, cx);
+        if let Some(error) = shown["error"].as_str() {
+            return Err(error.to_owned());
+        }
+        if !self.shown_chrome().visible_blocks().iter().any(|n| is_panel(n)) {
+            return Err("Documents is inside a hidden panel".into());
+        }
+        let response = preview.status();
+        self.preview = Some(preview);
+        cx.notify();
+        Ok(response)
+    }
+
+    pub(super) fn cancel_preview_request(&mut self) {
+        if let Some(pane) = self.model.focused_pane() {
+            self.pending_previews.remove(&pane);
+        }
+    }
+
+    fn close_preview(&mut self) {
+        self.cancel_preview_request();
         self.preview = None;
     }
 
+    pub(super) fn resume_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pending_previews.is_empty() {
+            return;
+        }
+        let Some(pane) = self.model.focused_pane() else { return };
+        if !self.pending_previews.get(&pane).is_some_and(|p| p.ready.is_some()) {
+            return;
+        }
+        cx.defer_in(window, move |this, window, cx| {
+            if this.model.focused_pane().as_ref() != Some(&pane) {
+                return;
+            }
+            let Some(pending) = this.pending_previews.get_mut(&pane) else { return };
+            let Some(queued) = pending.ready.take() else { return };
+            let source = pending.source.clone();
+            this.pending_previews.remove(&pane);
+            if this.preview_source(&source.terminal).as_ref() == Ok(source.as_ref())
+                && let Err(error) = this.show_preview(source, queued, window, cx)
+            {
+                this.command_error("document.open", &error, window, cx);
+            }
+        });
+    }
+
+    pub(super) fn prune_preview_requests(&mut self) {
+        let mut pending = std::mem::take(&mut self.pending_previews);
+        pending.retain(|_, p| self.preview_source(&p.source.terminal).as_ref() == Ok(p.source.as_ref()));
+        self.pending_previews = pending;
+    }
+
     pub(super) fn sync_preview(&mut self, window: &Window) {
-        let Some(preview) = &self.preview else { return };
-        if self.preview_source(&preview.source.terminal).as_ref() != Ok(&preview.source)
-            || preview.shown_beside.get().is_some_and(|pane| self.model.focused_pane().as_ref() != Some(pane))
-        {
-            // Discarding the old view must not cancel a newer file read.
-            self.preview = None;
-        } else if !self.overlays.is_empty() || !self.shown_chrome().visible_blocks().iter().any(|n| is_panel(n)) {
+        let Some(preview) = self.preview.take() else { return };
+        if self.preview_source(&preview.source.terminal).as_ref() != Ok(preview.source.as_ref()) {
+            return;
+        }
+        if self.model.focused_pane().as_ref() != Some(&preview.source.pane) {
+            if !preview.shown.get() {
+                self.pending_previews
+                    .entry(preview.source.pane.clone())
+                    .or_insert_with(|| Pending {
+                        source: preview.source.clone(),
+                        ready: Some(Queued::Loading(preview)),
+                    });
+            }
+            return;
+        }
+        if !self.overlays.is_empty() || !self.shown_chrome().visible_blocks().iter().any(|n| is_panel(n)) {
             // A native child would otherwise cover GPUI dialogs and popups.
             if preview.view.bounds().is_some() {
                 return_keyboard(window);
                 preview.view.place(None);
             }
         }
+        self.preview = Some(preview);
     }
 
     pub(super) fn render_preview(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -391,7 +486,6 @@ impl AppWindow {
         match preview.view.status() {
             Ok(true) if self.overlays.is_empty() => {
                 let weak = Rc::downgrade(preview);
-                let beside = self.model.focused_pane();
                 panel = panel.child(
                     div().flex_1().min_h_0().child(
                         canvas(
@@ -403,9 +497,7 @@ impl AppWindow {
                                 let rect = [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()]
                                     .map(|p| (f32::from(p) * scale).round() as i32);
                                 if rect[0] < rect[2] && rect[1] < rect[3] {
-                                    if let Some(pane) = beside {
-                                        let _ = preview.shown_beside.set(pane);
-                                    }
+                                    preview.shown.set(true);
                                     preview.view.place(Some(rect));
                                 } else {
                                     preview.view.place(None);

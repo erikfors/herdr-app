@@ -503,7 +503,7 @@ pub struct AppWindow {
     copies: HashMap<String, Copy>,
     overlays: Vec<Overlay>,
     preview: Option<Rc<document_preview::Preview>>,
-    preview_request: u64,
+    pending_previews: HashMap<String, document_preview::Pending>,
     toast_scroll: ScrollHandle,
     folders: BTreeMap<String, Found>,
     link_handlers: Rc<RefCell<crate::links::Handlers>>,
@@ -643,7 +643,7 @@ impl AppWindow {
             copies: HashMap::new(),
             overlays: Vec::new(),
             preview: None,
-            preview_request: 0,
+            pending_previews: HashMap::new(),
             toast_scroll: ScrollHandle::new(),
             folders: mods::scan(&BTreeMap::new()),
             link_handlers: Rc::default(),
@@ -1140,7 +1140,8 @@ impl AppWindow {
     /// it. A missing or broken file shows only why, and is never written to
     /// (nor its clicks) until it's fixed.
     fn load_layout(&mut self, name: &str) {
-        self.close_preview();
+        self.pending_previews.clear();
+        self.preview = None;
         self.reset_divider_interaction();
         self.layout_name = name.to_owned();
         self.failed_link_enrollments.clear();
@@ -1709,6 +1710,8 @@ impl AppWindow {
         self.model.order_spaces();
         let (model, live) = (&self.model, &self.live);
         self.swapped.retain(|p, a| model.address_of(p).is_some() && live.contains_key(a));
+        self.prune_preview_requests();
+        self.sync_preview(window);
         let (mut terms, mods_visible) = self.visible();
         let covered: HashSet<&str> = terms.iter().filter_map(|(slot, _)| slot.strip_suffix(SWAP)).collect();
         let mut displayed: HashSet<String> = terms.iter().filter(|(slot, _)| !covered.contains(slot.as_str())).map(|(slot, _)| slot.clone()).collect();
@@ -4042,7 +4045,7 @@ impl AppWindow {
                     _ => true,
                 };
                 if id == "documents" && n.hidden {
-                    self.preview_request += 1;
+                    self.cancel_preview_request();
                 }
             }
             "layout.resize" => {
@@ -6181,6 +6184,7 @@ impl Render for AppWindow {
         }
         self.publish_focused_selection(window, cx);
         self.sync_preview(window);
+        self.resume_preview(window, cx);
         self.tick_floats(window);
         self.apply_titlebar(window);
         self.apply_blur(window);

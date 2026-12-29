@@ -79,7 +79,7 @@ pub const COMMANDS: &[Command] = &[
     cmd("agent.prev", &[], "Show the previous agent."),
     cmd("agent.select", &[req("index")], "Show an agent by position (1 = first), in the same navigation order as `agent.next`."),
     cmd("document.open", &[req("path"), req("terminal"), opt("interactive")],
-        "Show a PDF, SVG or PNG beside the active chat without moving focus. Use a path inside the requesting local terminal's folder, even when that chat is in the background. For trusted standalone HTML, pass interactive true. Check status for the result."),
+        "Show a PDF, SVG or PNG only beside the requesting chat. Background requests queue until you select that chat. Use a path inside the local terminal's folder. For trusted standalone HTML, pass interactive true. Check status for the result."),
     cmd("layout.switch", &[opt("name")], "Show a layout (layouts/<name>.json), or the next one."),
     cmd("layout.clone", &[req("name"), opt("as")], "Duplicate and show a layout, using the requested destination or the next available copy name."),
     cmd("mod.clone", &[req("name"), opt("as")], "Duplicate a mod as <name>-copy (or as)."),
