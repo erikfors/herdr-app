@@ -107,6 +107,9 @@ an isolated app home and core session for testing.
 
 ## Contributing
 
+For a merge review, follow the [PR merge checklist](docs/merge-checklist.md).
+Pstack must report the evidence and blockers without taking any merge action.
+
 Work on a branch and open a pull request to `master` in
 `erikfors/herdr-app`. `just test` must pass on the commit you push (say so,
 with its summary line, in the pull request) and Erik approves; merges are

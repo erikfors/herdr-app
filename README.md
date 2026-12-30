@@ -468,8 +468,11 @@ Cargo rebuilds changed sources. The hook always runs the full suite.
 
 ### Check the merge before it lands
 
-The pre-push hook tests a branch head. After another change lands on `master`,
-run `just preflight <branch>` to test the merge itself. It fetches the live
+Use the [PR merge checklist](docs/merge-checklist.md) before every squash
+merge. Maintainers and Pstack use the same checks.
+
+The pre-push hook tests a branch head. Run `just preflight <branch>` to
+test the merge itself. It fetches the live
 `master` from `origin` and leaves your branches and worktrees as they are.
 It checks out the merge in a disposable worktree under `%LOCALAPPDATA%\Temp\hpf`
 and runs `just test` there, so Cargo builds from an empty `target`. Then it
