@@ -45,6 +45,25 @@ Each machine keeps its spaces, tabs and splits in its core. Connected screens sh
 Remote work keeps running when your local window closes or your laptop sleeps, as long as the remote machine and core stay up.
 [SSH helpers after a connection timeout](docs/connection-helpers.md) covers what a timed-out connection leaves running on Windows, and a workaround for your own wrapper.
 
+### Leave work running overnight
+
+In **Conversations**, click **+ Create workspace**. Under **Machine**, choose
+`herdr-azure` instead of **This computer**. Give the workspace a name and
+enter an existing project folder on Azure. Leave the folder blank to start
+in the remote account's home. Click **Create**.
+
+Start the job in **Base** > **Terminal** or start an agent installed and
+signed in on that machine. Check that the job has started before you put
+the PC to sleep. Close the window, not the workspace or its terminal.
+Open the same workspace when you reconnect.
+
+The workspace rail shows the remote machine name. Herdr does not move
+local files, sign-ins or running chats to Azure. If Tailscale SSH needs
+you to sign in again, connect to the host in a terminal and follow the
+sign-in prompt. Wait for Herdr to reconnect before you start.
+The remote host and core must stay up. A restart can interrupt the job.
+The Android app paired with your PC still needs the PC awake.
+
 ## Use it from your phone
 
 The Herdr phone app reaches herdr-core on this computer over SSH.

@@ -158,7 +158,10 @@ herdr-app do space.new --name "remote api" --machine vps --folder /srv/api
 ```
 
 The folder is on that machine; tabs and splits in the space stay there.
-New-space keys and clicks follow the focused space's machine. Script commands
+In Conversations, **+ Create workspace** defaults to **This computer**.
+Choose the remote machine there to leave work running while the PC sleeps.
+If it disconnects, do not retry locally. The remote host and core must stay up.
+New-space keys and clicks without a target follow the focused space's machine. Script commands
 without `--machine` still use this computer; `--machine ''` explicitly chooses it.
 The agent menu checks and starts agents in the remote Unix user's
 login/interactive shell (sh, bash, zsh, dash, ksh or fish), including its

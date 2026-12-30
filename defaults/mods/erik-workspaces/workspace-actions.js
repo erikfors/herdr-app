@@ -15,7 +15,8 @@ const ready = space => machines().some(m => m.name === (space.machine ?? null) &
 const pending = () => {
   const value = shared(pendingKey);
   return Array.isArray(value) ? value.filter(p => p && typeof p.token === "string" &&
-    p.token.startsWith("Workspace ") && p.machine === null && (p.root === null || typeof p.root === "string")) : [];
+    p.token.startsWith("Workspace ") && (p.machine === null || (typeof p.machine === "string" && p.machine.length > 0)) &&
+    (p.root === null || typeof p.root === "string")) : [];
 };
 
 export const workspaceHidden = space => record(space).hidden === true;
@@ -41,6 +42,8 @@ export function setWorkspaceHidden(space, hidden) {
 export function reconcileWorkspaceLaunches() {
   const remaining = [];
   for (const launch of pending()) {
+    // Conversations binds its remote Terminal tab when that layout returns.
+    if (launch.machine !== null) { remaining.push(launch); continue; }
     const matches = spaces().filter(s => ready(s) && (s.machine ?? null) === launch.machine &&
       s.tabs.some(t => t.named && t.name === launch.token));
     if (matches.length !== 1) { remaining.push(launch); continue; }

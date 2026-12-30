@@ -16,8 +16,11 @@ const record = space => {
 const pending = () => {
   const value = shared(pendingKey);
   return Array.isArray(value) ? value.filter(p => p && typeof p.token === "string" &&
-    p.token.startsWith("Workspace ") && p.machine === null && (p.root === null || typeof p.root === "string")) : [];
+    p.token.startsWith("Workspace ") && (p.machine === null || (typeof p.machine === "string" && p.machine.length > 0)) &&
+    (p.root === null || typeof p.root === "string")) : [];
 };
+const machineLabel = machine => machine ?? "This computer";
+const launchFolder = (root, machine) => root || (machine ? "" : home());
 
 export const workspaceHidden = space => record(space).hidden === true;
 export const workspaceRoot = space => record(space).root === null ? "" : record(space).root ?? space.folder ?? "";
@@ -27,7 +30,7 @@ export function workspaceLaunchFolder(space, tab = space.tabs.find(t => t.active
   if (typeof override === "string" && override) return { folder: override };
   const data = record(space);
   if (!("root" in data)) return {};
-  return { folder: data.root || (space.machine ? "" : home()) };
+  return { folder: launchFolder(data.root, space.machine) };
 }
 
 export function setWorkspaceHidden(space, hidden) {
@@ -87,7 +90,7 @@ function button(id, text, action, primary = false) {
 
 export class WorkspacePanel {
   constructor(options, cx, mod) {
-    this.options = options;
+    this.options = { ...options, machine: options.machine ?? null };
     this.mod = mod;
     this.at = 0;
     this.handle = cx.focus_handle();
@@ -138,17 +141,39 @@ export class WorkspacePanel {
     item.action();
   }
 
+  machineChoices() {
+    const layouts = new Map([[null, "unavailable"]]);
+    for (const { name, layout } of machines()) layouts.set(name, layout);
+    const selected = this.options.machine;
+    if (!layouts.has(selected)) layouts.set(selected, "unavailable");
+    const row = h_flex().flex_wrap().items_center().gap(6).flex_none().child("Machine");
+    for (const [machine, layout] of layouts) {
+      const label = machineLabel(machine) + (layout === "ready" ? "" : ` (${layout})`);
+      row.child(button(machine === null ? "workspace-local" : `workspace-machine-${machine}`, label, (_, cx) => {
+        if (this.closed || machine === this.options.machine) return;
+        this.options = { ...this.options, machine };
+        this.folder.set_value("");
+        this.error = null;
+        this.busy = false;
+        cx.notify();
+      }, machine === selected));
+    }
+    return row;
+  }
+
   save(cx) {
     if (this.busy || this.closed) return;
-    const { workspaceAction, tab, machine } = this.options;
+    const target = this.options;
+    const { workspaceAction, tab, machine } = target;
+    const currentTarget = () => !this.closed && this.options === target;
     const space = this.space(), name = this.name.value().trim(), folder = this.folder.value().trim();
     const chatFolder = this.chatFolder.value().trim();
     if (workspaceAction === "new" && !name) { this.error = "Enter a workspace name."; cx.notify(); return; }
     if (workspaceAction === "paths" && (!space || !machineReady(space) || (tab && !space.tabs.some(t => t.id === tab)))) {
       this.error = "Workspace or chat unavailable. Reconnect and try again."; cx.notify(); return;
     }
-    if (workspaceAction === "new" && !machines().some(m => m.name === null && m.layout === "ready")) {
-      this.error = "This computer is not connected."; cx.notify(); return;
+    if (workspaceAction === "new" && !machineReady(target)) {
+      this.error = `${machineLabel(machine)} is not connected.`; cx.notify(); return;
     }
     this.busy = true;
     this.error = null;
@@ -157,12 +182,14 @@ export class WorkspacePanel {
       try {
         await validateWorkspaceFolder(folder, machine);
         if (tab && chatFolder !== folder) await validateWorkspaceFolder(chatFolder, machine);
-        if (this.closed) return;
+        if (!currentTarget()) return;
         if (workspaceAction === "new") {
-          if (!machines().some(m => m.name === null && m.layout === "ready")) throw new Error("This computer disconnected.");
+          if (!machineReady(target)) throw new Error(`${machineLabel(machine)} disconnected.`);
+          if (folder !== this.folder.value().trim() || name !== this.name.value().trim())
+            throw new Error("The name or folder changed. Check the details and try again.");
           const token = `Workspace ${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-          setShared(pendingKey, [...pending(), { token, root: folder || null, machine: null }]);
-          run("space.new", { name, folder: folder || home(), machine: "", tab: token });
+          setShared(pendingKey, [...pending(), { token, root: folder || null, machine }]);
+          run("space.new", { name, folder: launchFolder(folder, machine), machine: machine ?? "", tab: token });
         } else {
           const current = this.space();
           if (!current || !machineReady(current) || (tab && !current.tabs.some(t => t.id === tab)))
@@ -172,22 +199,24 @@ export class WorkspacePanel {
         }
         closeOverlay(this.options.overlay);
       } catch (error) {
-        if (!this.closed) this.error = String(error.message ?? error);
+        if (currentTarget()) this.error = String(error.message ?? error);
       } finally {
-        this.busy = false;
-        if (!this.closed) cx.notify();
+        if (currentTarget()) { this.busy = false; cx.notify(); }
       }
     });
   }
 
   browse(input, cx) {
-    if (this.busy || this.options.machine) return;
+    const target = this.options;
+    if (this.closed || this.busy || target.machine !== null) return;
+    const original = input.value();
+    const current = () => !this.closed && !this.busy && this.options === target && input.value() === original;
     cx.spawn(async cx => {
       try {
         const path = await pickFolder({ prompt: "Choose workspace folder" });
-        if (!this.closed && path) input.set_value(path);
+        if (path && current()) input.set_value(path);
       } catch {
-        if (!this.closed) this.error = "Could not open folder picker. Enter the absolute path instead.";
+        if (current()) this.error = "Could not open folder picker. Enter the absolute path instead.";
       }
       if (!this.closed) cx.notify();
     });
@@ -235,7 +264,7 @@ export class WorkspacePanel {
       .child(h_flex().gap(6).child(Input.new(input).flex_1().h(34).px(9).rounded(6).bg(t.background))
         .when(input !== this.name && !this.options.machine,
           el => el.child(button(input === this.folder ? "browse-workspace" : "browse-chat", "Browse...", (_, cx) => this.browse(input, cx)))));
-    form.child(action === "new" ? "This computer" : `${space.name} / ${space.machine ?? "This computer"}`);
+    form.child(action === "new" ? this.machineChoices() : `${space.name} / ${machineLabel(space.machine)}`);
     if (action === "new") form.child(field("Name", this.name));
     form.child(field("Workspace default folder (optional)", this.folder));
     if (this.options.tab) form.child(field("New chats opened from this chat (optional override)", this.chatFolder));
@@ -244,7 +273,8 @@ export class WorkspacePanel {
       form.child(div().text_size(12).text_color(t.muted).child(`Live folder (unchanged): ${folders.join(", ") || "not reported"}`));
     }
     form.child(div().text_size(12).text_color(t.muted)
-      .child("A blank workspace root uses this machine's home. A blank chat override inherits the workspace default. Existing sessions and their loaded instructions/tools do not move."));
+      .child(action === "new" ? "Leave the folder blank to start in the selected machine's home folder." :
+        "A blank workspace root uses this machine's home. A blank chat override inherits the workspace default. Existing sessions and their loaded instructions/tools do not move."));
     return form.when(Boolean(this.error), el => el.child(div().text_color(t.ansi1).child(this.error)))
       .child(div().flex_1()).child(h_flex().gap(8).justify_end()
         .child(button("workspace-cancel", "Cancel", () => closeOverlay(this.options.overlay)))
