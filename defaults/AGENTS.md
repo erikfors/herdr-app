@@ -203,8 +203,13 @@ Base never shows or counts its Terminal. Each workspace keeps one Terminal (an
 existing plain shell tab is adopted; idle spare "Terminal" tabs close), and a started
 chat's tab takes its title in place of the "Chat pending" placeholder.
 These tabs only store chat IDs, names and folds on this screen; they never merge histories.
-Create workspace takes a name and optional local folder; blank creates an
-unassigned root with a home-directory shell. Right-click a workspace without
+In Conversations, Create workspace defaults to This computer. Select a
+registered machine for remote work. Enter a name and an optional folder on
+that machine. A blank folder starts the shell in that machine's home.
+If the machine is unavailable, reconnect instead of launching locally.
+Remote work can continue while the PC sleeps if the remote host and core stay up.
+PC-mode mobile sync includes only local workspaces.
+Right-click a workspace without
 selecting it to rename, edit its path, hide or remove it. Hide keeps sessions
 running; Hidden workspaces restores them across restarts
 and retains attention hints. Remove confirms before stopping its terminals

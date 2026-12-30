@@ -3464,6 +3464,89 @@ test("a new folderless workspace starts with only its Terminal and binds its una
   assert.equal(calls.at(-1)[1].folder, "/home/test");
 });
 
+test("create checks the chosen remote folder and binds only that machine's Terminal after reload", async () => {
+  const calls = [], checked = [], spaces = [], store = new Map();
+  const host = {
+    machines: () => [{ name: null, layout: "ready" }, { name: "build", layout: "ready" }],
+    exec: async (_, args, { on }) => { checked.push([on, args.at(-1)]); return { code: 0 }; },
+  };
+  mount({ part: "rail" }, spaces, calls, store, host).click("add-space");
+  const form = mount(calls.pop().props, spaces, calls, store, host);
+  form.input(0, "Overnight");
+  form.input(1, "C:\\local");
+  form.click("workspace-machine-build"); await form.flush();
+  assert.equal(form.inputValue(1), "");
+  assert.equal(form.has("browse-workspace"), false);
+  form.input(1, "/srv/project");
+  form.click("workspace-save"); await form.idle();
+  assert.deepEqual(checked, [["build", "/srv/project"]]);
+  const token = calls[0][1].tab;
+  assert.deepEqual(calls, [["space.new", { name: "Overnight", machine: "build", folder: "/srv/project", tab: token }]]);
+  const otherCalls = [];
+  const other = mount({ workspaceAction: "new", machine: null }, spaces, otherCalls, store, host, "erik-workspaces");
+  other.input(0, "Local");
+  other.click("workspace-save"); await other.idle();
+  assert.equal(otherCalls[0][1].machine, "");
+  spaces.push({ id: "other", machine: null, tabs: [{ id: "local", named: true, name: token }] });
+  mount({ part: "rail" }, spaces, calls, store, host);
+  const remote = { id: "build/s", name: "Overnight", machine: "build", tabs: [{ id: "build/t", named: true, name: token }] };
+  spaces.push(remote);
+  mount({ part: "rail" }, spaces, calls, store, host);
+  const rail = mount({ part: "rail" }, spaces, calls, store, host);
+  assert.ok(rail.text.includes("build"));
+  assert.equal(store.has(workspaceKey(spaces[0])), false);
+  assert.equal(store.get(workspaceKey(remote)).root, "/srv/project");
+  assert.deepEqual(calls.slice(1), [["tab.rename", { id: "build/t", name: "Terminal" }]]);
+});
+
+test("a late local folder picker cannot replace remote home, even when this computer disconnects", async () => {
+  const calls = [], machines = [{ name: null, layout: "ready" }, { name: "build", layout: "ready" }];
+  let picked;
+  const form = mount({ workspaceAction: "new", machine: null }, [], calls, new Map(), {
+    machines: () => machines, pickFolder: () => new Promise(resolve => { picked = resolve; }),
+  });
+  form.input(0, "Notes");
+  form.click("browse-workspace");
+  form.click("workspace-machine-build");
+  machines[0].layout = "unavailable";
+  picked("C:\\local"); await form.idle();
+  assert.equal(form.inputValue(1), "");
+  form.click("workspace-save"); await form.idle();
+  assert.equal(calls[0][0], "space.new");
+  assert.equal(calls[0][1].machine, "build");
+  assert.equal(calls[0][1].folder, "");
+});
+
+test("create keeps a disconnected target visible and rejects stale checks after switching machines", async () => {
+  const calls = [], store = new Map(), machines = [{ name: null, layout: "ready" }, { name: "build", layout: "ready" }];
+  let checked;
+  const form = mount({ workspaceAction: "new", machine: null }, [], calls, store, {
+    machines: () => machines, exec: () => new Promise(resolve => { checked = resolve; }),
+  });
+  form.input(0, "Build");
+  form.click("workspace-machine-build"); await form.flush();
+  form.input(1, "/srv/project");
+  form.click("workspace-save");
+  machines.pop();
+  checked({ code: 0 }); await form.idle();
+  assert.ok(form.text.includes("build (unavailable)"));
+  form.click("workspace-save"); await form.idle();
+  assert.ok(form.text.includes("build is not connected."));
+  assert.deepEqual(calls, []);
+  assert.equal(store.size, 0);
+  machines.push({ name: "build", layout: "ready" });
+  form.click("workspace-save");
+  form.click("workspace-local");
+  checked({ code: 0 }); await form.idle();
+  assert.equal(form.inputValue(1), "");
+  assert.ok(form.has("browse-workspace"));
+  assert.deepEqual(calls, []);
+  assert.equal(store.size, 0);
+  form.click("workspace-save"); await form.idle();
+  assert.equal(calls[0][1].machine, "");
+  assert.equal(calls[0][1].folder, "/home/test");
+});
+
 test("create validates before persisting, guards duplicate submit, and cancellation prevents late creation", async () => {
   const calls = [], store = new Map();
   let finish;

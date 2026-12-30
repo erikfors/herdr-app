@@ -52,8 +52,14 @@ opt-in restore behavior and automatic fresh-home selection.
 
 ### Controls
 
-Use **+ Create workspace** to enter a name and optional local folder. Leaving
-the folder blank creates an unassigned workspace; its chats start at home.
+Use **+ Create workspace** to choose **This computer** (the default) or a
+registered machine. Switching machines clears the folder. Enter a name and
+an optional absolute path on the selected machine. **Browse** only opens
+local folders. Leave the folder blank to start in that machine's home.
+If the selected machine disconnects, creation stops instead of running locally.
+To leave a job running overnight, start it on the remote machine and close
+only the desktop window. Reopen the same workspace to check the job.
+
 Every workspace has a collapsible **Base** tab above its chats. It holds the
 workspace's terminal, which is never counted as a chat and can't be closed, and
 each agent you open from **Agents**, which can be closed or dragged to another tab. A new

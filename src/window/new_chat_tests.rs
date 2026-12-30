@@ -1,4 +1,56 @@
 #[gpui::test]
+fn create_workspace_on_remote(cx: &mut TestAppContext) {
+    in_own_process(cx, |cx| {
+        use crate::mods::from_host;
+        use serde_json::{Value, json};
+        use std::sync::Mutex;
+
+        static COMMANDS: Mutex<Vec<(String, Value)>> = Mutex::new(Vec::new());
+        crate::mods::TEST_HOST.set(|module| module.function("run", |args| {
+            COMMANDS.lock().unwrap().push((args.string(0)?.to_owned(), from_host(args.value(1)?)));
+            Ok(herdr_shell::HostValue::Null)
+        })).unwrap();
+        let (view, cx) = open_window(cx, "erik-conversations",
+            include_str!("../../defaults/mods/erik-conversations/main.js"), json!({
+                "id":"root", "type":"row", "children":[
+                    {"id":"rail", "type":"block", "size":{"px":220},
+                     "content":{"mod":"erik-conversations","props":{"part":"workspaces"}}},
+                    {"id":"terminal", "type":"block", "content":{"tab":"active"}}
+                ]
+            }));
+        view.update_in(cx, |this, window, cx| {
+            for name in ["", "build"] {
+                this.documents.entry(name.into()).or_default().available = true;
+            }
+            this.sync(window, cx);
+        });
+        cx.run_until_parked();
+        let click = |cx: &mut gpui::VisualTestContext, id: &'static str| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let bounds = cx.debug_bounds(id).unwrap_or_else(|| panic!("{id} not drawn"));
+            cx.simulate_click(bounds.center(), Default::default());
+            cx.run_until_parked();
+        };
+        click(cx, "add-space");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("browse-workspace").is_some());
+        cx.simulate_keystrokes("n i g h t");
+        click(cx, "workspace-machine-build");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("browse-workspace").is_none());
+        click(cx, "workspace-save");
+        let commands = COMMANDS.lock().unwrap();
+        assert_eq!(commands.len(), 1);
+        let (command, args) = &commands[0];
+        assert_eq!(command, "space.new");
+        assert_eq!(args["name"], "night");
+        assert_eq!(args["machine"], "build");
+        assert_eq!(args["folder"], "");
+        view.update(cx, |this, _| assert!(this.overlays.is_empty()));
+    });
+}
+
+#[gpui::test]
 fn new_chat_apply_enter(cx: &mut TestAppContext) {
     in_own_process(cx, |cx| new_chat_after_apply(cx, false, SubmitChat::Enter));
 }

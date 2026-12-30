@@ -562,12 +562,13 @@ export default class Conversations extends View {
     return railSection("workspaces", "WORKSPACES")
       .children(all.filter(s => !workspaceHidden(s)).map(s => this.dnd.source(tile(`space-${s.id}`, s.name, attention(s, chatTabs(s), connections.get(s.machine), report),
         s.active, () => run("space.select", { id: s.id })), "space", s.id, e => ({ kind: "space", id: s.id, zone: zone(e, false) }))
+        .when(Boolean(s.machine), el => el.child(div().truncate().text_size(12).text_color(colors().muted).child(s.machine)))
         .tooltip(`${s.name}  ${s.machine ?? "Local"}  ${workspaceRoot(s) || "No assigned root"}`)
         .on_mouse_down("right", (e, cx) => {
           cx.stop_propagation();
           openWorkspacePanel(workspaceMod.mod, "menu", s, null, e.position);
         })))
-      .child(button("add-space", "+ Create workspace", newSpace).h(38).tooltip("Name and optional folder"))
+      .child(button("add-space", "+ Create workspace", newSpace).h(38).tooltip("Choose a machine, name and optional folder"))
       .when(all.some(workspaceHidden), el => el.child(button("hidden-spaces",
         `Hidden workspaces (${all.filter(workspaceHidden).length})`, () => openWorkspacePanel(workspaceMod.mod, "hidden"))
         .tooltip("Hidden on this desktop. Sessions keep running.")
