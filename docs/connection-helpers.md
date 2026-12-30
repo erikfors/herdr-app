@@ -36,7 +36,7 @@ The fix belongs in herdr-core. It should start the connection command in a Job O
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\diagnose-connection-helpers.ps1 -Core "$env:LOCALAPPDATA\Programs\herdr-core"
 ```
 
-It is opt-in and takes about six minutes.
+The diagnostic is opt-in.
 It copies that core into a scratch profile under `%LOCALAPPDATA%\Temp\hcd` and uses disposable sessions.
 It runs the real ssh.exe with a scratch config whose ProxyCommand waits and never connects anywhere, so it never reaches a running core, your SSH config or the network.
 It drops the link to a machine reached through a PowerShell wrapper, lets the core retry while ssh hangs, then lets the machine answer again.
@@ -60,7 +60,27 @@ direct:
   ok: nothing this scenario started is left running
 ```
 
-## A workaround for your own wrapper
+## Run a connection command without leaving helpers behind
+
+For a new machine, wrap the connection command with `scripts\connect.ps1`.
+Use Windows PowerShell (`powershell.exe`). In tests with the Microsoft Store build of `pwsh.exe`, helpers survived the timeout.
+This example uses Tailscale SSH.
+Replace `user@machine` and `work` with your destination and a new machine name.
+
+```powershell
+$powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$launcher = (Resolve-Path .\scripts\connect.ps1).Path
+$tailscale = (Get-Command tailscale.exe -CommandType Application | Select-Object -First 1).Source
+$via = "`"$powershell`" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$launcher`" `"$tailscale`" ssh user@machine"
+hc machine add --via $via --name work
+```
+
+Keep `connect.ps1` and `connection-job.ps1` together at a stable path.
+The core saves the command, not the scripts. This does not change existing machines or end earlier attempts.
+The launcher passes the remote command as one argument and leaves the connection's input and output streams untouched.
+The diagnostic's `launcher` run checks timeout cleanup and recovery without contacting a remote machine.
+
+## Use your own PowerShell wrapper
 
 If you reach a machine through a PowerShell wrapper of your own, dot-source `scripts\connection-job.ps1` at its top:
 
