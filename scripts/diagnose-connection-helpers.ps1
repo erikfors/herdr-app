@@ -7,6 +7,7 @@
 #   wrapper   a machine reached through a PowerShell wrapper around ssh drops; the core
 #             retries while ssh hangs, then the machine answers again
 #   job       the same, with scripts\connection-job.ps1 dot-sourced at the wrapper's top
+#   launcher  scripts\connect.ps1 runs the unmodified wrapper in a job
 #   direct    `hc machine add` straight through ssh.exe, repeated while ssh hangs
 #
 # It reports what the timed-out attempts left running, whether the machine recovered and
@@ -132,7 +133,10 @@ function Test-Retries($name, [switch]$WithJob) {
         $machineCore = @(Get-Mine $s.Root | Where-Object { $_.CommandLine -match ' serve' })[0].ProcessId
         $env:HC_SESSION = $s.Session
         $via = "$powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$($s.Root)\wrapper.ps1`""
-        if ($WithJob) { $via += ' -Job' }
+        if ($name -eq 'launcher') {
+            $pwsh = (Get-Command pwsh.exe -CommandType Application | Select-Object -First 1).Source
+            $via = "`"$pwsh`" -NoProfile -NonInteractive -File `"$PSScriptRoot\connect.ps1`" $via"
+        } elseif ($WithJob) { $via += ' -Job' }
         $add = Invoke-Hc $s @('machine', 'add', '--via', $via, '--name', 'fic', '--json')
         Expect ($add.Done -and $add.Process.ExitCode -eq 0) 'the machine is added through the wrapper'
         Set-Content -Encoding ascii "$($s.Root)\mode.txt" 'hang'
@@ -220,6 +224,7 @@ Write-Host "$version, scratch $scratch"
 try {
     Test-Retries 'wrapper'
     Test-Retries 'job' -WithJob
+    Test-Retries 'launcher' -WithJob
     Test-DirectAdds
 } finally {
     Start-Sleep -Seconds 1
