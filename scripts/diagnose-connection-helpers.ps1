@@ -134,8 +134,7 @@ function Test-Retries($name, [switch]$WithJob) {
         $env:HC_SESSION = $s.Session
         $via = "$powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$($s.Root)\wrapper.ps1`""
         if ($name -eq 'launcher') {
-            $pwsh = (Get-Command pwsh.exe -CommandType Application | Select-Object -First 1).Source
-            $via = "`"$pwsh`" -NoProfile -NonInteractive -File `"$PSScriptRoot\connect.ps1`" $via"
+            $via = "$powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$PSScriptRoot\connect.ps1`" $via"
         } elseif ($WithJob) { $via += ' -Job' }
         $add = Invoke-Hc $s @('machine', 'add', '--via', $via, '--name', 'fic', '--json')
         Expect ($add.Done -and $add.Process.ExitCode -eq 0) 'the machine is added through the wrapper'

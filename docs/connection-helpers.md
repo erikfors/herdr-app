@@ -36,7 +36,7 @@ The fix belongs in herdr-core. It should start the connection command in a Job O
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\diagnose-connection-helpers.ps1 -Core "$env:LOCALAPPDATA\Programs\herdr-core"
 ```
 
-It is opt-in and requires PowerShell 7 for the launcher test.
+The diagnostic is opt-in.
 It copies that core into a scratch profile under `%LOCALAPPDATA%\Temp\hcd` and uses disposable sessions.
 It runs the real ssh.exe with a scratch config whose ProxyCommand waits and never connects anywhere, so it never reaches a running core, your SSH config or the network.
 It drops the link to a machine reached through a PowerShell wrapper, lets the core retry while ssh hangs, then lets the machine answer again.
@@ -63,14 +63,15 @@ direct:
 ## Run a connection command without leaving helpers behind
 
 For a new machine, wrap the connection command with `scripts\connect.ps1`.
-It requires PowerShell 7. This example uses Tailscale SSH.
+Use Windows PowerShell (`powershell.exe`). In tests with the Microsoft Store build of `pwsh.exe`, helpers survived the timeout.
+This example uses Tailscale SSH.
 Replace `user@machine` and `work` with your destination and a new machine name.
 
 ```powershell
-$pwsh = (Get-Command pwsh.exe -CommandType Application | Select-Object -First 1).Source
+$powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $launcher = (Resolve-Path .\scripts\connect.ps1).Path
 $tailscale = (Get-Command tailscale.exe -CommandType Application | Select-Object -First 1).Source
-$via = "`"$pwsh`" -NoProfile -NonInteractive -File `"$launcher`" `"$tailscale`" ssh user@machine"
+$via = "`"$powershell`" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$launcher`" `"$tailscale`" ssh user@machine"
 hc machine add --via $via --name work
 ```
 
