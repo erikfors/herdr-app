@@ -95,6 +95,8 @@ Title, Agent and project, Model, Reasoning, Remember model, one line of
 connection counts (names on hover), then Advanced settings, Cancel and Start
 chat. **Advanced settings** opens as its own small window beside it (over it
 when there is no room, never over the chat list), on the first click. Esc or clicking + New chat again closes them.
+Double-click the empty space below the last row in **Chats** to open **New chat**.
+If the window is already open, a double-click leaves the draft intact.
 
 Right-click a chat for a Windows-style menu: Rename, Edit chat…, New tab…,
 Mark unread | MCP servers… | Stop…, Force stop… | Close…. Greyed items explain
@@ -370,6 +372,9 @@ the last 20 messages, up to 16,000 characters each, without tool output
 or reasoning. Remote chats show only live children reported by core.
 
 **+ Tab** creates a colored tab by name.
+Right-click its header and choose **Delete group** to remove the tab without
+closing its chats. Agent shortcuts return to **Base**. Other chats return
+to the ungrouped list. You cannot delete **Base**.
 **Edit chat** (or Shift-click a chat) renames or moves it, including back to
 no tab. Native space and tab order determine row order
 within each section, and dragging changes them: drag a workspace on the rail
