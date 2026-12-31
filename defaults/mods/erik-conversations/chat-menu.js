@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { spaces, panes, machines, terminals, run, theme, openOverlay, closeOverlay } from "herdr";
+import { spaces, panes, machines, terminals, run, theme, shared, setShared, openOverlay, closeOverlay } from "herdr";
 import { markUnread } from "./unread.js";
 import { openTreeControl } from "./tree-panel.js";
 import { captureChatProfile, chatProfileUnavailable, openChatMcp } from "./chat-mcp.js";
@@ -8,6 +8,8 @@ import { captureChatProfile, chatProfileUnavailable, openChatMcp } from "./chat-
 // The Edit chat and group-name dialogs, shared with the sidebar.
 export const editDialogSize = { width: 340, height: 400 };
 export const nameDialogSize = { width: 340, height: 196 };
+
+export const groupKey = space => `erik-conversations.v1.${space.id}`;
 
 // What the chat's actions act on, captured when they're offered.
 export function chatTarget(space, tab) {
@@ -21,8 +23,7 @@ export function chatTarget(space, tab) {
   return target;
 }
 
-export function openChatMenu(mod, space, tab, at) {
-  const target = chatTarget(space, tab);
+export function openChatMenu(mod, target, at) {
   return openOverlay({ mod, kind: "popup", frame: "none", width: 236, at,
     props: { chatMenu: target } });
 }
@@ -43,6 +44,13 @@ export class ChatMenu {
   items() {
     const target = this.target;
     const space = spaces().find(s => s.id === target.space && (s.machine ?? null) === target.machine);
+    if (target.group != null) {
+      const groups = space && shared(groupKey(space));
+      const enabled = Array.isArray(groups) && groups.some(g => g?.id === target.group);
+      return [{ id: "delete-group", label: "Delete group", enabled,
+        reason: enabled ? null : "Group no longer available",
+        action: () => setShared(groupKey(space), groups.filter(g => g?.id !== target.group)) }];
+    }
     const tab = space?.tabs.find(t => t.id === target.tab);
     const exists = Boolean(tab);
     const connection = machines().find(m => m.name === target.machine)?.layout;
@@ -91,7 +99,7 @@ export class ChatMenu {
     const t = theme(), items = this.items();
     this.at ??= items.find(item => item.enabled)?.id;
     const menu = v_flex().id("chat-menu").w_full().p(4).bg(t.popover).rounded(8).border_1().border_color(t.border).shadow_lg()
-      .text_size(13).role("menu").accessibility_label("Chat")
+      .text_size(13).role("menu").accessibility_label(this.target.group != null ? "Group" : "Chat")
       .track_focus(this.handle).on_key_down((e, cx) => {
         if (this.closed) return;
         if (e.key === "escape") closeOverlay(this.options.overlay);
