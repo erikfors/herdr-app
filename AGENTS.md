@@ -69,6 +69,10 @@ pairing. See [PC setup](README.md#use-your-pc-and-save-history-on-azure).
 
 ## Building and testing
 
+When Erik asks to build Herdr, run `just install`. `just build` alone is not enough.
+Check that the installed `herdr-app --version` reports the requested commit.
+Leave quitting and reopening Herdr to Erik.
+
 `just build`, `just test`, `just check` (the tests). There is no hosted CI:
 `just test` (`scripts/ci.ps1`) is the check. It builds once, then runs every
 group in parallel (app and shell unit tests, each integration test, the Bun
