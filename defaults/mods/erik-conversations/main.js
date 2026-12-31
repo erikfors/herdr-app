@@ -2,7 +2,7 @@ import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { props, spaces, panes, machines, agents, terminals, theme, run, notify, shared, setShared, openOverlay, closeOverlay, knownAgents, nextCommand } from "herdr";
 import { WorkspacePanel, workspaceHidden, workspaceRoot, workspaceLaunchFolder, reconcileWorkspaceLaunches, openWorkspacePanel, setWorkspaceHidden } from "./workspace-actions.js";
-import { ChatMenu, openChatMenu, chatTarget, editDialogSize, nameDialogSize } from "./chat-menu.js";
+import { ChatMenu, openChatMenu, chatTarget, groupKey, editDialogSize, nameDialogSize } from "./chat-menu.js";
 import { ChatTreePanel, openTreeControl } from "./tree-panel.js";
 import { ChatMcpPanel, openChatMcp } from "./chat-mcp.js";
 import { isUnread, openUnreadChat, reconcileUnread } from "./unread.js";
@@ -169,7 +169,6 @@ function button(id, label, action, active = false) {
 
 const newSpace = () => openWorkspacePanel(workspaceMod.mod, "new");
 
-const groupKey = space => `erik-conversations.v1.${space.id}`;
 /** @type {Array<`#${string}`>} */
 const palette = ["#bc9afa", "#f894b6", "#84c9ff", "#59d8b9", "#f5b579", "#b1cf80"];
 
@@ -394,7 +393,7 @@ function chat(space, tab, title, report, connection, expanded, dnd = null, role 
     })
     .on_mouse_down("right", (e, cx) => {
       cx.stop_propagation();
-      openChatMenu(workspaceMod.mod, space, tab, e.position);
+      openChatMenu(workspaceMod.mod, chatTarget(space, tab), e.position);
     })
     .when(Boolean(dnd), el => dnd.source(el, "chat", tab.id, e => ({ kind: "chat", id: tab.id, zone: zone(e) })))
     .when(state !== "idle", el => el.child(signal(state)))
@@ -487,7 +486,7 @@ export default class Conversations extends View {
     if (command === "advanced") return currentNewChat()?.openAdvanced(cx);
     const tab = space && chatTabs(space).find(t => t.active);
     if (!tab) return;
-    if (command === "chat-menu") return openChatMenu(workspaceMod.mod, space, tab, "pointer");
+    if (command === "chat-menu") return openChatMenu(workspaceMod.mod, chatTarget(space, tab), "pointer");
     if (command === "mcp") return openChatMcp(workspaceMod.mod, chatTarget(space, tab));
     const action = { "close-chat": "close", "stop-chat": "stop", "force-stop-chat": "force" }[command];
     if (action) return openTreeControl(workspaceMod.mod, action, chatTarget(space, tab));
@@ -809,7 +808,10 @@ export default class Conversations extends View {
         else setShared(groupKey(space), groups);
       };
       wrapper.child(dropMark(h_flex().id(`group-head-${g.id}`).flex_none().items_center().rounded_t(7).bg(tint).h(42).px(4), target)
-        .when(!g.foldKey, el => this.dnd.source(el, "group", g.id, over))
+        .when(!g.foldKey, el => this.dnd.source(el, "group", g.id, over).on_mouse_down("right", (e, cx) => {
+          cx.stop_propagation();
+          openChatMenu(workspaceMod.mod, { machine: space.machine ?? null, space: space.id, group: g.id }, e.position);
+        }))
         .child(button(`fold-${g.id}`, g.folded ? ">" : "v", fold)
           .flex_1().min_w(0).text_color(mix(t.foreground, edge, 0.54)).child(div().flex_1().truncate().font_semibold().child(g.name))
           .when(chats.length > 0, el => el.child(div().px(6).rounded(5).text_size(12).bg(mix(tint, "#000000", 0.2))
@@ -834,8 +836,11 @@ export default class Conversations extends View {
       wrapper.child(items);
       list.child(wrapper);
     }
-    return this.dnd.frame(`drag-chats-${space.id}`, list.children(chatTabs(space).filter(tab => !grouped.has(tab.id)).map(tab => row(tab))),
-      () => this.ghost(all, space, titleOf));
+    list.children(chatTabs(space).filter(tab => !grouped.has(tab.id)).map(tab => row(tab)))
+      .child(div().id("chats-empty").flex_1().on_mouse_down("left", (e, cx) => {
+        if (e.click_count === 2 && !this.creating && !currentNewChat()) this.newChat(space, cx);
+      }));
+    return this.dnd.frame(`drag-chats-${space.id}`, list, () => this.ghost(all, space, titleOf));
   }
 
   // The dragged chat, Tab or workspace's name, drawn beside the pointer.

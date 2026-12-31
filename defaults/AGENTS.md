@@ -193,7 +193,10 @@ shown one's name. Fresh homes in this fork start on `erik-conversations`
 ("Conversations"). Pick a folder with + Create workspace, select spaces on the rail and
 tabs in Chats. Right-click a space to rename it. `erik-workspaces` is a variant of
 Conversations with workspace actions. In Conversations,
-use + Tab for a named, colored tab and Edit chat or Shift-click to rename or move a chat. Drag workspaces
+use + Tab for a named, colored tab and Edit chat or Shift-click to rename or move a chat.
+Right-click a tab header and choose **Delete group** to remove the group without
+closing its chats. Base cannot be deleted. Double-click the empty space below
+the list in **Chats** to open **New chat**. Drag workspaces
 on the rail to reorder them within their machine. Drag a chat above or below another to reorder it
 (beside a chat in a tab joins that tab), onto a loose chat to name a new tab of both, onto a
 tab header to join it, or onto empty list space to take it out of its tab; drag tab headers to reorder

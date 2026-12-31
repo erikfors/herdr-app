@@ -1,4 +1,61 @@
 #[gpui::test]
+fn chats_sidebar_group_and_empty_space(cx: &mut TestAppContext) {
+    in_own_process(cx, |cx| {
+        use crate::mods::{set_shared, shared};
+        use gpui::{MouseButton, MouseDownEvent, MouseUpEvent};
+        use serde_json::json;
+
+        crate::mods::TEST_HOST.set(|module| module
+            .async_function("knownAgents", |_| Ok(std::future::pending()))
+            .async_function("exec", |_| Ok(std::future::pending()))
+        ).unwrap();
+        let (view, cx) = open_window(cx, "erik-conversations",
+            include_str!("../../defaults/mods/erik-conversations/main.js"), json!({
+                "id":"root", "type":"row", "children":[
+                    {"id":"chats", "type":"block", "size":{"px":280}, "content":{"mod":"erik-conversations"}},
+                    {"id":"terminal", "type":"block", "content":{"tab":"active"}}
+                ]
+            }));
+        view.update_in(cx, |this, window, cx| {
+            this.model.add_space("s", "Fictional", "", crate::model::Tab::new("t", "Terminal", "pt", "root-t"));
+            this.model.add_tab_unselected("s", crate::model::Tab::new("a", "Garden", "pa", "root-a"));
+            set_shared("erik-conversations.workspace-terminal.[null,\"s\"]".into(), json!({"tab":"t"}));
+            set_shared("erik-conversations.v1.s".into(), json!([{"id":0, "name":"Projects", "members":["a"], "folded":true}]));
+            this.model.select_tab("a");
+            this.documents.entry(String::new()).or_default().available = true;
+            this.sync(window, cx);
+        });
+        let center = |cx: &mut gpui::VisualTestContext, id: &'static str| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.debug_bounds(id).unwrap_or_else(|| panic!("{id} not drawn")).center()
+        };
+        let header = center(cx, "fold-0");
+        cx.simulate_mouse_down(header, MouseButton::Right, Default::default());
+        cx.simulate_mouse_up(header, MouseButton::Right, Default::default());
+        let delete = center(cx, "chat-action-delete-group");
+        cx.simulate_click(delete, Default::default());
+        center(cx, "chat-a");
+        assert_eq!(shared("erik-conversations.v1.s"), Some(json!([])));
+        view.update(cx, |this, _| assert_eq!(this.model.active_tab().unwrap().id, "a"));
+
+        let position = center(cx, "chats-empty");
+        cx.simulate_click(position, Default::default());
+        cx.run_until_parked();
+        view.update(cx, |this, _| assert!(this.overlays.is_empty()));
+        cx.simulate_event(MouseDownEvent {
+            position, button: MouseButton::Left, click_count: 2, ..Default::default()
+        });
+        cx.simulate_event(MouseUpEvent {
+            position, button: MouseButton::Left, click_count: 2, ..Default::default()
+        });
+        center(cx, "chat-submit");
+        view.update(cx, |this, _| assert_eq!(this.overlays.len(), 1));
+        assert_eq!(shared("erik-conversations.chat-launch.v1.[null,\"s\"]"), None);
+    });
+}
+
+#[gpui::test]
 fn new_chat_apply_enter(cx: &mut TestAppContext) {
     in_own_process(cx, |cx| new_chat_after_apply(cx, false, SubmitChat::Enter));
 }

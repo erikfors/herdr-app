@@ -648,6 +648,53 @@ test("New group wraps the clicked existing chat once and preserves native order 
   assert.deepEqual(calls, []);
 });
 
+test("Delete group on a folded header returns chats to the list and bound shortcuts to Base", () => {
+  const calls = [], space = { id: "s", machine: null, active: true,
+    tabs: [{ id: "saved" }, { id: "chat" }, { id: "other", active: true }] };
+  const binding = 'erik-conversations.direct.["s","copilot"]';
+  const group = { id: 0, name: "Work", folded: true, members: ["saved", "chat"] };
+  const store = new Map([[binding, { kind: "bound", id: "saved" }], ["erik-conversations.v1.s", [group]]]);
+  const open = props => mount(props, [space], calls, store);
+  const sidebar = open();
+  sidebar.right("group-head-0", { position: { x: 132, y: 97 } });
+  const popup = calls.pop();
+  assert.deepEqual(popup.at, { x: 132, y: 97 });
+  const menu = open(popup.props);
+  assert.deepEqual(menu.text, ["Delete group"]);
+  const other = { id: 1, name: "Work", members: ["other"], tint: 2 };
+  store.set("erik-conversations.v1.s", [other, group]);
+  menu.key("chat-menu", "enter");
+  assert.deepEqual(store.get("erik-conversations.v1.s"), [other]);
+  assert.deepEqual(store.get(binding), { kind: "bound", id: "saved" });
+  const after = open();
+  assert.ok(after.has("chat-chat") && after.has("chat-other"));
+  assert.ok(after.textAt("group-base").includes("Bob (saved)"));
+  assert.equal(after.has("right:group-head-base"), false);
+  open({ part: "rail" }).click("agent-copilot");
+  assert.deepEqual(calls, [["tab.select", { id: "saved" }]]);
+});
+
+test("Delete group rechecks the workspace and group when clicked", () => {
+  const calls = [], space = { id: "s", machine: null, active: true, tabs: [{ id: "chat" }] };
+  const group = { id: 3, name: "Work", members: ["chat"] };
+  const store = new Map([["erik-conversations.v1.s", [group]]]);
+  const open = props => mount(props, [space], calls, store);
+  open().right("group-head-3");
+  const menu = open(calls.pop().props);
+  space.machine = "different";
+  menu.click("chat-action-delete-group");
+  assert.deepEqual(store.get("erik-conversations.v1.s"), [group]);
+  space.machine = null;
+  store.set("erik-conversations.v1.s", [{ ...group, id: 4 }]);
+  menu.click("chat-action-delete-group");
+  assert.deepEqual(store.get("erik-conversations.v1.s"), [{ ...group, id: 4 }]);
+  open().right("group-head-4");
+  open(calls.pop().props).click("chat-action-delete-group");
+  assert.deepEqual(store.get("erik-conversations.v1.s"), []);
+  assert.ok(open().has("chat-chat"));
+  assert.deepEqual(calls, []);
+});
+
 test("a renamed, collapsed group survives reload without changing terminal identities", () => {
   const calls = [], store = new Map();
   const space = { id: "a", active: true, tabs: [{ id: "x", named: true, name: "Alpha" }, { id: "y", named: true, name: "Beta" }] };
@@ -4121,6 +4168,32 @@ test("New chat without a known layout opens centred, and the button toggles it c
   assert.equal(ui.newChat.options.at, undefined);
   ui.sidebar.click("new-chat"); await ui.settle();
   assert.equal(ui.newChat, null);
+});
+
+test("only a double left press below the Chats rows opens New chat for the active workspace", async () => {
+  const calls = [], space = { id: "s", name: "Beta", active: true, machine: null, tabs: [{ id: "a" }] };
+  const store = new Map([["erik-conversations.v1.s", [{ id: 1, name: "Work", members: ["a"] }]]]);
+  const ui = mount(null, [{ id: "other", name: "Alpha", tabs: [] }, space], calls, store, {
+    launchProfiles: profileFixture(), knownAgents: async () => [{ key: "copilot", installed: true }],
+  });
+  ui.click("down:chats-empty", { click_count: 1 });
+  assert.equal(ui.has("right:chats-empty"), false);
+  assert.equal(ui.newChat, null);
+  ui.click("down:chat-a", { click_count: 2 });
+  ui.click("move:chats-s", { pressed_button: "left" });
+  ui.click("winup:chats-s", { button: "left" });
+  await ui.settle();
+  assert.deepEqual(store.get("erik-conversations.v1.s")[0].members, []);
+  assert.equal(ui.newChat, null);
+  ui.click("down:chats-empty", { click_count: 2 });
+  await ui.settle();
+  assert.ok(ui.newChat.text.includes("Beta"));
+  const draft = ui.newChat;
+  ui.sidebar.click("down:chats-empty", { click_count: 2 });
+  assert.equal(ui.newChat, draft, "another double-click must not dismiss the draft");
+  ui.sidebar.click("new-chat");
+  assert.equal(ui.newChat, null);
+  assert.deepEqual(calls, []);
 });
 
 test("Esc closes the New chat box without starting anything", async () => {

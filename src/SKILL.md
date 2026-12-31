@@ -10,6 +10,8 @@ In `erik-conversations`, workspaces are spaces and chats are native tabs.
 The sidebar's colored Tabs are local sections of chats, not native tabs. Use Edit chat
 to move or rename a chat, or drag chats, tabs and rail workspaces to reorder
 them or move chats between tabs (a chat dropped onto a loose chat asks for a new tab name).
+Right-click a colored tab header and choose **Delete group** to keep the chats
+open without the group. Double-click below the last row in **Chats** to open **New chat**.
 Every workspace also has one native tab named "Terminal", shown in the sidebar's
 collapsible Base tab with the agent chats opened there. It is not a chat: leave it
 open, because the sidebar reopens it when it goes missing. Right-click a child count to reveal live descendants.
